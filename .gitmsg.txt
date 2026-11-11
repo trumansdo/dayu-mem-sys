@@ -1,46 +1,49 @@
-fix(flow): 除零跳过 + 管道唯一性 + 图版本重算（条目 8/27/78）
+feat(create): 新球初始大小 + 新球接图 + 嵌入 EMA（条目 16/17/20）
 
-P0 三项。都是「结果不确定但静默继续」类问题——不报错，只是给出
-错误的数字，事后无从追查。
+P1 前三项。都是「新球创建」这一条路径上的事，一起改最自然。
 
-## 条目 8：起始球阈值为 0 时除零
+## 条目 16：初始大小由显著性决定
 
-`start_ball_threshold = 0` 时 `sim >= 0` 恒真，全部球成为候选，
-`Σ(sim - threshold)` 的分母为 0 → 水量 NaN → 整次流动静默失效。
+`size = size_init_min + 显著性 × size_init_factor`（默认 0.1 + 0.5）
 
-两处：
-- `Config::validate` 拒绝 `start_ball_threshold <= 0`（启动即失败）
-- `flow_multi` 无起始球时返回 `FlowError::NoStartingBalls`，不再靠
-  「没有起始球 = 没点亮」的空结果蒙混
+原来 `create_ball` 直接收最终 size，调用方各传各的（1.0 / 2.0 / 99.0），
+新球一出生就大小不一，且没有保底——传 0.01 的球释放的补充连中等阻力
+管道都过不去，是「死球」。
 
-## 条目 27：管道唯一性
+- `create_ball(.., significance)` 参数语义改为显著性
+- 稳定性初始值 `ball_stability_init`（默认 30 天）
+- `Config::validate` 加联合约束：`size_init_min × exp(-7/ball_stability_init)
+  × supplement_ratio ≥ min_water_threshold`，否则「保底可扩散」在第一次
+  注水前就已失效
+- 兜底合并只加 `显著性 × size_init_factor`，不叠加 `size_init_min`
+  ——已有球不需要保底
 
-同一对球之间理论上只有一条管道（粗细 = 关联强度），但 `link_balls`
-此前每次调用都新建 PipeId → 同一条边存在多条记录，`w` 分散在几条上，
-流动时按第一条算，结算时按 PipeId 各自强化，粗细被稀释。
+## 条目 17：新球接图
 
-改为：已有边则复用 PipeId、`w` 取 max、保留原 blocked_count。
-`link_balls_batch` 同步。
+原来新球永远是孤岛，只能等强线索直接命中，多跳扩散到不了它。
 
-## 条目 78：版本冲突重算
+创建时用嵌入算余弦，过滤 `< new_pipe_threshold`（0.5），取 Top-2，
+初始粗细 `w = 余弦 × new_pipe_initial_factor`（0.5），来源 `NewBall`，
+**与建球同一事务**——不出现「球建了但管道没建」。
 
-流动读状态 → 结算写状态，中间隔着嵌入与排序。期间若另一个进程
-（并发 recall / 离线巩固）改了同一个球，结算会用旧 size / 旧 S 算增量，
-把新状态往回拽。
+没有球超阈值就是孤岛，这是正常状态：新概念刚出现时图上确实没有
+相关节点，强行接一条弱管道反而破坏结构。
 
-- `StorageBackend::graph_version()`：任何成功写事务递增
-- 版本号落 `{db_path}.gver`，重启后恢复（否则重启首次结算必误判）
-- `SubGraph` 携带加载时的版本（0 = 测试构造，跳过校验）
-- `SettleEngine::settle` 开写事务前比对：不一致则重读本次涉及的球与
-  管道，用最新状态重算
-- `SettleResult.version_reloaded` 让这次重算可观测
+## 条目 20：嵌入 EMA
+
+原来 `absorb_content` 用「按 size 加权平均」，新内容一次性占满权重，
+球的语义身份会突变。改为 `e = normalize((1-β)·e_old + β·e_new)`，
+β 默认 0.1 —— 语义重心缓慢漂移。
+
+维度不一致（切过模型的历史球）时不更新，保留旧向量。
 
 ## 测试
 
-| 层 | 新增 |
+| 测试 | 断言 |
 |:--|:--|
-| 1 单元 | `settle_reloads_when_graph_version_changed`、`validate_rejects_zero_ball_threshold`、`link_balls_reuses_existing_pipe` |
-| 2 契约 | `graph_version_advances_only_on_writes`、`graph_version_survives_reopen` |
+| `create_ball_writes_content_and_allocates_ids` | 显著性 1.0 → 0.6，显著性 0.0 → 0.1（保底） |
+| `new_ball_links_top_k_above_threshold` | 只连 Top-2；余弦 0.4 < 0.5 不连；w = 0.8 × 0.5；来源 NewBall |
+| `write_path_absorbs_duplicate_instead_of_creating` | 强化量 = 显著性 × factor = 0.5 |
 
-`cargo test --workspace --all-features`：255 通过 / 0 失败
-clippy 0 警告，napi release 构建通过
+`cargo test --workspace --all-features`：256 通过 / 0 失败
+clippy 0 警告

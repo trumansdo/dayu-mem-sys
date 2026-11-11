@@ -76,6 +76,27 @@ fn merged_size(balls: &[&Ball], now: DateTime<Utc>) -> f64 {
     (ceiling * (1.0 - remaining)).clamp(0.0, ceiling)
 }
 
+/// 条目 20：嵌入 EMA —— `e = normalize((1-β)·e_old + β·e_new)`
+///
+/// 维度不一致（切过嵌入模型的历史球）时不更新，保留旧向量：
+/// 混维度没有意义，强行截断/补零只会得到噪声。
+fn ema_embedding(old: &[f32], new: &[f32], beta: f64) -> Vec<f32> {
+    if old.len() != new.len() || old.is_empty() {
+        return old.to_vec();
+    }
+    let b = beta.clamp(0.0, 1.0) as f32;
+    let mut out: Vec<f32> = old
+        .iter()
+        .zip(new.iter())
+        .map(|(o, n)| o * (1.0 - b) + n * b)
+        .collect();
+    let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > f32::EPSILON {
+        out.iter_mut().for_each(|x| *x /= norm);
+    }
+    out
+}
+
 /// 语义中心：把多条内容的嵌入按强度加权平均后 L2 归一化
 ///
 /// 权重用 `size_effective`——被强化得多的那条表述更接近这条记忆的核心语义。
@@ -339,6 +360,7 @@ pub async fn absorb_content(
     content: Content,
     new_embedding: &[f32],
     size: f64,
+    beta: f64,
     now: DateTime<Utc>,
 ) -> Result<bool, CoreError> {
     if target.status != BallStatus::Active {
@@ -348,10 +370,9 @@ pub async fn absorb_content(
     let mut updated = target.clone();
     // 语义中心：新内容并进来，向量要往它靠。不重算的话，这条球永远只代表
     // 第一次记下它的那句说法，后续所有变体都被这句话的向量"代表"。
-    updated.embedding = blend_embedding(&[
-        (target.embedding.as_slice(), target.size_effective(now)),
-        (new_embedding, size.clamp(0.0, target.ball_size_ceiling)),
-    ]);
+    // 条目 20：EMA 更新，不是「按强度重新加权平均」。
+    // 重新加权会让新内容一次性占满权重（球的语义身份突变），EMA 让它缓慢漂移。
+    updated.embedding = ema_embedding(&target.embedding, new_embedding, beta);
 
     // R2：把本该新建的球当成一个副本
     let virtual_new = Ball {
@@ -869,10 +890,12 @@ mod tests {
 
         let ball = store.get_ball(BallId(1)).await.unwrap().unwrap();
         assert_eq!(ball.content_list.len(), 2, "新内容追加进 content_list");
-        // R2：10 × (1 - 0.2 × 0.9) = 8.2
+        // 条目 16：兜底合并的强化量 = 显著性 × size_init_factor = 1.0 × 0.5 = 0.5
+        // （不叠加 size_init_min——已有球不需要「保底可扩散」）
+        // R2 合并：10 × (1 - (1 - 8/10) × (1 - 0.5/10)) = 8.1
         assert!(
-            (ball.ball_stored_size - 8.2).abs() < 1e-6,
-            "size 应为 8.2，实际 {}",
+            (ball.ball_stored_size - 8.1).abs() < 1e-6,
+            "size 应为 8.1，实际 {}",
             ball.ball_stored_size
         );
     }

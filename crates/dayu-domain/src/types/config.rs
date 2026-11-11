@@ -211,6 +211,87 @@ pub struct Config {
     // --- 球合并参数 ---
     /// 球合并（docs/13）
     pub merge: MergeConfig,
+
+    // --- 新球创建参数 ---
+    /// 新球创建（docs/01 条目 16/17/20/35）
+    pub create: CreateConfig,
+}
+
+/// 新球创建配置（`docs/01` 条目 16/17/20/35）
+///
+/// 三件事：新球多大（16）、新球接哪几条边（17）、
+/// 追加内容时嵌入怎么平滑（20）。创建来源（35）由调用路径决定，不需配置。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateConfig {
+    /// 新球初始大小保底值：`size = size_init_min + 显著性 × size_init_factor`
+    ///
+    /// 存在的理由：初始大小接近零的球释放的补充不足以突破任何中等阻力管道，
+    /// 会变成永远扩散不出去的「死球」。这个保底值保证新球至少能扩散一次。
+    pub size_init_min: f64,
+    /// 显著性 → 初始大小的敏感度
+    ///
+    /// 强烈的念刚产生时就更有分量：显著性 0.8 的球初始约 0.5，
+    /// 显著性 0.5 的球初始约 0.35。
+    pub size_init_factor: f64,
+    /// 稳定性初始值（天）
+    ///
+    /// 与 `size_init_min` 联合校验：`size_init_min × exp(-Δt_first / 此值)`
+    /// 必须仍大于最小可扩散阈值，否则「保底可扩散」是空头承诺。
+    pub ball_stability_init: f64,
+
+    /// 新球接图余弦阈值
+    ///
+    /// 0.5 是「语义上有明确关联」的保守分界。太低会让新球连上一堆弱相关球、
+    /// 图变乱麻；太高会让大多数新球成为孤岛。
+    pub new_pipe_threshold: f64,
+    /// 新球接图 Top-K
+    ///
+    /// Top-2 而非 Top-5：新球刚创建、语义身份还不稳定（只有一条内容），
+    /// 连太多球会让它过早绑定到多个方向，后续强化时水流分散。
+    pub new_pipe_top_k: usize,
+    /// 新球接图初始粗细系数：`w = 余弦 × 此值`
+    ///
+    /// 刻意做细——新球刚建立，关联强度还没被验证。常规水流不容易通过，
+    /// 但强线索可以突破；后续共激活或结算强化会让它自然变粗。
+    pub new_pipe_initial_factor: f64,
+
+    /// 嵌入 EMA 平滑系数：追加内容时 `e = normalize((1-β)·e_old + β·e_new)`
+    ///
+    /// 球积累多条表述后，语义重心会漂移。整条替换会让最早的内容被遗忘，
+    /// 不更新会让球越来越偏离真实语义。EMA 让球的语义身份**缓慢**漂移，
+    /// 不会因为追加一条内容就突变——所以 β 取 0.1 而非 0.5。
+    pub embedding_blend_beta: f64,
+
+    /// 是否启用共激活建边（默认关闭）
+    ///
+    /// 会增加图密度，MVP 阶段先不开。
+    pub enable_co_activation_pipe: bool,
+    /// 共激活建边初始粗细
+    pub co_activation_initial: f64,
+
+    /// 离线相似补边阈值
+    pub offline_pipe_threshold: f64,
+    /// 离线补边加粗下限：已有管道 `pipe_effective_thickness` 低于此值时允许加粗
+    pub offline_pipe_min: f64,
+}
+
+impl Default for CreateConfig {
+    fn default() -> Self {
+        Self {
+            size_init_min: 0.1,
+            size_init_factor: 0.5,
+            ball_stability_init: 30.0,
+            new_pipe_threshold: 0.5,
+            new_pipe_top_k: 2,
+            new_pipe_initial_factor: 0.5,
+            embedding_blend_beta: 0.1,
+            enable_co_activation_pipe: false,
+            co_activation_initial: 0.1,
+            offline_pipe_threshold: 0.7,
+            offline_pipe_min: 0.05,
+        }
+    }
 }
 
 /// 球合并配置（`docs/13-球合并机制.md` §5）
@@ -337,6 +418,7 @@ impl Default for Config {
             metrics_enabled: true,
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
+            create: CreateConfig::default(),
         }
     }
 }

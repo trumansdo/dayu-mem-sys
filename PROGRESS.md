@@ -32,9 +32,9 @@
 
 ### P1 写入端（`create_ball` 同一事务）
 
-- [ ] 16 新球初始大小：`size_init_min` + 显著性 × `size_init_factor`
-- [ ] 17 新球接图：`new_pipe_threshold` / `new_pipe_top_k` / `new_pipe_initial_factor`
-- [ ] 20 嵌入 EMA：`embedding_blend_beta`，追加内容时平滑更新并归一化
+- [x] 16 新球初始大小：`size_init_min` + 显著性 × `size_init_factor`
+- [x] 17 新球接图：`new_pipe_threshold` / `new_pipe_top_k` / `new_pipe_initial_factor`
+- [x] 20 嵌入 EMA：`embedding_blend_beta`，追加内容时平滑更新并归一化
 - [ ] 35 创建来源补齐：`CoActivation`（结算共激活）/ `OfflineSimilarity`（离线补边）
 
 ### P2 球演化

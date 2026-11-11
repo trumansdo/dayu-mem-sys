@@ -130,6 +130,63 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
             config.start_ball_relative_threshold
         )));
     }
+
+    // 条目 16/17/20：新球创建参数
+    let c = &config.create;
+    if c.size_init_min < 0.0 || c.size_init_factor < 0.0 {
+        return Err(ConfigError::Validation(format!(
+            "size_init_min / size_init_factor 不能为负，当前: {} / {}",
+            c.size_init_min, c.size_init_factor
+        )));
+    }
+    if c.ball_stability_init <= 0.0 {
+        return Err(ConfigError::Validation(format!(
+            "ball_stability_init 必须 > 0，当前: {}",
+            c.ball_stability_init
+        )));
+    }
+    if c.new_pipe_threshold <= 0.0 || c.new_pipe_threshold > 1.0 {
+        return Err(ConfigError::Validation(format!(
+            "new_pipe_threshold 必须在 (0,1] 范围内，当前: {}",
+            c.new_pipe_threshold
+        )));
+    }
+    if c.new_pipe_top_k == 0 {
+        return Err(ConfigError::Validation(
+            "new_pipe_top_k 必须 ≥ 1（0 等于新球永远孤岛，请显式关闭接图而不是置 0）".into(),
+        ));
+    }
+    if !(0.0..=1.0).contains(&c.new_pipe_initial_factor) {
+        return Err(ConfigError::Validation(format!(
+            "new_pipe_initial_factor 必须在 [0,1] 范围内，当前: {}",
+            c.new_pipe_initial_factor
+        )));
+    }
+    if c.embedding_blend_beta <= 0.0 || c.embedding_blend_beta > 1.0 {
+        return Err(ConfigError::Validation(format!(
+            "embedding_blend_beta 必须在 (0,1] 范围内，当前: {}",
+            c.embedding_blend_beta
+        )));
+    }
+    if !(0.0..=1.0).contains(&c.co_activation_initial) {
+        return Err(ConfigError::Validation(format!(
+            "co_activation_initial 必须在 [0,1] 范围内，当前: {}",
+            c.co_activation_initial
+        )));
+    }
+    // 条目 16 的联合约束：`size_init_min` 的保底必须在「第一次被注水」时仍成立，
+    // 而不是只在创建瞬间成立。取 7 天作为「创建到首次被注水」的预期间隔。
+    const DT_FIRST_DAYS: f64 = 7.0;
+    let first_supplement = c.size_init_min
+        * (-DT_FIRST_DAYS / c.ball_stability_init).exp()
+        * config.supplement_ratio;
+    if first_supplement < config.min_water_threshold {
+        return Err(ConfigError::Validation(format!(
+            "size_init_min 与 ball_stability_init 不匹配：7 天后可释放补充 {first_supplement:.4} \
+             低于 min_water_threshold {}，新球会成为死球",
+            config.min_water_threshold
+        )));
+    }
     if config.start_dedupe_threshold < 0.0 || config.start_dedupe_threshold > 1.0 {
         return Err(ConfigError::Validation(format!(
             "start_dedupe_threshold 必须在 [0,1] 范围内（0 = 关闭去重），当前: {}",

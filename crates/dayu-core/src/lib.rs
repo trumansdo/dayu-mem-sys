@@ -87,10 +87,16 @@ fn build_ball(
     id: BallId,
     content: &str,
     embedding: &[f32],
-    size: f64,
+    significance: f64,
     source: TurnId,
     now: chrono::DateTime<chrono::Utc>,
+    cfg: &CreateConfig,
 ) -> Ball {
+    // 条目 16：初始大小 = 保底值 + 显著性 × 敏感度
+    //
+    // 保底值存在的理由：初始大小接近零的球释放的补充不足以突破中等阻力管道，
+    // 会变成永远扩散不出去的「死球」。显著性项让强烈的念刚产生时就更有分量。
+    let size = cfg.size_init_min + significance.clamp(0.0, 1.0) * cfg.size_init_factor;
     Ball {
         id,
         embedding: embedding.to_vec(),
@@ -106,7 +112,9 @@ fn build_ball(
         }],
         content_list_max: 100,
         last_watered: now,
-        ball_stability: 7.0,
+        // 条目 16：稳定性初始值要与 `size_init_min` 联合校验，
+        // 否则「保底可扩散」在第一次注水前就已经失效
+        ball_stability: cfg.ball_stability_init,
         lit_count: 0,
         status: BallStatus::Active,
         domain: None,
@@ -651,9 +659,9 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        size: f64,
+        significance: f64,
     ) -> Result<BallId, Box<dyn std::error::Error + Send + Sync>> {
-        self.create_ball_with_source(storage, content, embedding, size, TurnId(String::new()))
+        self.create_ball_with_source(storage, content, embedding, significance, TurnId(String::new()))
             .await
     }
 
@@ -667,24 +675,78 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        size: f64,
+        significance: f64,
         source: TurnId,
     ) -> Result<BallId, Box<dyn std::error::Error + Send + Sync>> {
         // 写入端兜底（docs/13 §6）：内容与已有球高度相似时并进去，不新建
         if self.config.merge.write_enabled
             && let Some(id) = self
-                .absorb_if_duplicate(storage, content, embedding, size, &source)
+                .absorb_if_duplicate(storage, content, embedding, significance, &source)
                 .await?
         {
             return Ok(id);
         }
 
         let id = storage.allocate_ball_id().await?;
-        let ball = build_ball(id, content, embedding, size, source, chrono::Utc::now());
+        let now = chrono::Utc::now();
+        let ball = build_ball(id, content, embedding, significance, source, now, &self.config.create);
+
+        // 条目 17：新球接图，与建球同一事务——不出现「球建了但管道没建」的半完成状态。
+        // 没有球超过阈值时新球就是孤岛，这是正常状态不是故障。
+        let neighbors = self.new_ball_pipes(storage, embedding, id).await?;
+
         let mut tx = storage.begin_transaction().await?;
         tx.upsert_ball(&ball).await?;
+        for (other, w) in neighbors {
+            let pipe = Pipe {
+                id: storage.allocate_pipe_id().await?,
+                a: id,
+                b: other,
+                pipe_base_thickness: w,
+                pipe_stability: self.config.create.ball_stability_init,
+                last_blocked_at: None,
+                blocked_pass_count_stored: 0,
+                last_flowed: now,
+                source: PipeSource::NewBall,
+                status: PipeStatus::Active,
+            };
+            tx.upsert_pipe(&pipe).await?;
+        }
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// 条目 17：新球接图候选
+    ///
+    /// 用嵌入与已有 active 球算余弦，过滤低于 `new_pipe_threshold` 的，
+    /// 取 Top-K，初始粗细 `w = 余弦 × new_pipe_initial_factor`。
+    /// 刻意做细：关联强度还没被验证，常规水流不容易通过，强线索可以突破。
+    async fn new_ball_pipes(
+        &self,
+        storage: &dyn StorageBackend,
+        embedding: &[f32],
+        self_id: BallId,
+    ) -> Result<Vec<(BallId, f64)>, CoreError> {
+        let cfg = &self.config.create;
+        if embedding.is_empty() || cfg.new_pipe_top_k == 0 {
+            return Ok(Vec::new());
+        }
+        // 多取一个：检索结果可能包含自己（某些后端在提交前就能看到）
+        let hits = match storage
+            .search_by_embedding(embedding, cfg.new_pipe_top_k + 1)
+            .await
+        {
+            Ok(hits) => hits,
+            // 切模型导致维度不匹配时不阻断建球，按「无邻居」处理
+            Err(StorageError::DimensionMismatch { .. }) => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(hits
+            .into_iter()
+            .filter(|(id, cos)| *id != self_id && f64::from(*cos) >= cfg.new_pipe_threshold)
+            .take(cfg.new_pipe_top_k)
+            .map(|(id, cos)| (id, f64::from(cos) * cfg.new_pipe_initial_factor))
+            .collect())
     }
 
     /// 写入端兜底：查最近邻，命中则把内容并进已有球
@@ -699,7 +761,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        size: f64,
+        significance: f64,
         source: &TurnId,
     ) -> Result<Option<BallId>, CoreError> {
         if embedding.is_empty() {
@@ -741,7 +803,18 @@ impl DayuCore {
             injected_count: 0,
             status: ContentStatus::Active,
         };
-        if !merge::absorb_content(storage, &ball, item, embedding, size, chrono::Utc::now()).await?
+        // 条目 16：已有球不需要「保底可扩散」，所以只加强化项，不叠加 size_init_min
+        let gain = significance.clamp(0.0, 1.0) * self.config.create.size_init_factor;
+        if !merge::absorb_content(
+            storage,
+            &ball,
+            item,
+            embedding,
+            gain,
+            self.config.create.embedding_blend_beta,
+            chrono::Utc::now(),
+        )
+        .await?
         {
             return Ok(None);
         }
@@ -792,6 +865,7 @@ impl DayuCore {
                 item.size,
                 item.source.clone(),
                 now,
+                &self.config.create,
             );
             tx.upsert_ball(&ball).await?;
 
@@ -845,6 +919,7 @@ impl DayuCore {
                 *size,
                 TurnId(String::new()),
                 now,
+                &self.config.create,
             );
             tx.upsert_ball(&ball).await?;
             ids.push(id);
@@ -1399,11 +1474,11 @@ mod tests {
         let store = temp_store();
 
         let a = core
-            .create_ball(&store, "第一件事", &basis_embedding(0), 2.0)
+            .create_ball(&store, "第一件事", &basis_embedding(0), 1.0)
             .await
             .unwrap();
         let b = core
-            .create_ball(&store, "第二件事", &basis_embedding(1), 99.0)
+            .create_ball(&store, "第二件事", &basis_embedding(1), 0.0)
             .await
             .unwrap();
         assert_ne!(a, b, "ID 必须递增分配");
@@ -1411,11 +1486,71 @@ mod tests {
         let ball = store.get_ball(a).await.unwrap().unwrap();
         assert_eq!(ball.content_list.len(), 1);
         assert_eq!(ball.content_list[0].text, "第一件事");
-        assert_eq!(ball.ball_stored_size, 2.0);
+        // 条目 16：size = size_init_min + 显著性 × size_init_factor
+        assert_eq!(ball.ball_stored_size, 0.1 + 1.0 * 0.5);
         assert_eq!(ball.status, BallStatus::Active);
 
-        let capped = store.get_ball(b).await.unwrap().unwrap();
-        assert_eq!(capped.ball_stored_size, 10.0);
+        // 显著性 0：只剩保底值，不会小于 size_init_min
+        let floor = store.get_ball(b).await.unwrap().unwrap();
+        assert_eq!(floor.ball_stored_size, 0.1);
+    }
+
+    /// 条目 17：新球接图 —— 只连超阈值的前 Top-K，初始粗细 = 余弦 × factor
+    #[tokio::test]
+    async fn new_ball_links_top_k_above_threshold() {
+        let core = archive_test_core();
+        let store = temp_store();
+
+        // 三个已有球与 query 的余弦：0.8 / 0.8 / 0.4（低于阈值 0.5）
+        // 彼此之间余弦 0.28，不会被写入端兜底合并掉
+        // 默认 store 是 512 维：只在前 3 维放分量，余弦等价于三维情形
+        let basis = |x: f32, y: f32, z: f32| {
+            let mut v = vec![0.0f32; 512];
+            v[0] = x;
+            v[1] = y;
+            v[2] = z;
+            v
+        };
+        let a = core
+            .create_ball(&store, "近一", &basis(0.8, 0.6, 0.0), 1.0)
+            .await
+            .unwrap();
+        let b = core
+            .create_ball(&store, "近二", &basis(0.8, -0.6, 0.0), 1.0)
+            .await
+            .unwrap();
+        let c = core
+            .create_ball(&store, "远", &basis(0.4, 0.0, 0.9165), 1.0)
+            .await
+            .unwrap();
+
+        let new_id = core
+            .create_ball(&store, "新球", &basis(1.0, 0.0, 0.0), 1.0)
+            .await
+            .unwrap();
+
+        let pipes = store.list_pipes().await.unwrap();
+        let mine: Vec<_> = pipes
+            .iter()
+            .filter(|p| p.a == new_id || p.b == new_id)
+            .collect();
+        assert_eq!(mine.len(), 2, "只连 Top-2");
+
+        let others: Vec<_> = mine
+            .iter()
+            .map(|p| if p.a == new_id { p.b } else { p.a })
+            .collect();
+        assert!(others.contains(&a) && others.contains(&b), "应连两个近邻");
+        assert!(!others.contains(&c), "余弦 0.4 < 阈值 0.5 的球不该被连");
+
+        for p in &mine {
+            assert_eq!(p.source, PipeSource::NewBall);
+            assert!(
+                (p.pipe_base_thickness - 0.8 * 0.5).abs() < 1e-6,
+                "初始粗细应为 余弦 × new_pipe_initial_factor，实际 {}",
+                p.pipe_base_thickness
+            );
+        }
     }
 
     #[tokio::test]
