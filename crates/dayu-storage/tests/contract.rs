@@ -370,3 +370,79 @@ async fn graph_version_survives_reopen() {
     let s2 = TriviumStorage::with_dim(p, 2).unwrap();
     assert_eq!(s2.graph_version().await.unwrap(), v1, "重开后必须恢复版本号");
 }
+
+// ============================================================
+// 冷层（docs/01 条目 85）
+// ============================================================
+
+/// 条目 85：转入冷层的内容可按球 ID 回源，且多次转入是追加
+#[tokio::test]
+async fn cold_contents_are_appended_and_reloadable() {
+    use dayu_domain::types::{Content, ContentEncoding, ContentId, ContentStatus, TurnId};
+
+    let store = new_store(8);
+    let mk = |id: u64, text: &str| Content {
+        id: ContentId(id),
+        text: text.to_string(),
+        encoding: ContentEncoding::Raw,
+        source: TurnId(format!("t{id}")),
+        injected_count: 0,
+        status: ContentStatus::Evicted,
+    };
+
+    // 第一轮：转 2 条
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.append_cold_contents(BallId(7), vec![mk(1, "第一条"), mk(2, "第二条")])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let cold = store.load_cold_contents(BallId(7)).await.unwrap();
+    assert_eq!(cold.len(), 2);
+    assert_eq!(cold[0].text, "第一条");
+
+    // 第二轮：再转 1 条，必须是追加不是覆盖
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.append_cold_contents(BallId(7), vec![mk(3, "第三条")])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let cold = store.load_cold_contents(BallId(7)).await.unwrap();
+    assert_eq!(cold.len(), 3, "冷层追加不覆盖");
+    assert_eq!(cold[2].text, "第三条");
+
+    // 没转过的球返回空
+    assert!(store.load_cold_contents(BallId(99)).await.unwrap().is_empty());
+}
+
+/// 条目 85：冷层内容不进 `list_balls`，不污染活跃球扫描
+#[tokio::test]
+async fn cold_nodes_do_not_pollute_ball_listing() {
+    use dayu_domain::types::{Content, ContentEncoding, ContentId, ContentStatus, TurnId};
+
+    let store = new_store(8);
+    seed(&store, vec![ball(1, 1.0, 8)], vec![]).await;
+
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.append_cold_contents(
+        BallId(1),
+        vec![Content {
+            id: ContentId(1),
+            text: "旧内容".into(),
+            encoding: ContentEncoding::Raw,
+            source: TurnId("t".into()),
+            injected_count: 0,
+            status: ContentStatus::Evicted,
+        }],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        store.list_balls(None).await.unwrap().len(),
+        1,
+        "冷层节点不能被当成球"
+    );
+}

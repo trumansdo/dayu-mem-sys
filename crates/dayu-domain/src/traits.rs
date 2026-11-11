@@ -57,6 +57,16 @@ pub trait StorageBackend: Send + Sync {
     /// 是「联想被强化」最直接的证据，光看球的大小看不出来。
     async fn list_pipes(&self) -> Result<Vec<Pipe>, StorageError>;
 
+    /// 读某个球的冷层内容（条目 85）
+    ///
+    /// 冷层是「被淘汰出内容列表的旧内容」，按球 ID 索引。没有则返回空。
+    async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError>;
+
+    /// 最近一次注入快照（没有则 `None`）
+    ///
+    /// 隐式纠正用：`archive_turn` 拿到它才知道「上一轮注入了什么」。
+    async fn latest_injection_snapshot(&self) -> Result<Option<InjectionSnapshot>, StorageError>;
+
     /// 全部纠正审计记录（按追加顺序）
     ///
     /// 条目 87：日志不删除，即使球被硬删——它是「这个球曾经存在过、
@@ -135,6 +145,24 @@ pub trait StorageTx: Send + Sync {
     /// 幂等：删除不存在的球不报错。合并流程里同一球可能被多簇引用，
     /// 让底层容忍重复删除比让每个调用方自己防重更省事。
     async fn delete_ball(&mut self, id: BallId) -> Result<(), StorageError>;
+
+    /// 把内容转入冷层（条目 85）
+    ///
+    /// 淘汰不是删除：内容从球的 `content_list` 移除，但原文留在冷层，
+    /// 按球 ID 可回源。这是「降低可提取性」而不是「销毁」。
+    async fn append_cold_contents(
+        &mut self,
+        ball_id: BallId,
+        contents: Vec<Content>,
+    ) -> Result<(), StorageError>;
+
+    /// 记录一次注入快照（条目 91：隐式纠正的输入）
+    ///
+    /// 保留最近若干轮（由实现侧决定上限），供 `archive_turn` 时的矛盾检测使用。
+    async fn append_injection_snapshot(
+        &mut self,
+        snapshot: InjectionSnapshot,
+    ) -> Result<(), StorageError>;
 
     /// 追加一条纠正审计记录（条目 87：审计先行，与状态变更同事务）
     ///

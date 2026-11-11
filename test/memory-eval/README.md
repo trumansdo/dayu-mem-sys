@@ -41,6 +41,15 @@ node test/memory-eval/run-eval.cjs --dataset longmemeval --split oracle --sample
 | `--config` | 嵌入后端配置名，对应 `test/config/<name>.toml`，默认 `lms` |
 | `--dataset` | `locomo` / `longmemeval` |
 | `--split` | 仅 longmemeval：`oracle` / `s` / `m` |
+| `--merge` | 跑完后对 store 做一次离线合并（`dayu-cli merge`），报告写进 `meta.json` |
+| `--consolidate-split` | 跑完后对 store 做一次离线分裂（`dayu-cli split`），报告写进 `meta.json` |
+
+> `--merge` / `--split` 的**局限**：它们在评测**跑完之后**执行，只记录库的终态。
+> 真正的 A/B 对照（同一份数据，一组巩固、一组不巩固，比答案质量）需要
+> mceval 支持 ingest / query 分离，在两者之间插一步巩固——当前上游不支持。
+> 在那之前，这两个开关的价值是「跑完顺手看巩固能不能跑通、报告长什么样」。
+>
+> 注意 `--split` 已被 longmemeval 的分片参数占用，离线分裂用 `--consolidate-split`。
 | `--sample` | 题目数，**必须**配 `--seed` 或 `--stratified` |
 | `--workers` | 并行题目数，默认 4 |
 | `--top-k` | 同时设 `start_top_n` 与 `max_balls_per_inject`，默认 10 |

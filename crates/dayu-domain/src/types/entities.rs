@@ -217,6 +217,24 @@ pub struct CorrectionLog {
     pub reversible: bool,
 }
 
+/// 一次注入的快照（`docs/01` 条目 91 隐式纠正的输入）
+///
+/// 隐式纠正要判断「注入过的记忆」与「用户后续输入」是否语义矛盾，
+/// 所以必须知道上一轮注入了哪些球。宿主（dsh/pi）不该自己维护这份状态——
+/// 它只调 `recall` 和 `archive_turn`，中间的「注入了什么」由内核记。
+///
+/// 只存球 ID 不存向量：球 embedding 会随强化 EMA 漂移，检测时读**当前**
+/// 向量更符合「这条记忆现在是什么意思」。代价是几十字节/轮，可忽略。
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct InjectionSnapshot {
+    /// 产生这次注入的查询标识
+    pub qid: String,
+    /// 注入了哪些球
+    pub ball_ids: Vec<BallId>,
+    /// 时间
+    pub timestamp: chrono::DateTime<chrono::Utc>,
+}
+
 /// 子图（流动加载）
 #[derive(Clone, Debug)]
 pub struct SubGraph {

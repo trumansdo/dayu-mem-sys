@@ -26,6 +26,9 @@
 //   --workers N          并行题目数，默认 4
 //   --top-k N            把 start_top_n / max_balls_per_inject 调到 N（默认 10）
 //   --link-weight 0.5    同会话相邻回合管道粗细；off = 纯余弦对照
+//   --merge              跑完后对 store 做一次离线合并，报告写进 meta.json
+//   --consolidate-split  跑完后对 store 做一次离线分裂，报告写进 meta.json
+//                        （不用 --split：那是 longmemeval 的分片参数）
 //   --tag <str>          目录后缀，便于区分对照实验
 //   --bin <path>         dayu-serve 可执行文件
 //   --eval-repo <path>   memory-core-eval 仓库根（默认 MCEVAL_REPO 或 D:/code_space/other/memory-core-eval）
@@ -68,6 +71,9 @@ const CONFIG_NAME = args.config || 'lms';
 const WORKERS = Number(args.workers || 4);
 const TOP_K = Number(args['top-k'] || 10);
 const LINK_WEIGHT = String(args['link-weight'] ?? '0.5');
+const RUN_MERGE = Boolean(args.merge);
+// `--split` 已被 longmemeval 的分片参数占用，离线分裂用 `--consolidate-split`
+const RUN_SPLIT = Boolean(args['consolidate-split']);
 const EVAL_REPO = path.resolve(args['eval-repo'] || DEFAULT_EVAL_REPO);
 
 if (!DATASET || !['locomo', 'longmemeval'].includes(DATASET)) {
@@ -230,6 +236,41 @@ function runMceval(env) {
   });
 }
 
+// ---------- 离线巩固（条目 62/63 的公开基准对照入口） ----------
+
+/**
+ * 跑一次离线合并 / 分裂，返回报告。
+ *
+ * 用 `DAYU_CLI` 或 PATH 里的 `dayu-cli`。找不到就记 warning 返回 null——
+ * 公开基准的价值在于「有没有让回答更好」，巩固跑不起来不该让整轮评测失败。
+ */
+function runConsolidation(runDir) {
+  const bin = process.env.DAYU_CLI || 'dayu-cli';
+  const storePath = path.join(runDir, 'store');
+  const out = {};
+
+  const run = (sub, extra) => {
+    const argv = [sub, '--store', storePath, '--config', path.join(runDir, 'config.toml'), ...extra];
+    const r = spawnSync(bin, argv, { encoding: 'utf8' });
+    if (r.error) {
+      console.warn(`[eval] ${sub} 跳过：${r.error.message}`);
+      return { error: String(r.error.message) };
+    }
+    if (r.status !== 0) {
+      console.warn(`[eval] ${sub} 失败（code=${r.status}）：${(r.stderr || '').trim()}`);
+      return { error: (r.stderr || '').trim() };
+    }
+    const line = (r.stdout || '').trim().split(/\r?\n/).pop();
+    console.log(`[eval] ${line}`);
+    return { report: line };
+  };
+
+  // 顺序有依赖：先合并再分裂——合并可能造出该拆的球
+  if (RUN_MERGE) out.merge = run('merge', []);
+  if (RUN_SPLIT) out.split = run('split', []);
+  return out;
+}
+
 // ---------- 主流程 ----------
 
 (async () => {
@@ -237,12 +278,19 @@ function runMceval(env) {
   let server = null;
   let error = null;
 
+  let consolidation = null;
   try {
     if (NEEDS_SERVER) {
       server = await startServer();
       console.log(`[eval] dayu-serve ${server.url}  link_weight=${LINK_WEIGHT}`);
     }
     await runMceval(NEEDS_SERVER ? { DAYU_SERVE_URL: server.url } : {});
+    // 跑完后再做合并/分裂：这时库里才是这一轮真实的记忆分布。
+    // 结果只记录，不参与本轮评分——真正的 A/B 对照需要 mceval 支持
+    // ingest / query 分离（在两者之间插一步），当前只能记录「库的终态」。
+    if (RUN_MERGE || RUN_SPLIT) {
+      consolidation = runConsolidation(runDir);
+    }
   } catch (e) {
     error = String(e.message || e);
     console.error(`[eval] 失败：${error}`);
@@ -268,7 +316,10 @@ function runMceval(env) {
       workers: WORKERS,
       top_k: TOP_K,
       link_weight: LINK_WEIGHT,
+      merge: RUN_MERGE,
+      split: RUN_SPLIT,
     },
+    consolidation,
     git: paths.gitCommit(),
     duration_s: Math.round((Date.now() - startedAt) / 1000),
     result_files: produced,

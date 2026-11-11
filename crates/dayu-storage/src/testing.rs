@@ -94,6 +94,14 @@ impl StorageBackend for TestStore {
         self.opened().graph_version().await
     }
 
+    async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
+        self.opened().load_cold_contents(ball_id).await
+    }
+
+    async fn latest_injection_snapshot(&self) -> Result<Option<InjectionSnapshot>, StorageError> {
+        self.opened().latest_injection_snapshot().await
+    }
+
     async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError> {
         self.opened().list_correction_logs().await
     }

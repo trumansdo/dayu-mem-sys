@@ -51,6 +51,28 @@ fn load_graph_version(db_path: &str) -> u64 {
 /// 且能随事务一起提交——这正是条目 87「日志与状态变更同事务」要求的。
 const LOG_NODE: NodeId = u64::MAX - 1;
 
+/// 注入快照节点 ID（条目 91）
+///
+/// 与审计日志分开：日志是「永久保留」，快照是「只留最近几轮」——
+/// 混在一个节点里会让环形淘汰把日志也削掉。
+const SNAPSHOT_NODE: NodeId = u64::MAX - 2;
+
+/// 冷层节点基址（条目 85）：`COLD_BASE - ball_id`
+///
+/// 每球一个节点而不是一个大 map：内容列表超限是逐球发生的，
+/// 单节点存全库冷内容会让「淘汰一条」变成「重写整张表」。
+const COLD_BASE: NodeId = u64::MAX / 2;
+
+fn cold_node(ball_id: BallId) -> NodeId {
+    COLD_BASE - ball_id.0
+}
+
+/// 保留多少轮注入快照
+///
+/// 隐式纠正只在「下一轮」有意义（用户对刚注入的记忆做出反应），
+/// 8 轮足够覆盖多轮对话的上下文，又不会让节点无限增长。
+const SNAPSHOT_KEEP: usize = 8;
+
 /// 读审计日志（节点不存在时返回空）
 fn load_correction_logs(db: &Database<f32>) -> Result<Vec<CorrectionLog>, StorageError> {
     match db.get(LOG_NODE) {
@@ -58,6 +80,26 @@ fn load_correction_logs(db: &Database<f32>) -> Result<Vec<CorrectionLog>, Storag
             .map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}"))),
         Ok(None) => Ok(Vec::new()),
         Err(e) => Err(StorageError::Io(format!("[TRIVIUM_LOG] {e}"))),
+    }
+}
+
+/// 读某球的冷层内容（节点不存在时返回空）
+fn load_cold(db: &Database<f32>, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
+    match db.get(cold_node(ball_id)) {
+        Ok(Some(view)) => serde_json::from_value(view.payload)
+            .map_err(|e| StorageError::Serialization(format!("[COLD] {e}"))),
+        Ok(None) => Ok(Vec::new()),
+        Err(e) => Err(StorageError::Io(format!("[TRIVIUM_COLD] {e}"))),
+    }
+}
+
+/// 读注入快照（节点不存在时返回空）
+fn load_snapshots(db: &Database<f32>) -> Result<Vec<InjectionSnapshot>, StorageError> {
+    match db.get(SNAPSHOT_NODE) {
+        Ok(Some(view)) => serde_json::from_value(view.payload)
+            .map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}"))),
+        Ok(None) => Ok(Vec::new()),
+        Err(e) => Err(StorageError::Io(format!("[TRIVIUM_SNAPSHOT] {e}"))),
     }
 }
 
@@ -442,6 +484,8 @@ impl StorageBackend for TriviumStorage {
             dirty_pipes: HashMap::new(),
             deleted_balls: Vec::new(),
             pending_logs: None,
+            pending_snapshots: None,
+            pending_cold: HashMap::new(),
             dim: self.dim,
             next_ball_id: Arc::clone(&self.next_ball_id),
             next_pipe_id: Arc::clone(&self.next_pipe_id),
@@ -452,6 +496,22 @@ impl StorageBackend for TriviumStorage {
 
     async fn graph_version(&self) -> Result<u64, StorageError> {
         Ok(self.graph_version.load(Ordering::SeqCst))
+    }
+
+    async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+        load_cold(&db, ball_id)
+    }
+
+    async fn latest_injection_snapshot(&self) -> Result<Option<InjectionSnapshot>, StorageError> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+        Ok(load_snapshots(&db)?.pop())
     }
 
     async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError> {
@@ -474,6 +534,10 @@ struct TriviumTx {
     deleted_balls: Vec<BallId>,
     /// 本事务内已追加的审计日志（None = 还没读过）
     pending_logs: Option<Vec<CorrectionLog>>,
+    /// 本事务内要写入的注入快照（None = 没写过）
+    pending_snapshots: Option<Vec<InjectionSnapshot>>,
+    /// 本事务内要转入冷层的内容，按球分组
+    pending_cold: HashMap<BallId, Vec<Content>>,
     /// 向量维度：审计日志节点也要写向量，必须与库维度一致
     dim: usize,
     /// 与存储共享的 ID 计数器。commit 时把计数器推到 `max(id) + 1`——
@@ -516,6 +580,39 @@ impl StorageTx for TriviumTx {
         updated.ball_stored_size = (effective + delta).clamp(0.0, updated.ball_size_ceiling);
         updated.last_watered = now;
         self.dirty_balls.insert(id, updated);
+        Ok(())
+    }
+
+    async fn append_cold_contents(
+        &mut self,
+        ball_id: BallId,
+        contents: Vec<Content>,
+    ) -> Result<(), StorageError> {
+        self.pending_cold.entry(ball_id).or_default().extend(contents);
+        Ok(())
+    }
+
+    async fn append_injection_snapshot(
+        &mut self,
+        snapshot: InjectionSnapshot,
+    ) -> Result<(), StorageError> {
+        let mut snaps = match self.pending_snapshots.take() {
+            Some(v) => v,
+            None => {
+                let db = self
+                    .db
+                    .lock()
+                    .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+                load_snapshots(&db)?
+            }
+        };
+        snaps.push(snapshot);
+        // 环形淘汰：只留最近 SNAPSHOT_KEEP 轮
+        if snaps.len() > SNAPSHOT_KEEP {
+            let drop = snaps.len() - SNAPSHOT_KEEP;
+            snaps.drain(..drop);
+        }
+        self.pending_snapshots = Some(snaps);
         Ok(())
     }
 
@@ -652,6 +749,26 @@ impl StorageTx for TriviumTx {
             let zero = vec![0.0f32; self.dim];
             db.upsert_with_id(LOG_NODE, &zero, payload)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_LOG] {e}")))?;
+        }
+
+        // 冷层（条目 85）：淘汰的内容按球追加，与球的 content_list 变更同事务
+        for (ball_id, contents) in self.pending_cold.iter() {
+            let mut all = load_cold(&db, *ball_id)?;
+            all.extend(contents.iter().cloned());
+            let payload = serde_json::to_value(&all)
+                .map_err(|e| StorageError::Serialization(format!("[COLD] {e}")))?;
+            let zero = vec![0.0f32; self.dim];
+            db.upsert_with_id(cold_node(*ball_id), &zero, payload)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_COLD] {e}")))?;
+        }
+
+        // 注入快照（条目 91）：与注入本身同事务落盘
+        if let Some(snaps) = self.pending_snapshots.as_ref() {
+            let payload = serde_json::to_value(snaps)
+                .map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}")))?;
+            let zero = vec![0.0f32; self.dim];
+            db.upsert_with_id(SNAPSHOT_NODE, &zero, payload)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_SNAPSHOT] {e}")))?;
         }
 
         for pipe in self.dirty_pipes.values() {

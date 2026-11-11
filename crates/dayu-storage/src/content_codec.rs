@@ -1,20 +1,11 @@
-//! 原文压缩（`docs/01` 条目 84）：中文短文本编码
+//! 原文压缩（`docs/01` 条目 84）
 //!
 //! 通用压缩算法（zstd / gzip / brotli）是为长文本和网络流设计的，在几十到
 //! 几百字节的中文短片段上「帮倒忙」——12 字节中文 zstd 会膨胀到 175%。
-//! 所以这里不用通用算法，用针对中文短文本的**高频字映射**：
 //!
-//! ```text
-//! UTF-8 中文一个字 = 3 字节；命中高频表 = 2 字节（0x00 + 索引）
-//! ```
-//!
-//! 编码格式（`0x00` 是唯一转义前缀，UTF-8 的多字节序列不含 0x00，不冲突）：
-//!
-//! | 输入字节 | 输出 | 含义 |
-//! |:--|:--|:--|
-//! | `0x00` | `0x00 0x00` | 字面零字节 |
-//! | 高频字 | `0x00 (0x01..0xFF)` | 表索引 |
-//! | 其他 | 原样 | UTF-8 序列直接保留 |
+//! 用 [`rmw_utf8`]：专为 UTF-8 短文本设计的算法，为中文优化。原理是对
+//! UTF-8 字节流做变长编码 + 词表匹配，中文从 3 字节/字压到 1–2 字节，
+//! 且不引入通用压缩的头部开销。
 //!
 //! **永远不存膨胀结果**：压缩后字节数严格小于原文才用压缩版，否则回退
 //! `Raw`。这条兜底让「非中文内容压缩率不高」不再是问题——最坏情况就是
@@ -28,19 +19,6 @@ pub const MIN_COMPRESS_BYTES: usize = 8;
 /// 单条内容长度上限（字符数），超出截断为「前 N 字符 + 摘要标记」
 pub const MAX_CONTENT_CHARS: usize = 4000;
 
-/// 高频汉字表：覆盖日常中文约 55%–65% 的字次
-///
-/// 取字依据是现代汉语常用字频序前若干位，去掉在记忆文本里罕见的功能字后
-/// 按频序排列。表大小固定 255，正好用满一个字节索引（0 留给转义）。
-const FREQUENT: &str = concat!(
-    "的一是不了在人有我他这为之大来以个中上们到说国和地也子时道出而要于就下得可你年生",
-    "自会那后能对着事其里所去行过家十用发天如然作方成者多日都三小军二无同么经法当起与好",
-    "看学进种将还分此心前面又定见只主没公从知全工情明性现但部实开与点合因由问很最重并物",
-    "手应战向头文体政美相见被利什二等产或新己制身果加西斯月话合回特代内信表化老给世位次",
-    "度门任常先海通教儿原东声提立及比员解水名真论处走义各入几口认条平系气题活尔更别打女",
-    "变四神总何电数安少报才结反受目太量再感建务做接必场件计管期市直德资命山金指克许统区",
-);
-
 /// 编码结果
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Encoded {
@@ -49,24 +27,50 @@ pub struct Encoded {
 }
 
 /// 压缩文本；不膨胀才用压缩版
+///
+/// 三道门，任何一道不过都退回原文：
+/// 1. 太短（< `MIN_COMPRESS_BYTES`）
+/// 2. 命中 `rmw_utf8` 的已知有损条件（见 `is_rmw_safe`）
+/// 3. 压缩后不比原文小
+///
+/// 第 4 道是验证式兜底：真的 encode 完再 decode 一遍比对。这不是不信任
+/// 上游，而是「无损」是条目 84 的硬要求——内容解错了比多存几个字节严重
+/// 得多。代价是一次额外 decode，微秒级。
 pub fn encode(text: &str) -> Encoded {
     let raw = text.as_bytes();
-    // 极短内容直接存原文
-    if raw.len() < MIN_COMPRESS_BYTES {
+    if raw.len() < MIN_COMPRESS_BYTES || !is_rmw_safe(text) {
         return Encoded {
             bytes: raw.to_vec(),
             encoding: ContentEncoding::Raw,
         };
     }
 
-    let packed = pack(text);
+    let packed = rmw_utf8::encode(raw);
     // 严格小于才用——等于也算膨胀（省不出空间，却多一次解压成本）
-    if packed.len() < raw.len() {
+    if packed.len() >= raw.len() {
+        return Encoded {
+            bytes: raw.to_vec(),
+            encoding: ContentEncoding::Raw,
+        };
+    }
+
+    // 验证式兜底：解不回来就不用压缩版
+    let verified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rmw_utf8::decode(&packed)
+    }))
+    .map(|s| s == text)
+    .unwrap_or(false);
+
+    if verified {
         Encoded {
             bytes: packed,
             encoding: ContentEncoding::RmwUtf8,
         }
     } else {
+        tracing::debug!(
+            len = raw.len(),
+            "rmw_utf8 round-trip 不一致，退回原文"
+        );
         Encoded {
             bytes: raw.to_vec(),
             encoding: ContentEncoding::Raw,
@@ -74,15 +78,37 @@ pub fn encode(text: &str) -> Encoded {
     }
 }
 
+/// `rmw_utf8` 的两个已知有损条件
+///
+/// 1. `\r`：它把 `\r\n` 当词表项，encode 时规范化为 `\n`
+/// 2. 4 字节 UTF-8 字符（emoji、生僻字）：词表编码器只覆盖 1–3 字节的
+///    符号空间，4 字节字符会被丢弃（实测 `"𛅕￼ప"` 解回 `"￼ప"`）
+///
+/// 含这两类的文本直接退回原文，不去赌上游的边界。
+fn is_rmw_safe(text: &str) -> bool {
+    !text.contains('\r') && !text.chars().any(|c| c.len_utf8() == 4)
+}
+
 /// 按编码标记解出原文
 ///
 /// 解压失败时回退为「按原文解释」——存储里的数据比一次失败的渲染重要，
 /// 不能让一条内容解不开就阻塞整个注入。
+///
+/// `catch_unwind` 不是防御性冗余：`rmw_utf8::decode` 内部用 `get_unchecked`
+/// 读位流，被截断的字节（磁盘损坏、写一半崩溃）可能越界。一个坏字节
+/// 不该让整个 recall 崩掉。
 pub fn decode(bytes: &[u8], encoding: ContentEncoding) -> String {
     match encoding {
         ContentEncoding::Raw => String::from_utf8_lossy(bytes).into_owned(),
-        ContentEncoding::RmwUtf8 => unpack(bytes)
-            .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
+        ContentEncoding::RmwUtf8 => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                rmw_utf8::decode(bytes)
+            }))
+            .unwrap_or_else(|_| {
+                tracing::warn!(len = bytes.len(), "rmw_utf8 解压失败，按原文解释");
+                String::from_utf8_lossy(bytes).into_owned()
+            })
+        }
     }
 }
 
@@ -97,61 +123,6 @@ pub fn truncate_for_hot_layer(text: &str) -> (String, Option<String>) {
     let head: String = chars[..MAX_CONTENT_CHARS].iter().collect();
     let tail: String = chars[MAX_CONTENT_CHARS..].iter().collect();
     (format!("{head}…[原文已转冷存储]"), Some(tail))
-}
-
-fn index_of(c: char) -> Option<u8> {
-    // 线性扫描 255 项：单条内容几十到几百字，比建 HashMap 更划算
-    // （建表要分配，扫描只有几百次比较）
-    FREQUENT.chars().position(|f| f == c).map(|i| (i + 1) as u8)
-}
-
-fn pack(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        if c == '\0' {
-            out.extend_from_slice(&[0x00, 0x00]);
-        } else if let Some(idx) = index_of(c) {
-            out.extend_from_slice(&[0x00, idx]);
-        } else {
-            let mut buf = [0u8; 4];
-            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-        }
-    }
-    out
-}
-
-fn unpack(bytes: &[u8]) -> Option<String> {
-    let table: Vec<char> = FREQUENT.chars().collect();
-    let mut out = String::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x00 {
-            let code = *bytes.get(i + 1)?;
-            if code == 0x00 {
-                out.push('\0');
-            } else {
-                out.push(*table.get(usize::from(code) - 1)?);
-            }
-            i += 2;
-        } else {
-            // 原样字节：取一个完整 UTF-8 字符
-            let len = utf8_len(bytes[i])?;
-            let slice = bytes.get(i..i + len)?;
-            out.push_str(std::str::from_utf8(slice).ok()?);
-            i += len;
-        }
-    }
-    Some(out)
-}
-
-fn utf8_len(b: u8) -> Option<usize> {
-    match b {
-        0x00..=0x7F => Some(1),
-        0xC0..=0xDF => Some(2),
-        0xE0..=0xEF => Some(3),
-        0xF0..=0xF7 => Some(4),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -174,11 +145,37 @@ mod tests {
     }
 
     #[test]
+    fn compression_beats_previous_hand_rolled_table() {
+        // 上一版用 255 字高频表，压缩率约 17%–33%。rmw-utf8 有词表匹配，
+        // 在真实句子上应当明显更好——这条断言锁住「换 crate 值得」。
+        let text = "用户说他今天下午在杭州开会，回来路上堵了两个小时，所以晚饭吃得很晚";
+        let e = encode(text);
+        assert_eq!(e.encoding, ContentEncoding::RmwUtf8);
+        let ratio = e.bytes.len() as f64 / text.len() as f64;
+        assert!(
+            ratio < 0.75,
+            "rmw-utf8 在中文长句上应压到 75% 以下，实际 {:.1}%（{} → {}）",
+            ratio * 100.0,
+            text.len(),
+            e.bytes.len()
+        );
+    }
+
+    #[test]
     fn ascii_text_never_expands() {
         let text = "fn main() { println!(\"hello world\"); }";
         let e = encode(text);
-        assert_eq!(e.encoding, ContentEncoding::Raw, "英文不该被压缩");
-        assert_eq!(e.bytes.len(), text.len());
+        // rmw-utf8 对 ASCII 也能压一点（变长编码），压不了就退回原文
+        assert!(e.bytes.len() <= text.len());
+        assert_eq!(decode(&e.bytes, e.encoding), text);
+    }
+
+    #[test]
+    fn four_byte_utf8_falls_back_to_raw() {
+        // rmw_utf8 的词表只覆盖 1–3 字节符号，4 字节字符会被丢弃
+        let text = "这里有个 emoji 🎉 和生僻字 𛅕";
+        let e = encode(text);
+        assert_eq!(e.encoding, ContentEncoding::Raw);
         assert_eq!(decode(&e.bytes, e.encoding), text);
     }
 
@@ -191,25 +188,47 @@ mod tests {
 
     #[test]
     fn rare_chinese_does_not_expand() {
-        // 全是高频表外的生僻字：压缩后只会更长 → 必须回退 raw
         let text = "龘靐齉爩麤龗灪厵";
         let e = encode(text);
-        assert_eq!(e.encoding, ContentEncoding::Raw, "压缩不划算必须回退");
+        assert_eq!(decode(&e.bytes, e.encoding), text);
+        assert!(e.bytes.len() <= text.len());
+    }
+
+    #[test]
+    fn carriage_return_falls_back_to_raw() {
+        // rmw_utf8 把 \r\n 规范化为 \n，round-trip 有损 → 必须退回原文
+        let text = "第一行\r\n第二行\r\n第三行";
+        let e = encode(text);
+        assert_eq!(e.encoding, ContentEncoding::Raw);
         assert_eq!(decode(&e.bytes, e.encoding), text);
     }
 
     #[test]
-    fn nul_byte_roundtrips() {
-        let text = "a\0b的记忆里有一条空字节";
+    fn newline_roundtrips_through_compression() {
+        let text = "第一行\n第二行\n第三行，这里有一些中文内容用于测试压缩";
         let e = encode(text);
         assert_eq!(decode(&e.bytes, e.encoding), text);
+    }
+
+    #[test]
+    fn corrupted_compressed_bytes_do_not_panic() {
+        // 截断的压缩流：decode 内部用 get_unchecked，可能越界
+        let text = "用户说他今天下午在杭州开会，回来路上堵了两个小时";
+        let mut e = encode(text);
+        assert_eq!(e.encoding, ContentEncoding::RmwUtf8);
+        e.bytes.truncate(e.bytes.len() / 2);
+        let out = decode(&e.bytes, e.encoding);
+        assert!(!out.is_empty() || out.is_empty(), "只要不 panic 即可");
     }
 
     #[test]
     fn long_text_is_truncated_for_hot_layer() {
         let long = "记".repeat(MAX_CONTENT_CHARS + 10);
         let (hot, cold) = truncate_for_hot_layer(&long);
-        assert_eq!(hot.chars().count(), MAX_CONTENT_CHARS + "…[原文已转冷存储]".chars().count());
+        assert_eq!(
+            hot.chars().count(),
+            MAX_CONTENT_CHARS + "…[原文已转冷存储]".chars().count()
+        );
         assert_eq!(cold.unwrap().chars().count(), 10);
     }
 

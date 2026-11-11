@@ -250,6 +250,11 @@ pub struct Config {
     ///
     /// 定得低是刻意的：单次矛盾可能只是「这次想换个话题」，不是「你记错了」。
     pub implicit_contradiction_threshold: f64,
+    /// 隐式纠正的检测窗口（秒，条目 91）
+    ///
+    /// 只对「这么久之内注入过的记忆」做矛盾检测。太老的注入快照说明用户
+    /// 早换话题了，拿它跟当前输入比余弦必然很低，会把正常对话误标成矛盾。
+    pub implicit_correction_window_secs: u64,
     /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
     pub judge_backend: BackendKind,
 
@@ -513,6 +518,7 @@ impl Default for Config {
             split: SplitConfig::default(),
             negate_ratio: 0.5,
             implicit_contradiction_threshold: 0.3,
+            implicit_correction_window_secs: 600,
             pipe_archive_inactive_days: 180.0,
             pipe_archive_thickness_threshold: 0.01,
             judge_backend: BackendKind::Rule,

@@ -883,11 +883,21 @@ pub async fn archive_turn(
         format!("{user_text}\n{assistant_text}")
     };
     let emb: Vec<f32> = embedding.into_iter().map(|x| x as f32).collect();
-    st.core
-        .create_ball(&st.storage, &text, &emb, 1.0)
+    // 条目 91：写内容 + 用上一轮的注入快照做隐式纠正检测。
+    // 宿主不需要自己记「上一轮注入了什么」——那是内核的事。
+    let outcome = st
+        .core
+        .archive_turn(&st.storage, &text, &emb, 1.0)
         .instrument(span)
         .await
         .map_err(|e| Error::new(Status::GenericFailure, format!("[ARCHIVE_TURN] {e}")))?;
+    if !outcome.contested.is_empty() {
+        tracing::info!(
+            ball_id = outcome.ball_id.0,
+            contested = outcome.contested.len(),
+            "隐式纠正：标记为 contested"
+        );
+    }
     Ok(())
 }
 

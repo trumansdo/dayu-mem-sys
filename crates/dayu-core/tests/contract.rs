@@ -732,3 +732,93 @@ async fn reopening_after_crash_replays_wal() {
     assert!(ball.is_some(), "已提交事务必须在 WAL 重放后存活");
     assert_eq!(ball.unwrap().ball_stored_size, 5.0);
 }
+
+// ============================================================
+// 隐式纠正（docs/01 条目 91）
+// ============================================================
+
+/// 条目 91：recall 记下注入快照，archive_turn 用它检测矛盾
+///
+/// 这是「宿主不需要自己维护注入状态」的证明：整个过程只调
+/// `recall_with_qid` 和 `archive_turn`，中间的快照由内核写、内核读。
+#[tokio::test]
+async fn archive_turn_detects_contradiction_against_last_recall() {
+    let store = temp_store();
+    // 球 A 的语义方向是 [1, 0]
+    let mut a = ball(1, 5.0, [1.0, 0.0]);
+    a.content_list = vec![content(1, "用户喜欢猫")];
+    seed(&store, vec![a], vec![]).await;
+
+    let core = core();
+
+    // 1. 注入：query 与 A 同向 → A 被注入 → 内核记快照
+    let out = core
+        .recall_with_qid(&store, &[1.0, 0.0], 1.0, dayu_domain::types::QueryId("q-1".into()), Some("猫"))
+        .await
+        .unwrap();
+    assert!(!out.injection_blocks.is_empty(), "应有注入块");
+    let snap = store.latest_injection_snapshot().await.unwrap();
+    assert!(snap.is_some(), "recall 必须留下注入快照");
+    assert_eq!(snap.unwrap().qid, "q-1");
+
+    // 2. 下一轮：用户输入与 A 正交（cos=0 < 阈值 0.3）→ 判为矛盾
+    // 注入时 A 被强化过，所以记的是「标记前后的相对变化」
+    let size_before = store.get_ball(BallId(1)).await.unwrap().unwrap().ball_stored_size;
+    let outcome = core
+        .archive_turn(&store, "我其实很讨厌猫", &[0.0, 1.0], 1.0)
+        .await
+        .unwrap();
+    assert_eq!(outcome.contested, vec![BallId(1)], "应标记 contested");
+
+    let a_after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert_eq!(a_after.status, BallStatus::Contested, "只标争议，不删");
+    assert!(
+        (a_after.ball_stored_size - size_before).abs() < 1e-9,
+        "标记 contested 不扣强度：{size_before} → {}",
+        a_after.ball_stored_size
+    );
+}
+
+/// 条目 91：没有注入快照时不做检测
+#[tokio::test]
+async fn archive_turn_without_snapshot_marks_nothing() {
+    let store = temp_store();
+    seed(&store, vec![ball(1, 5.0, [1.0, 0.0])], vec![]).await;
+
+    let outcome = core()
+        .archive_turn(&store, "随便说点什么", &[0.0, 1.0], 1.0)
+        .await
+        .unwrap();
+
+    assert!(outcome.contested.is_empty(), "没注入过就没有可比对的对象");
+}
+
+/// 条目 91：语义一致时不标记
+#[tokio::test]
+async fn archive_turn_keeps_status_when_semantically_consistent() {
+    let store = temp_store();
+    let mut a = ball(1, 5.0, [1.0, 0.0]);
+    a.content_list = vec![content(1, "用户喜欢猫")];
+    seed(&store, vec![a], vec![]).await;
+
+    let core = core();
+    core.recall_with_qid(
+        &store,
+        &[1.0, 0.0],
+        1.0,
+        dayu_domain::types::QueryId("q-2".into()),
+        Some("猫"),
+    )
+    .await
+    .unwrap();
+
+    // 用户继续聊猫（cos ≈ 1）→ 不该标矛盾
+    let outcome = core
+        .archive_turn(&store, "我家猫今天又拆家了", &[0.98, 0.2], 1.0)
+        .await
+        .unwrap();
+    assert!(outcome.contested.is_empty(), "语义一致不该标争议");
+
+    let a_after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert_eq!(a_after.status, BallStatus::Active);
+}

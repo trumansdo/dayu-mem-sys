@@ -63,6 +63,15 @@ pub struct RecallStats {
     pub elapsed_ms: u64,
 }
 
+/// 一轮结束的结果（条目 91）
+#[derive(Clone, Debug)]
+pub struct ArchiveTurnOutcome {
+    /// 本轮内容写入的球（可能是新建的，也可能是被吸收的已有球）
+    pub ball_id: BallId,
+    /// 因语义矛盾被标记 `contested` 的球
+    pub contested: Vec<BallId>,
+}
+
 /// 回忆输出：注入块 + 本轮统计 + 查询标识
 #[derive(Clone, Debug)]
 pub struct RecallOutput {
@@ -474,6 +483,98 @@ impl DayuCore {
         .await?)
     }
 
+    /// 条目 85：内容列表空但冷层有内容的球，注入前按需回源
+    ///
+    /// 回源只发生在**注入路径**，且只对「active 内容为空」的球——
+    /// 这些球在正常情况下几乎不存在（只有硬上限淘汰 + 纠正归档才会走到），
+    /// 所以不是每轮每球一次 IO。回源结果只放内存，不写回 `content_list`：
+    /// 冷层的内容不该因为被注入一次就回到热层，否则淘汰机制形同虚设。
+    async fn hydrate_cold_contents(
+        &self,
+        storage: &dyn StorageBackend,
+        mut sub: SubGraph,
+    ) -> Result<SubGraph, Box<dyn std::error::Error + Send + Sync>> {
+        for ball in sub.balls.iter_mut() {
+            let has_active = ball
+                .content_list
+                .iter()
+                .any(|c| c.status == ContentStatus::Active);
+            if has_active {
+                continue;
+            }
+            let cold = storage.load_cold_contents(ball.id).await?;
+            if cold.is_empty() {
+                continue;
+            }
+            tracing::debug!(ball_id = ball.id.0, n = cold.len(), "冷层回源");
+            ball.content_list.extend(cold);
+        }
+        Ok(sub)
+    }
+
+    /// 一轮结束：写入内容 + 检测隐式纠正（条目 91）
+    ///
+    /// 这是 `turn_end` 钩子的内核侧实现。宿主只需要在每轮结束时调这一个方法：
+    ///
+    /// 1. 把本轮内容写成球（内部走 `create_ball`，含写入端兜底合并）
+    /// 2. 读最近一次注入快照，与本轮用户输入做矛盾检测
+    /// 3. 命中的球标 `contested`——不删、不扣强度，等离线巩固确认
+    ///
+    /// 为什么由内核做而不是宿主做：注入快照在 `recall` 时由内核写下，
+    /// 宿主根本拿不到「上一轮注入了哪些球」；而且两个客户端（dsh/pi）
+    /// 同时打开时，各自维护一份状态必然不一致。
+    pub async fn archive_turn(
+        &self,
+        storage: &dyn StorageBackend,
+        text: &str,
+        embedding: &[f32],
+        significance: f64,
+    ) -> Result<ArchiveTurnOutcome, Box<dyn std::error::Error + Send + Sync>> {
+        let ball_id = self.create_ball(storage, text, embedding, significance).await?;
+        let contested = self
+            .detect_implicit_correction_from_last_turn(storage, embedding, text)
+            .await?;
+        Ok(ArchiveTurnOutcome { ball_id, contested })
+    }
+
+    /// 用最近一次注入快照做隐式纠正检测（条目 91）
+    ///
+    /// 只对 `implicit_correction_window_secs` 之内的注入生效——太老的快照
+    /// 说明用户早换话题了，拿它跟当前输入比余弦必然很低，会把正常对话
+    /// 误标成矛盾。
+    ///
+    /// 用球的**当前** embedding 而不是注入时的副本：球会随强化 EMA 漂移，
+    /// 检测要回答的是「这条记忆现在是什么意思」。
+    pub async fn detect_implicit_correction_from_last_turn(
+        &self,
+        storage: &dyn StorageBackend,
+        user_embedding: &[f32],
+        user_text: &str,
+    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+        let Some(snap) = storage.latest_injection_snapshot().await? else {
+            return Ok(Vec::new());
+        };
+        let age = chrono::Utc::now()
+            .signed_duration_since(snap.timestamp)
+            .num_seconds();
+        if age > self.config.implicit_correction_window_secs as i64 {
+            tracing::debug!(qid = %snap.qid, age, "注入快照超出检测窗口，跳过");
+            return Ok(Vec::new());
+        }
+        if snap.ball_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let balls = storage.get_balls(&snap.ball_ids).await?;
+        let injected: Vec<(BallId, Vec<f32>)> =
+            balls.iter().map(|b| (b.id, b.embedding.clone())).collect();
+        if injected.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.detect_implicit_correction(storage, &injected, user_embedding, user_text)
+            .await
+    }
+
     /// 全部纠正审计记录（条目 87：日志不删除，硬删后仍保留）
     pub async fn correction_logs(
         &self,
@@ -564,6 +665,7 @@ impl DayuCore {
             self.wake_archived(storage, &start_ids).await?;
             let ball_ids: Vec<BallId> = outcome.iter().map(|l| l.ball_id).collect();
             let sub = storage.load_subgraph(&ball_ids, self.config.max_flow_depth).await?;
+            let sub = self.hydrate_cold_contents(storage, sub).await?;
             let settled = self
                 .settle_engine
                 .settle(
@@ -594,6 +696,30 @@ impl DayuCore {
             recorder.record("tokens", stats.token_count);
             recorder.record("blocked", stats.blocked_pipe_count);
             recorder.record("elapsed_ms", stats.elapsed_ms);
+
+            // 条目 91：记下这次注入了什么。
+            //
+            // 宿主（dsh/pi）只调 recall 和 archive_turn，中间的「注入了哪些球」
+            // 由内核记——否则每个宿主都要自己维护一份跨调用状态，且两个客户端
+            // 同时打开时会各记各的。
+            //
+            // 快照写入不进图版本：`commit` 只在 ball/pipe 变更时递增版本号，
+            // 所以这一步不会让正在进行的 recall 触发重算。
+            let injected: Vec<BallId> = settled
+                .injection_blocks
+                .iter()
+                .flat_map(|b| b.ball_ids.iter().copied())
+                .collect();
+            if !injected.is_empty() {
+                let mut tx = storage.begin_transaction().await?;
+                tx.append_injection_snapshot(InjectionSnapshot {
+                    qid: qid_out.0.clone(),
+                    ball_ids: injected,
+                    timestamp: chrono::Utc::now(),
+                })
+                .await?;
+                tx.commit().await?;
+            }
 
             Ok(RecallOutput {
                 qid: qid_out,
@@ -727,6 +853,7 @@ impl DayuCore {
             let sub = storage
                 .load_subgraph(&ball_ids, self.config.max_flow_depth)
                 .await?;
+            let sub = self.hydrate_cold_contents(storage, sub).await?;
             let settled = self
                 .settle_engine
                 .settle(

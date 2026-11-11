@@ -157,7 +157,7 @@ fn pick_keeper<'a>(balls: &[&'a Ball], now: DateTime<Utc>, s_decay: f64) -> &'a 
 }
 
 /// R4：把副本的内容并进保留球，按文本去重，超出上限按 FIFO 丢弃最旧的
-fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize) {
+fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize, Vec<Content>) {
     let mut list: Vec<Content> = keep.content_list.clone();
     let mut added = 0;
 
@@ -174,8 +174,8 @@ fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize) 
         }
     }
 
-    let dropped = demote_overflow(&mut list, keep.content_list_max);
-    (list, added, dropped)
+    let (dropped, removed) = demote_overflow(&mut list, keep.content_list_max);
+    (list, added, dropped, removed)
 }
 
 /// 条目 85：超上限时把最不常用的内容**淘汰进冷层**，而不是丢弃
@@ -185,7 +185,7 @@ fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize) 
 ///
 /// 硬上限是 `content_list_max × 2`：到那时才物理移除最老的已淘汰内容，
 /// 否则列表会无限膨胀。两级上限让「不丢弃」和「不失控」同时成立。
-fn demote_overflow(list: &mut Vec<Content>, max: usize) -> usize {
+fn demote_overflow(list: &mut Vec<Content>, max: usize) -> (usize, Vec<Content>) {
     let max = max.max(1);
     let overflow = list.len().saturating_sub(max);
     if overflow > 0 {
@@ -198,18 +198,22 @@ fn demote_overflow(list: &mut Vec<Content>, max: usize) -> usize {
         }
     }
 
+    // 硬上限：到 `max × 2` 才物理移除最老的已淘汰内容——但移除不等于丢弃，
+    // 调用方要把它们写进冷层（条目 85「淘汰不是删除，是转入冷层」）
     let hard_cap = max * 2;
+    let mut removed = Vec::new();
     if list.len() > hard_cap {
         let need = list.len() - hard_cap;
         let mut evicted: Vec<usize> = (0..list.len())
             .filter(|i| list[*i].status == dayu_domain::types::ContentStatus::Evicted)
             .collect();
         evicted.sort_unstable();
+        // 从后往前删，下标不会失效；同时按逆序收集，冷层里保持原顺序
         for i in evicted.into_iter().take(need).rev() {
-            list.remove(i);
+            removed.push(list.remove(i));
         }
     }
-    overflow
+    (overflow, removed)
 }
 
 /// 无向边的规范端点对
@@ -296,7 +300,8 @@ pub async fn merge_cluster(
     let size_after = merged_size(&candidates, now, s_decay);
 
     // R4
-    let (content_list, contents_added, contents_dropped) = merge_contents(keep, &dupes);
+    let (content_list, contents_added, contents_dropped, contents_removed) =
+        merge_contents(keep, &dupes);
 
     // R3：需要簇内球 1 跳内的所有边
     let cluster: HashSet<BallId> = candidates.iter().map(|b| b.id).collect();
@@ -324,6 +329,10 @@ pub async fn merge_cluster(
 
     let mut tx = storage.begin_transaction().await?;
     tx.upsert_ball(&keeper).await?;
+    // 条目 85：合并后溢出硬上限的内容转入冷层，不丢弃
+    if !contents_removed.is_empty() {
+        tx.append_cold_contents(keeper.id, contents_removed).await?;
+    }
 
     let mut pipes_created = 0;
     let mut pipes_strengthened = 0;
@@ -524,16 +533,19 @@ pub async fn absorb_content(
     updated.ball_stored_size = merged_size(&[target, &virtual_new], now, s_decay);
 
     // R4：按文本去重；重复内容不重复存，但上面的 R2 已经算过这次强化
+    let mut tx = storage.begin_transaction().await?;
     if !updated.content_list.iter().any(|c| c.text == content.text) {
         updated.content_list.push(content);
         // 条目 85：溢出不是「丢掉最老的」，而是「把最不常用的收进冷层」
-        demote_overflow(&mut updated.content_list, updated.content_list_max);
+        let (_, removed) = demote_overflow(&mut updated.content_list, updated.content_list_max);
+        if !removed.is_empty() {
+            tx.append_cold_contents(updated.id, removed).await?;
+        }
     }
 
     // 这次写入就是一次强化，衰减基准跟着刷新
     updated.last_watered = now;
 
-    let mut tx = storage.begin_transaction().await?;
     tx.upsert_ball(&updated).await?;
     tx.commit().await?;
     Ok(true)
@@ -837,7 +849,7 @@ mod tests {
         });
 
         let dupes = vec![&d1];
-        let (list, added, dropped) = merge_contents(&keep, &dupes);
+        let (list, added, dropped, _) = merge_contents(&keep, &dupes);
         assert_eq!(added, 1, "只有 B 是新的");
         assert_eq!(list.len(), 2);
         assert_eq!(dropped, 0);
@@ -852,7 +864,7 @@ mod tests {
             injected_count: 0,
             status: dayu_domain::types::ContentStatus::Active,
         });
-        let (list, _, dropped) = merge_contents(&keep, &[&d1, &d2]);
+        let (list, _, dropped, _) = merge_contents(&keep, &[&d1, &d2]);
         assert_eq!(dropped, 1);
         // 条目 85：溢出不是丢弃，是把最不常用的收进冷层——内容还在，只是不再 Active
         assert_eq!(list.len(), 3, "内容不物理移除");
