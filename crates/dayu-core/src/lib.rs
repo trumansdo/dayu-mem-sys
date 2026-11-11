@@ -5,6 +5,7 @@
 //! - 暴露 recall / judge_turn / archive_turn / correct_memory / get_stats
 
 pub mod correction;
+pub mod split;
 mod merge;
 
 use dayu_domain::traits::*;
@@ -24,6 +25,8 @@ pub struct ArchiveReport {
     pub archived: usize,
     /// 本次被唤醒的球数（由 recall 触发，手动唤醒时也计）
     pub woken: usize,
+    /// 本次新归档的管道数（条目 43）
+    pub archived_pipes: usize,
 }
 
 /// 核心统计
@@ -414,6 +417,25 @@ impl DayuCore {
         log_id: uuid::Uuid,
     ) -> Result<correction::CorrectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
         Ok(correction::undo_correction(storage, log_id).await?)
+    }
+
+    /// 条目 42：球分裂——簇内内聚度不足时拆成多个球
+    ///
+    /// 只有真的能拆出 ≥2 个簇才动手；拆不开返回 `Ok(None)`。
+    pub async fn split_ball(
+        &self,
+        storage: &dyn StorageBackend,
+        ball_id: BallId,
+        cluster_threshold: f64,
+    ) -> Result<Option<split::SplitOutcome>, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(split::split_ball(
+            self.config.as_ref(),
+            storage,
+            self.embedding_backend.as_ref(),
+            ball_id,
+            cluster_threshold,
+        )
+        .await?)
     }
 
     /// 条目 91：隐式纠正——注入过的记忆与用户后续输入语义矛盾时标记 `contested`
@@ -1248,7 +1270,20 @@ impl DayuCore {
             victims.extend(rest.into_iter().take(need).map(|b| b.id));
         }
 
-        if victims.is_empty() {
+        // 条目 43：管道归档与球同构——`last_flowed` + `w_eff` 两个条件同时满足
+        let pipe_victims: Vec<Pipe> = storage
+            .list_pipes()
+            .await?
+            .into_iter()
+            .filter(|p| {
+                p.status == PipeStatus::Active
+                    && (now - p.last_flowed).num_seconds().max(0) as f64 / 86_400.0
+                        > cfg.pipe_archive_inactive_days
+                    && p.effective_thickness(now) < cfg.pipe_archive_thickness_threshold
+            })
+            .collect();
+
+        if victims.is_empty() && pipe_victims.is_empty() {
             return Ok(ArchiveReport::default());
         }
 
@@ -1256,11 +1291,16 @@ impl DayuCore {
         for id in &victims {
             tx.update_ball_status(*id, BallStatus::Archived).await?;
         }
+        for mut pipe in pipe_victims.iter().cloned() {
+            pipe.status = PipeStatus::Archived;
+            tx.upsert_pipe(&pipe).await?;
+        }
         tx.commit().await?;
 
         Ok(ArchiveReport {
             archived: victims.len(),
             woken: 0,
+            archived_pipes: pipe_victims.len(),
         })
     }
 

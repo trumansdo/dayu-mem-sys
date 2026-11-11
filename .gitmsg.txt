@@ -1,33 +1,35 @@
-feat(correction): 隐式纠正 + contested 状态转换（条目 91/22）
+feat(lifecycle): 球分裂 + 管道归档（条目 42/43）
 
-## 条目 91：隐式纠正
+## 条目 42：球分裂
 
-`detect_implicit_correction`：注入过的记忆与用户后续输入的余弦低于
-`implicit_contradiction_threshold`（0.3）→ 标记 `contested`。
+`split_ball` 是合并的逆操作：一个球里塞了语义上并不相干的几条内容，
+说明它当初被错误合并了。
 
-只标记，不扣强度、不重置 S、不删除。单次矛盾可能只是「这次想换个话题」，
-不是「你记错了」——等离线巩固用更多上下文确认。日志来源 `user_implicit`。
+- 内容没有自己的嵌入字段，分裂时**重新嵌入**——这是分裂比合并贵的原因
+- 贪心 + 阈值聚类，不用 k-means：k 需要预先指定，而「该拆成几个」
+  正是要回答的问题
+- 保留最大簇（原球 id 继续可用），其余拆成新球
+- 强度按内容数占比分到各簇，总量守恒（条目 89 的对称性）
+- 簇之间建弱管道 `w = 质心余弦 × 0.3`（与离线补边同构）
+- 写 `SplitBall` 审计
 
-阈值定得低是刻意的：宁可漏判，不可误伤正确记忆。
+拆不开（只有 1 簇）返回 `Ok(None)`，不动库。
 
-## 条目 22/34：contested 参与流动，archived 休眠
+## 条目 43：管道归档
 
-- `Contested` 仍参与流动与注入——它只是「有争议」，不是不存在。
-  注入时应带标注（渲染层，未做）。
-- `Archived` 作为**中间节点**不参与扩散，否则「休眠」形同虚设。
-  但深度 0（强线索直接命中）仍可被点亮并唤醒——`recall` 的
-  `wake_archived` 依赖这条路径。
-- `search_by_embedding` 只排除 `Deleted`：归档球必须能被检索到，
-  否则强线索永远命不中它、唤醒机制失效。是否参与多跳由流动层决定，
-  存储层不替上层做这个决定。
+与球归档同构，但需要**两个条件同时满足**：
+- 久未走通：`last_flowed` 超过 `pipe_archive_inactive_days`（180 天）
+- 已细到几乎不存在：`effective_thickness < pipe_archive_thickness_threshold`（0.01）
+
+只看时间会把「很久没走但依然很粗」的强关联误归档——那恰恰是最该保留的。
+管道的归档期比球短：关联比记忆本身更容易失效。
+
+`ArchiveReport` 加 `archived_pipes`。
 
 ## 测试
 
-4 条契约：
-- 语义矛盾 → contested，强度与 S 不变
-- 语义一致 → 不标记
-- 已 contested 不重复标记，且仍可被检索
-- 归档球作为中间节点不被点亮
+3 条契约：拆成两簇且强度守恒、内聚内容不分裂、
+管道归档只在「久未走 + 极细」时触发（粗管保留、新管保留）。
 
-`cargo test --workspace --all-features`：278 通过 / 0 失败
+`cargo test --workspace --all-features`：281 通过 / 0 失败
 clippy 0 警告

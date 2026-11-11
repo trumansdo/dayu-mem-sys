@@ -430,3 +430,137 @@ async fn archived_ball_is_not_lit_as_intermediate() {
         "归档球作为中间节点不该被点亮、更不该被注入"
     );
 }
+
+// ============================================================
+// 球分裂（docs/01 条目 42）
+// ============================================================
+
+fn content(id: u64, text: &str) -> dayu_domain::types::Content {
+    dayu_domain::types::Content {
+        id: ContentId(id),
+        text: text.to_string(),
+        encoding: ContentEncoding::Raw,
+        source: TurnId(format!("turn-{id}")),
+        injected_count: 0,
+        status: ContentStatus::Active,
+    }
+}
+
+/// 条目 42：两条相近 + 一条正交 → 拆成两个球，强度按内容数守恒分配
+#[tokio::test]
+async fn split_separates_incoherent_cluster() {
+    let store = temp_store();
+    let core = core();
+
+    let mut b = ball(1, 9.0, [0.6, 0.6]);
+    b.content_list = vec![
+        content(0, "养猫"),
+        content(1, "养猫的注意事项"),
+        content(2, "股票估值"),
+    ];
+    seed(&store, vec![b], vec![]).await;
+
+    let mut fixed = dayu_core::split::FixedEmbeddings::default();
+    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
+    fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
+    fixed.0.insert("股票估值".into(), vec![0.0, 1.0]);
+
+    let out = dayu_core::split::split_ball(
+        core.config(),
+        &store,
+        &fixed,
+        BallId(1),
+        0.85,
+    )
+    .await
+    .unwrap()
+    .expect("内聚度不足，应当分裂");
+
+    assert_eq!(out.clusters, 2);
+    assert_eq!(out.created.len(), 1);
+
+    let kept = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let new = store.get_ball(out.created[0]).await.unwrap().unwrap();
+    assert_eq!(kept.content_list.len(), 2, "最大簇留在原球");
+    assert_eq!(new.content_list.len(), 1);
+
+    // 条目 89 的对称性：强度按内容数占比分，总量守恒
+    assert!((kept.ball_stored_size + new.ball_stored_size - 9.0).abs() < 1e-9);
+    assert!((kept.ball_stored_size - 6.0).abs() < 1e-9);
+    assert!((new.ball_stored_size - 3.0).abs() < 1e-9);
+
+    let logs = core.correction_logs(&store).await.unwrap();
+    assert_eq!(logs.len(), 1, "分裂必须留审计");
+    assert_eq!(logs[0].correction_type, dayu_domain::types::CorrectionType::SplitBall);
+}
+
+/// 条目 42：内容本来就内聚 → 不分裂
+#[tokio::test]
+async fn coherent_ball_is_not_split() {
+    let store = temp_store();
+    let core = core();
+
+    let mut b = ball(1, 9.0, [0.6, 0.6]);
+    b.content_list = vec![content(0, "养猫"), content(1, "养猫的注意事项")];
+    seed(&store, vec![b], vec![]).await;
+
+    let mut fixed = dayu_core::split::FixedEmbeddings::default();
+    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
+    fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
+
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1), 0.85)
+        .await
+        .unwrap();
+    assert!(out.is_none(), "内聚度足够，不该分裂");
+    assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+}
+
+/// 条目 43：管道归档需要「久未走通」与「已细到几乎不存在」两个条件同时满足
+#[tokio::test]
+async fn archive_sweep_retires_only_stale_thin_pipes() {
+    let store = temp_store();
+    let core = core();
+
+    let old = chrono::Utc::now() - chrono::Duration::days(400);
+    let fresh = chrono::Utc::now();
+    let mk = |id: u64, w: f64, last: chrono::DateTime<chrono::Utc>| dayu_domain::types::Pipe {
+        id: dayu_domain::types::PipeId(id),
+        a: BallId(0),
+        b: BallId(id + 1),
+        pipe_base_thickness: w,
+        // S=365：400 天后仍保留 33% 粗细，才测得出「久未走通但很粗要保留」
+        pipe_stability: 365.0,
+        last_blocked_at: None,
+        blocked_pass_count_stored: 0,
+        last_flowed: last,
+        source: dayu_domain::types::PipeSource::Manual,
+        status: dayu_domain::types::PipeStatus::Active,
+    };
+
+    seed(
+        &store,
+        vec![
+            ball(0, 5.0, [0.6, 0.6]),
+            ball(1, 5.0, [0.6, 0.6]),
+            ball(2, 5.0, [0.6, 0.6]),
+            ball(3, 5.0, [0.6, 0.6]),
+        ],
+        vec![
+            mk(0, 0.005, old),   // 久未走通 + 极细 → 归档
+            mk(1, 0.9, old),     // 久未走通但很粗 → 保留（强关联）
+            mk(2, 0.005, fresh), // 极细但刚走过 → 保留
+        ],
+    )
+    .await;
+
+    let report = core.archive_sweep(&store).await.unwrap();
+    assert_eq!(report.archived_pipes, 1);
+
+    let pipes = store.list_pipes().await.unwrap();
+    let retired: Vec<_> = pipes
+        .iter()
+        .filter(|p| p.status == dayu_domain::types::PipeStatus::Archived)
+        .collect();
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].id, dayu_domain::types::PipeId(0));
+}

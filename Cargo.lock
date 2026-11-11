@@ -685,6 +685,7 @@ dependencies = [
 name = "dayu-core"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "dayu-config",
  "dayu-domain",

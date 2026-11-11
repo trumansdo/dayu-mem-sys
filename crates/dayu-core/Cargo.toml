@@ -17,6 +17,7 @@ serde_json.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+async-trait.workspace = true
 
 [features]
 default = []

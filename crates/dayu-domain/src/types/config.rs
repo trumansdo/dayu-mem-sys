@@ -229,6 +229,16 @@ pub struct Config {
     /// 0.5 表示「一次完全否定砍掉一半强度」——不归零，因为单次否定可能是
     /// 情绪化或误触，球仍应可被强线索唤醒。
     pub negate_ratio: f64,
+    /// 管道归档：多久没被走通就休眠（天，条目 43）
+    ///
+    /// 比球的 `archive_inactive_days` 短：管道是「关联」，关联比记忆本身
+    /// 更容易失效——很久没一起被想起的两个球，连接已经名存实亡。
+    pub pipe_archive_inactive_days: f64,
+    /// 管道归档：有效粗细低于此值才算休眠（条目 43）
+    ///
+    /// 两个条件必须同时满足：既久未走通、又已经细到几乎不存在。
+    /// 只看时间会把「很久没走但依然很粗」的强关联误归档。
+    pub pipe_archive_thickness_threshold: f64,
     /// 隐式纠正矛盾阈值（条目 91）
     ///
     /// 注入过的记忆与用户后续输入的余弦低于此值 → 认为语义矛盾，
@@ -449,6 +459,8 @@ impl Default for Config {
             merge: MergeConfig::default(),
             negate_ratio: 0.5,
             implicit_contradiction_threshold: 0.3,
+            pipe_archive_inactive_days: 180.0,
+            pipe_archive_thickness_threshold: 0.01,
             judge_backend: BackendKind::Rule,
             create: CreateConfig::default(),
         }
