@@ -191,7 +191,8 @@ pub struct Config {
     // --- 存储参数 ---
     /// 数据库文件路径
     ///
-    /// 优先级：`init(configToml, dbPath)` 的 `dbPath` 参数 > 本字段 > `./dayu-mem.tdb`。
+    /// 优先级：`init(configToml, dbPath)` 的 `dbPath` 参数 > 本字段。
+    /// **没有默认值**：两者都缺时 `init` 直接报错，不会静默落到当前工作目录。
     /// 测试环境统一指向 `test/` 下，避免污染仓库根。
     pub db_path: Option<String>,
 

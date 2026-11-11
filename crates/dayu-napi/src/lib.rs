@@ -247,10 +247,19 @@ pub fn init(config_toml: String, db_path: Option<String>) -> napi::Result<()> {
     let config: Config = toml::from_str(&config_toml)
         .map_err(|e| Error::new(Status::InvalidArg, format!("[CONFIG_PARSE] {e}")))?;
 
-    // 优先级：显式参数 > 配置里的 db_path > 默认文件名
+    // 优先级：显式参数 > 配置里的 db_path。**没有默认值。**
+    //
+    // 落库位置必须是调用方的明确决定。曾经兜底到 `./dayu-mem.tdb`，结果是任何漏传
+    // 参数的脚本都往当前工作目录（仓库根）落库，多轮实验的数据混在一起，还留下一堆
+    // 无主的 `.vec` / `.wal` / `.pld.<generation>`。这种错必须当场炸，不能静默兜底。
     let path = db_path
         .or_else(|| config.db_path.clone())
-        .unwrap_or_else(|| "dayu-mem.tdb".to_string());
+        .ok_or_else(|| {
+            Error::new(
+                Status::InvalidArg,
+                "[CONFIG_MISSING_DB_PATH] 必须指定 db_path（显式参数或配置里的 db_path）",
+            )
+        })?;
 
     let config = Arc::new(config);
 
