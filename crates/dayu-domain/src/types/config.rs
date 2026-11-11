@@ -224,6 +224,10 @@ pub struct Config {
     /// 球合并（docs/13）
     pub merge: MergeConfig,
 
+    // --- 球分裂参数 ---
+    /// 球分裂（docs/01 条目 63）
+    pub split: SplitConfig,
+
     /// 否定强度系数（条目 89/90）：`扣减量 = size × severity × 此值`
     ///
     /// 0.5 表示「一次完全否定砍掉一半强度」——不归零，因为单次否定可能是
@@ -386,6 +390,55 @@ impl Default for MergeConfig {
     }
 }
 
+/// 球分裂参数（`docs/01` 条目 63）
+///
+/// 判据只有两条：**内容条数够**且**内聚度低**。两个都是配置，不写死——
+/// 阈值该多少取决于嵌入模型和语料，写在代码里等于把某次实测结果固化。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SplitConfig {
+    /// 离线分裂是否启用
+    pub offline_enabled: bool,
+    /// 内聚度阈值：球内内容两两平均余弦低于此值 → 语义方向不集中
+    ///
+    /// 0.6 是条目 63 的建议起点。太低会让「本来就是一个方向、只是表述不同」
+    /// 的球被拆开（拆完每个球只剩一条内容，图会碎成渣）；太高则永远不拆。
+    pub cohesion_threshold: f64,
+    /// 内容条数下限
+    ///
+    /// 条目 63 的「样本不足」约束：两条内容的内聚度只有一对余弦，
+    /// 噪声就能让它低于阈值。5 是建议起点。
+    pub min_contents: usize,
+    /// 聚类阈值：组内平均余弦 ≥ 此值才归为一组
+    ///
+    /// 必须严格大于 `cohesion_threshold`，否则「判为不集中」的球
+    /// 聚出来还是一组，自相矛盾。
+    pub cluster_threshold: f64,
+    /// 一轮最多扫描多少个球
+    pub max_balls: usize,
+    /// 一轮最多执行多少次分裂
+    ///
+    /// 和合并同理：一次拆太多会让图在短时间内剧烈变形，
+    /// 观测上看不出是哪个参数造成的。
+    pub max_splits: usize,
+    /// 试运行：只统计不落库，用于调阈值
+    pub dry_run: bool,
+}
+
+impl Default for SplitConfig {
+    fn default() -> Self {
+        Self {
+            offline_enabled: true,
+            cohesion_threshold: 0.6,
+            min_contents: 5,
+            cluster_threshold: 0.75,
+            max_balls: 2_000,
+            max_splits: 100,
+            dry_run: false,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -457,6 +510,7 @@ impl Default for Config {
             metrics_enabled: true,
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
+            split: SplitConfig::default(),
             negate_ratio: 0.5,
             implicit_contradiction_threshold: 0.3,
             pipe_archive_inactive_days: 180.0,

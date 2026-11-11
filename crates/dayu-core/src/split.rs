@@ -28,17 +28,17 @@ pub struct SplitOutcome {
 
 /// 尝试分裂一个球
 ///
-/// `cluster_threshold`：两条内容余弦 ≥ 此值归为同一簇。默认取
-/// `merge.offline_threshold`——分裂用的判据应当与合并对称：合并时认为
-/// 「够像」的阈值，分裂时也认为「够像」。
+/// 两个判据全部来自 `config.split`（条目 63），不写死也不由调用方传：
+/// 1. active 内容条数 ≥ `min_contents`——太少是噪声，不是混了多个方向
+/// 2. 内聚度（两两平均余弦）< `cohesion_threshold`——语义还集中就不该拆
 ///
-/// 只有真的能拆出 ≥2 个簇才动手；拆不开返回 `Ok(None)`。
+/// 通过判据后再用 `cluster_threshold` 聚类，聚不出 ≥2 簇同样不拆。
+/// 拆不开返回 `Ok(None)`。
 pub async fn split_ball(
     config: &Config,
     storage: &dyn StorageBackend,
     backend: &dyn EmbeddingBackend,
     ball_id: BallId,
-    cluster_threshold: f64,
 ) -> Result<Option<SplitOutcome>, CoreError> {
     let Some(ball) = storage.get_ball(ball_id).await? else {
         return Ok(None);
@@ -49,7 +49,9 @@ pub async fn split_ball(
         .filter(|c| c.status == ContentStatus::Active)
         .cloned()
         .collect();
-    if contents.len() < 2 {
+    // 条目 63：内容条数太少不分裂——两条内容的内聚度只有一对余弦，
+    // 噪声就能让它低于阈值
+    if contents.len() < config.split.min_contents {
         return Ok(None);
     }
 
@@ -59,6 +61,13 @@ pub async fn split_ball(
         embeddings.push(backend.embed(&c.text).await?);
     }
 
+    // 条目 63：内聚度还高不分裂（语义还集中，没到该拆的时候）
+    let cohesion_before = cohesion(&embeddings);
+    if cohesion_before >= config.split.cohesion_threshold {
+        return Ok(None);
+    }
+
+    let cluster_threshold = config.split.cluster_threshold;
     let clusters = cluster_by_similarity(&embeddings, cluster_threshold);
     if clusters.len() < 2 {
         return Ok(None);
@@ -136,9 +145,10 @@ pub async fn split_ball(
         }),
         source: "offline_consolidation".into(),
         reason: format!(
-            "簇内内聚度不足：{} 条内容分成 {} 簇（阈值 {cluster_threshold:.2}）",
+            "簇内内聚度不足：{} 条内容分成 {} 簇（内聚度 {cohesion_before:.3} < {:.2}，聚类阈值 {cluster_threshold:.2}）",
             contents.len(),
-            clusters.len()
+            clusters.len(),
+            config.split.cohesion_threshold,
         ),
         timestamp: now,
         reversible: false,
@@ -159,6 +169,28 @@ pub async fn split_ball(
         clusters: clusters.len(),
         log_id,
     }))
+}
+
+/// 内聚度：所有内容对余弦的平均
+///
+/// 条目 63 的判据。n 条内容有 n(n-1)/2 对，全部取平均——
+/// 不用「与球心的平均距离」：球心本身是内容的平均，和它的距离
+/// 会被离群点拉偏，而两两平均对「几条内容各说各的」更敏感。
+pub fn cohesion(vectors: &[Vec<f32>]) -> f64 {
+    if vectors.len() < 2 {
+        return 1.0;
+    }
+    let mut sum = 0.0;
+    let mut pairs = 0usize;
+    for i in 0..vectors.len() {
+        for j in (i + 1)..vectors.len() {
+            sum += f64::from(
+                dayu_domain::math::cosine_similarity(&vectors[i], &vectors[j]).unwrap_or(0.0),
+            );
+            pairs += 1;
+        }
+    }
+    sum / pairs as f64
 }
 
 /// 贪心聚类：按余弦阈值把内容分组
@@ -244,5 +276,160 @@ impl EmbeddingBackend for FixedEmbeddings {
 
     fn dimension(&self) -> usize {
         self.0.values().next().map(|v| v.len()).unwrap_or(0)
+    }
+}
+
+// ============================================================
+// 离线扫描（条目 63 的第一个触发时机）
+// ============================================================
+
+/// 一轮离线分裂扫描的统计
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitReport {
+    /// 扫描的活跃球数
+    pub scanned: usize,
+    /// 条数够的候选球数（内聚度判断之前）
+    pub eligible: usize,
+    /// 实际执行的分裂数
+    pub split: usize,
+    /// 新建的球总数
+    pub new_balls: usize,
+    /// 试运行
+    pub dry_run: bool,
+    /// 观察用：候选里最低的内聚度
+    pub lowest_cohesion: f64,
+}
+
+/// 离线扫描：找出内聚度低的球并分裂
+///
+/// 条目 63 的第一个触发时机：**离线巩固阶段扫描**。不挂写入路径、不挂
+/// 定时器——巩固本来就是离线过程（条目 165「离线巩固可 CLI 化」），
+/// 由调用方（CLI / napi / 巩固任务）决定何时跑。
+///
+/// 扫描成本是 O(N_balls × n²)：每个候选球要嵌入 n 条内容、算 n(n-1)/2 对
+/// 余弦。所以先用 `min_contents` 过滤——条数不够的球根本进不了嵌入环节，
+/// 实际开销远小于全库两两计算。
+pub async fn sweep(
+    config: &Config,
+    storage: &dyn StorageBackend,
+    backend: &dyn EmbeddingBackend,
+    dry_run: Option<bool>,
+) -> Result<SplitReport, CoreError> {
+    let cfg = &config.split;
+    let dry_run = dry_run.unwrap_or(cfg.dry_run);
+
+    let mut balls = storage.list_balls(Some(BallStatus::Active)).await?;
+    balls.truncate(cfg.max_balls);
+
+    let mut report = SplitReport {
+        scanned: balls.len(),
+        eligible: 0,
+        split: 0,
+        new_balls: 0,
+        dry_run,
+        lowest_cohesion: 1.0,
+    };
+
+    for ball in &balls {
+        let active = ball
+            .content_list
+            .iter()
+            .filter(|c| c.status == ContentStatus::Active)
+            .count();
+        if active < cfg.min_contents {
+            continue;
+        }
+        report.eligible += 1;
+
+        if report.split >= cfg.max_splits {
+            continue;
+        }
+
+        // 试运行也要算内聚度，否则「试运行」看不出能拆几个
+        if dry_run {
+            let texts: Vec<String> = ball
+                .content_list
+                .iter()
+                .filter(|c| c.status == ContentStatus::Active)
+                .map(|c| c.text.clone())
+                .collect();
+            let Ok(vectors) = backend.embed_batch(&texts).await else {
+                continue;
+            };
+            if vectors.len() != texts.len() {
+                continue;
+            }
+            let c = cohesion(&vectors);
+            report.lowest_cohesion = report.lowest_cohesion.min(c);
+            if c < cfg.cohesion_threshold {
+                let groups = cluster_by_similarity(&vectors, cfg.cluster_threshold);
+                if groups.len() >= 2 {
+                    report.split += 1;
+                    report.new_balls += groups.len() - 1;
+                }
+            }
+            continue;
+        }
+
+        match split_ball(config, storage, backend, ball.id).await {
+            Ok(Some(outcome)) => {
+                report.split += 1;
+                report.new_balls += outcome.created.len();
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(ball_id = ball.id.0, error = %e, "分裂失败，跳过"),
+        }
+    }
+
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(x: f32, y: f32) -> Vec<f32> {
+        vec![x, y]
+    }
+
+    #[test]
+    fn cohesion_of_identical_vectors_is_one() {
+        let vs = vec![v(1.0, 0.0), v(1.0, 0.0), v(1.0, 0.0)];
+        assert!((cohesion(&vs) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cohesion_of_orthogonal_vectors_is_zero() {
+        let vs = vec![v(1.0, 0.0), v(0.0, 1.0)];
+        assert!(cohesion(&vs).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cohesion_is_symmetric_and_order_independent() {
+        let a = vec![v(1.0, 0.0), v(0.8, 0.6), v(0.0, 1.0)];
+        let mut b = a.clone();
+        b.reverse();
+        assert!((cohesion(&a) - cohesion(&b)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cohesion_of_single_vector_is_one() {
+        // 一条内容谈不上「两两」，定义为完全内聚（不触发分裂）
+        assert_eq!(cohesion(&[v(1.0, 0.0)]), 1.0);
+        assert_eq!(cohesion(&[]), 1.0);
+    }
+
+    #[test]
+    fn cluster_separates_two_directions() {
+        let vs = vec![v(1.0, 0.0), v(0.99, 0.1), v(0.0, 1.0), v(0.1, 0.99)];
+        let groups = cluster_by_similarity(&vs, 0.8);
+        assert_eq!(groups.len(), 2, "应分成两组：{groups:?}");
+    }
+
+    #[test]
+    fn cluster_keeps_uniform_content_together() {
+        let vs = vec![v(1.0, 0.0), v(0.99, 0.1), v(0.98, 0.2)];
+        let groups = cluster_by_similarity(&vs, 0.8);
+        assert_eq!(groups.len(), 1, "同方向内容不该被拆开");
     }
 }

@@ -4,7 +4,7 @@
 //! 所有系数、阈值、预算可配置。
 
 use arc_swap::ArcSwap;
-use dayu_domain::types::{Config, MergeConfig};
+use dayu_domain::types::{Config, MergeConfig, SplitConfig};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -341,6 +341,49 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         ));
     }
     validate_merge(&config.merge)?;
+    validate_split(&config.split)?;
+    Ok(())
+}
+
+/// 球分裂配置校验（`docs/01` 条目 63）
+fn validate_split(s: &SplitConfig) -> Result<(), ConfigError> {
+    if !s.cohesion_threshold.is_finite() || !(0.0..=1.0).contains(&s.cohesion_threshold) {
+        return Err(ConfigError::Validation(format!(
+            "split.cohesion_threshold 必须在 [0,1] 内，当前: {}",
+            s.cohesion_threshold
+        )));
+    }
+    if !s.cluster_threshold.is_finite() || !(0.0..=1.0).contains(&s.cluster_threshold) {
+        return Err(ConfigError::Validation(format!(
+            "split.cluster_threshold 必须在 [0,1] 内，当前: {}",
+            s.cluster_threshold
+        )));
+    }
+    // 聚类阈值必须严格大于内聚度阈值，否则「判为不集中」的球
+    // 聚出来还是一组，自相矛盾：判据说该拆、聚类说拆不开。
+    if s.cluster_threshold <= s.cohesion_threshold {
+        return Err(ConfigError::Validation(format!(
+            "split.cluster_threshold ({}) 必须 > split.cohesion_threshold ({})",
+            s.cluster_threshold, s.cohesion_threshold
+        )));
+    }
+    // 一条内容谈不上「两两平均余弦」，至少两条
+    if s.min_contents < 2 {
+        return Err(ConfigError::Validation(format!(
+            "split.min_contents 必须 >= 2，当前: {}",
+            s.min_contents
+        )));
+    }
+    if s.max_balls == 0 {
+        return Err(ConfigError::Validation(
+            "split.max_balls 必须 > 0".into(),
+        ));
+    }
+    if s.max_splits == 0 {
+        return Err(ConfigError::Validation(
+            "split.max_splits 必须 > 0".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -508,6 +551,54 @@ dry_run = true
         assert!(config.merge.dry_run);
         // 段内未写的字段回落到默认
         assert_eq!(config.merge.write_top_k, MergeConfig::default().write_top_k);
+    }
+
+    #[test]
+    fn split_section_parses_from_toml() {
+        let toml = format!(
+            "{VALID_TOML}
+[split]
+cohesion_threshold = 0.55
+min_contents = 4
+cluster_threshold = 0.8
+dry_run = true
+"
+        );
+        let config: Config = toml::from_str(&toml).unwrap();
+        assert_eq!(config.split.cohesion_threshold, 0.55);
+        assert_eq!(config.split.min_contents, 4);
+        assert_eq!(config.split.cluster_threshold, 0.8);
+        assert!(config.split.dry_run);
+        // 段内未写的字段回落到默认
+        assert_eq!(config.split.max_splits, SplitConfig::default().max_splits);
+    }
+
+    #[test]
+    fn split_cluster_threshold_must_exceed_cohesion() {
+        let mut config = Config::default();
+        config.split.cohesion_threshold = 0.8;
+        config.split.cluster_threshold = 0.75;
+        let err = validate_config(&config).unwrap_err().to_string();
+        assert!(err.contains("cluster_threshold"), "报错要指向具体字段：{err}");
+    }
+
+    #[test]
+    fn split_min_contents_must_be_at_least_two() {
+        let mut config = Config::default();
+        config.split.min_contents = 1;
+        assert!(validate_config(&config).is_err(), "一条内容谈不上两两平均");
+    }
+
+    #[test]
+    fn split_zero_limits_are_rejected() {
+        for mutate in [
+            (|c: &mut Config| c.split.max_balls = 0) as fn(&mut Config),
+            |c: &mut Config| c.split.max_splits = 0,
+        ] {
+            let mut config = Config::default();
+            mutate(&mut config);
+            assert!(validate_config(&config).is_err());
+        }
     }
 
     #[test]

@@ -63,11 +63,29 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// 拆分过大的球
+    /// 拆分内聚度低的球（docs/01 条目 63）
+    ///
+    /// 判据：active 内容条数 ≥ `min_contents` 且两两平均余弦 < `cohesion_threshold`。
+    /// 不传参数则用配置文件里的 `[split]` 段。
     Split {
-        /// 触发拆分的球大小阈值
-        #[arg(long, default_value = "50.0")]
-        size_threshold: f64,
+        /// 内聚度阈值（余弦），不传则用配置的 `split.cohesion_threshold`
+        #[arg(long)]
+        cohesion_threshold: Option<f64>,
+        /// 内容条数下限，不传则用配置
+        #[arg(long)]
+        min_contents: Option<usize>,
+        /// 聚类阈值（余弦），不传则用配置
+        #[arg(long)]
+        cluster_threshold: Option<f64>,
+        /// 一轮最多扫描多少个球，不传则用配置
+        #[arg(long)]
+        max_balls: Option<usize>,
+        /// 一轮最多执行多少次分裂，不传则用配置
+        #[arg(long)]
+        max_splits: Option<usize>,
+        /// 试运行：只统计不落库
+        #[arg(long)]
+        dry_run: bool,
     },
     /// 归档不活跃球
     ///
@@ -200,9 +218,61 @@ fn main() -> anyhow::Result<()> {
                 report.scanned, report.clusters, report.merged, report.balls_removed
             );
         }
-        Commands::Split { size_threshold } => {
-            println!("[split] size_threshold={size_threshold}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+        Commands::Split {
+            cohesion_threshold,
+            min_contents,
+            cluster_threshold,
+            max_balls,
+            max_splits,
+            dry_run,
+        } => {
+            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
+                .snapshot())
+                .clone();
+            if let Some(t) = cohesion_threshold {
+                config.split.cohesion_threshold = t;
+            }
+            if let Some(n) = min_contents {
+                config.split.min_contents = n;
+            }
+            if let Some(t) = cluster_threshold {
+                config.split.cluster_threshold = t;
+            }
+            if let Some(n) = max_balls {
+                config.split.max_balls = n;
+            }
+            if let Some(n) = max_splits {
+                config.split.max_splits = n;
+            }
+            if dry_run {
+                config.split.dry_run = true;
+            }
+            // 命令行覆盖后的配置也要过校验：聚类阈值必须 > 内聚度阈值
+            dayu_config::validate_config(&config)
+                .map_err(|e| anyhow::anyhow!("[split] 配置非法: {e}"))?;
+            let (coh, min_c, clu, is_dry) = (
+                config.split.cohesion_threshold,
+                config.split.min_contents,
+                config.split.cluster_threshold,
+                config.split.dry_run,
+            );
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let backend = rt
+                .block_on(dayu_core::load_embedding_backend(&config))
+                .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
+            let core = dayu_core::DayuCore::new(std::sync::Arc::new(config), backend)?;
+            let store = dayu_storage::TriviumStorage::new(
+                cli.store.to_str().ok_or_else(|| anyhow::anyhow!("非法存储路径"))?,
+            )?;
+            let report = rt
+                .block_on(core.split_sweep(&store, None))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!(
+                "[split] scanned={} eligible={} split={} new_balls={} lowest_cohesion={:.3}\n        (cohesion_threshold={coh}, min_contents={min_c}, cluster_threshold={clu}, dry_run={is_dry})",
+                report.scanned, report.eligible, report.split, report.new_balls, report.lowest_cohesion
+            );
         }
         Commands::Archive { inactive_days, max_balls } => {
             let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?

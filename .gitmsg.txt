@@ -1,33 +1,63 @@
-fix(settle): 渲染措辞的「X」改为 query 原文，不再拿内容开头冒充
+feat(split): 按条目 63 实现内聚度分裂，判据全部配置化
 
-条目 77 的措辞是「关于 X」，X 是**用户当前在问的事**。之前实现取的是
-球内首条内容的前 16 个字符，三个毛病：
+之前的 split.rs 只有「能聚出 ≥2 簇就拆」，缺条目 63 的两条前置判据，
+也没有离线扫描入口——CLI 的 `split` 是打印一句话的骨架。
 
-1. X 就是 Y 的前缀，渲染成「关于「用户说他今天下午在杭州开会…」，
-   我记得：用户说他今天下午在杭州开会，回来路上堵了两个小时」——说了两遍
-2. 句首多是「用户说他…」这类无信息量的叙述开头，不承载「关于什么」
-3. 16 字硬截断不看词边界，可能切在半个词上
+## 判据（条目 63）
 
-改为把 query 文本一路透传到结算层：
+1. active 内容条数 ≥ `split.min_contents`（默认 5）——太少是噪声
+2. 两两平均余弦（内聚度）< `split.cohesion_threshold`（默认 0.6）
+3. 通过前两条后用 `split.cluster_threshold`（默认 0.75）聚类，≥2 簇才拆
 
-  DayuCore::recall_with_text_qid(query_text)
-    → recall_with_qid(.., query_text: Option<&str>)
-      → SettleEngine::settle(.., query_text)
-        → render_injection_blocks(.., query_text)
+三条全部进 `[split]` 段，不写死、不由调用方传。校验：
+- `cluster_threshold` 必须严格 > `cohesion_threshold`，否则「判为不集中」
+  的球聚出来还是一组，自相矛盾
+- `min_contents ≥ 2`——一条内容谈不上两两平均
+- `max_balls` / `max_splits` > 0
 
-没有 query 文本时不编造主题（`recall_by_embedding`、基准、批量回放都只有
-向量），措辞退化为不带 X 的短句：「[记忆] 我记得：…」而不是假装知道用户
-在问什么。
+## 新增 `cohesion()`
 
-X 超过 24 字截断加省略号（TOPIC_MAX_CHARS）——X 只需要回答「在说什么事」，
-超过一句就变成复述问题了。
+n(n-1)/2 对余弦的平均。不用「与球心的平均距离」：球心本身是内容的平均，
+和它的距离会被离群点拉偏；两两平均对「几条内容各说各的」更敏感。
+
+## 新增 `sweep()`（条目 63 的第一个触发时机）
+
+离线巩固阶段扫描。不挂写入路径、不挂定时器——巩固本来就是离线过程
+（条目 165「离线巩固可 CLI 化」），由调用方决定何时跑。
+
+先用 `min_contents` 过滤再嵌入：条数不够的球根本不进嵌入环节，
+实际开销远小于全库两两计算。
+
+## 保留原有规则
+
+- 保留最大簇，原球 ID 不变（外部引用继续有效）
+- size 按内容条数占比拆，总量守恒
+- 新球 S 从初始值开始，不继承历史（条目 649）
+- 簇间建弱管道 w = 质心余弦 × 0.3
+- 审计日志记录内聚度、分组、新球 ID
+
+## 入口
+
+- `DayuCore::split_ball(storage, ball_id)`——去掉 cluster_threshold 参数，
+  全读配置
+- `DayuCore::split_sweep(storage, dry_run)`
+- CLI：`split --cohesion-threshold --min-contents --cluster-threshold
+  --max-balls --max-splits --dry-run`
+- napi：`splitSweep(cohesionThreshold, minContents, clusterThreshold, dryRun, qid)`
 
 ## 测试
 
-- `render_confidence_tiers_follow_similarity` 改传 query，断言三个球的 X
-  完全相同（都是 query），而不是各自的「清晰」「较深印象」「有印象」
-- 新增 `render_without_query_text_omits_topic`：None 时渲染文本不含「关于」
-- 新增 `render_truncates_long_topic`：X 恰好 24 字 + 省略号
+- `cohesion_of_identical_vectors_is_one` / `_orthogonal_is_zero`
+- `cohesion_is_symmetric_and_order_independent`
+- `cohesion_of_single_vector_is_one`
+- `cluster_separates_two_directions` / `cluster_keeps_uniform_content_together`
+- `split_cluster_threshold_must_exceed_cohesion`
+- `split_min_contents_must_be_at_least_two`
+- `split_zero_limits_are_rejected`
+- `split_section_parses_from_toml`
+- `too_few_contents_is_not_even_evaluated`（内容 2 条、余弦 0，仍不拆）
+- 原有 `split_separates_incoherent_cluster` / `coherent_ball_is_not_split`
+  改为通过 config 设阈值
 
-cargo test --workspace --all-features：294 通过 / 0 失败 / 19 忽略
+cargo test --workspace --all-features：26 个 test target 全绿
 cargo clippy --workspace --all-targets --all-features：0 警告

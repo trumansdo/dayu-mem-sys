@@ -184,6 +184,18 @@ pub struct MergeReportDto {
     pub cluster_size_p90: u32,
 }
 
+/// 球分裂扫描报告（`docs/01` 条目 63）
+#[napi(object)]
+#[derive(Clone)]
+pub struct SplitReportDto {
+    pub scanned: u32,
+    pub eligible: u32,
+    pub split: u32,
+    pub new_balls: u32,
+    pub dry_run: bool,
+    pub lowest_cohesion: f64,
+}
+
 // ============================================================
 // 内部工具
 // ============================================================
@@ -771,6 +783,82 @@ pub async fn merge_sweep(
         max_cluster_size: report.max_cluster_size as u32,
         cluster_size_p50: report.cluster_size_p50 as u32,
         cluster_size_p90: report.cluster_size_p90 as u32,
+    })
+}
+
+/// 球分裂扫描（`docs/01` 条目 63）
+///
+/// 离线巩固的入口，不挂写入路径。判据（条数下限、内聚度阈值、聚类阈值）
+/// 默认全部来自配置；显式传参时用一份临时配置覆盖，不改全局。
+#[napi]
+pub async fn split_sweep(
+    cohesion_threshold: Option<f64>,
+    min_contents: Option<u32>,
+    cluster_threshold: Option<f64>,
+    dry_run: Option<bool>,
+    qid: Option<String>,
+) -> napi::Result<SplitReportDto> {
+    let st = state()?;
+    let qid = qid
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("split-{}", chrono::Utc::now().format("%Y%m%d")));
+    let span = tracing::info_span!("split_sweep", qid = %qid);
+
+    let tuned = cohesion_threshold.is_some()
+        || min_contents.is_some()
+        || cluster_threshold.is_some()
+        || dry_run.is_some();
+
+    let report = async {
+        if tuned {
+            let mut cfg = (**st.core.config()).clone();
+            if let Some(t) = cohesion_threshold {
+                cfg.split.cohesion_threshold = t;
+            }
+            if let Some(n) = min_contents {
+                cfg.split.min_contents = n as usize;
+            }
+            if let Some(t) = cluster_threshold {
+                cfg.split.cluster_threshold = t;
+            }
+            if let Some(d) = dry_run {
+                cfg.split.dry_run = d;
+            }
+            // 覆盖后的配置也要过校验：聚类阈值必须严格大于内聚度阈值，
+            // 否则「判为不集中」的球聚出来还是一组，自相矛盾。
+            if cfg.split.cluster_threshold <= cfg.split.cohesion_threshold {
+                return Err(Error::new(
+                    Status::InvalidArg,
+                    format!(
+                        "[SPLIT_CFG] cluster_threshold ({}) 必须 > cohesion_threshold ({})",
+                        cfg.split.cluster_threshold, cfg.split.cohesion_threshold
+                    ),
+                ));
+            }
+            let scoped =
+                DayuCore::new(Arc::new(cfg), Arc::clone(st.core.embedding_backend()))
+                    .map_err(|e| Error::new(Status::GenericFailure, format!("[CORE_INIT] {e}")))?;
+            scoped
+                .split_sweep(&st.storage, dry_run)
+                .await
+                .map_err(|e| Error::new(Status::GenericFailure, format!("[SPLIT] {e}")))
+        } else {
+            st.core
+                .split_sweep(&st.storage, None)
+                .await
+                .map_err(|e| Error::new(Status::GenericFailure, format!("[SPLIT] {e}")))
+        }
+    }
+    .instrument(span)
+    .await?;
+
+    Ok(SplitReportDto {
+        scanned: report.scanned as u32,
+        eligible: report.eligible as u32,
+        split: report.split as u32,
+        new_balls: report.new_balls as u32,
+        dry_run: report.dry_run,
+        lowest_cohesion: report.lowest_cohesion,
     })
 }
 

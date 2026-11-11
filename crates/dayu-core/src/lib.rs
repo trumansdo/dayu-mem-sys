@@ -419,21 +419,37 @@ impl DayuCore {
         Ok(correction::undo_correction(storage, log_id).await?)
     }
 
-    /// 条目 42：球分裂——簇内内聚度不足时拆成多个球
+    /// 条目 63：球分裂——簇内内聚度不足时拆成多个球
     ///
-    /// 只有真的能拆出 ≥2 个簇才动手；拆不开返回 `Ok(None)`。
+    /// 判据（内容条数下限、内聚度阈值、聚类阈值）全部来自 `config.split`，
+    /// 调用方不需要传。拆不开返回 `Ok(None)`。
     pub async fn split_ball(
         &self,
         storage: &dyn StorageBackend,
         ball_id: BallId,
-        cluster_threshold: f64,
     ) -> Result<Option<split::SplitOutcome>, Box<dyn std::error::Error + Send + Sync>> {
         Ok(split::split_ball(
             self.config.as_ref(),
             storage,
             self.embedding_backend.as_ref(),
             ball_id,
-            cluster_threshold,
+        )
+        .await?)
+    }
+
+    /// 条目 63：离线分裂扫描
+    ///
+    /// 由 CLI / napi / 离线巩固任务调用——巩固是离线过程，不挂写入路径。
+    pub async fn split_sweep(
+        &self,
+        storage: &dyn StorageBackend,
+        dry_run: Option<bool>,
+    ) -> Result<split::SplitReport, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(split::sweep(
+            self.config.as_ref(),
+            storage,
+            self.embedding_backend.as_ref(),
+            dry_run,
         )
         .await?)
     }

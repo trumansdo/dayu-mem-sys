@@ -432,7 +432,7 @@ async fn archived_ball_is_not_lit_as_intermediate() {
 }
 
 // ============================================================
-// 球分裂（docs/01 条目 42）
+// 球分裂（docs/01 条目 63）
 // ============================================================
 
 fn content(id: u64, text: &str) -> dayu_domain::types::Content {
@@ -446,11 +446,10 @@ fn content(id: u64, text: &str) -> dayu_domain::types::Content {
     }
 }
 
-/// 条目 42：两条相近 + 一条正交 → 拆成两个球，强度按内容数守恒分配
+/// 条目 63：两条相近 + 一条正交 → 拆成两个球，强度按内容数守恒分配
 #[tokio::test]
 async fn split_separates_incoherent_cluster() {
     let store = temp_store();
-    let core = core();
 
     let mut b = ball(1, 9.0, [0.6, 0.6]);
     b.content_list = vec![
@@ -465,16 +464,19 @@ async fn split_separates_incoherent_cluster() {
     fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
     fixed.0.insert("股票估值".into(), vec![0.0, 1.0]);
 
-    let out = dayu_core::split::split_ball(
-        core.config(),
-        &store,
-        &fixed,
-        BallId(1),
-        0.85,
+    // 默认 min_contents = 5，这个用例只有 3 条内容——降低到 3 才能测到判据本身
+    let mut cfg = Config::default();
+    cfg.split.min_contents = 3;
+    let core = DayuCore::new(
+        Arc::new(cfg),
+        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
     )
-    .await
-    .unwrap()
-    .expect("内聚度不足，应当分裂");
+    .unwrap();
+
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
+        .await
+        .unwrap()
+        .expect("内聚度不足，应当分裂");
 
     assert_eq!(out.clusters, 2);
     assert_eq!(out.created.len(), 1);
@@ -494,11 +496,10 @@ async fn split_separates_incoherent_cluster() {
     assert_eq!(logs[0].correction_type, dayu_domain::types::CorrectionType::SplitBall);
 }
 
-/// 条目 42：内容本来就内聚 → 不分裂
+/// 条目 63：内容本来就内聚 → 不分裂
 #[tokio::test]
 async fn coherent_ball_is_not_split() {
     let store = temp_store();
-    let core = core();
 
     let mut b = ball(1, 9.0, [0.6, 0.6]);
     b.content_list = vec![content(0, "养猫"), content(1, "养猫的注意事项")];
@@ -508,10 +509,42 @@ async fn coherent_ball_is_not_split() {
     fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
     fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
 
-    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1), 0.85)
+    // 条数降到 2，确保不是因为「条数不够」而跳过，而是真的因为内聚度高
+    let mut cfg = Config::default();
+    cfg.split.min_contents = 2;
+    let core = DayuCore::new(
+        Arc::new(cfg),
+        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
+    )
+    .unwrap();
+
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
         .await
         .unwrap();
     assert!(out.is_none(), "内聚度足够，不该分裂");
+    assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+}
+
+/// 条目 63：内容条数不够 `min_contents` → 连判断都不做
+///
+/// 两条内容的内聚度只有一对余弦，噪声就能让它低于阈值。
+#[tokio::test]
+async fn too_few_contents_is_not_even_evaluated() {
+    let store = temp_store();
+    let mut b = ball(1, 9.0, [0.6, 0.6]);
+    b.content_list = vec![content(0, "养猫"), content(1, "股票估值")];
+    seed(&store, vec![b], vec![]).await;
+
+    let mut fixed = dayu_core::split::FixedEmbeddings::default();
+    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
+    fixed.0.insert("股票估值".into(), vec![0.0, 1.0]);
+
+    // 两条内容余弦 0，内聚度 0，但 min_contents = 5 让它们不该被拆
+    let core = core();
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
+        .await
+        .unwrap();
+    assert!(out.is_none(), "内容太少不该分裂，哪怕内聚度为 0");
     assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
 }
 
