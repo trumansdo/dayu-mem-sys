@@ -126,7 +126,7 @@ async fn settle_rejects_empty_lit_balls() {
         pipes: vec![],
     };
     let err = engine
-        .settle(&store, &[], &sub, &[&[1.0; 8]], &[])
+        .settle(&store, &[], &sub, &[&[1.0; 8]], &[], None)
         .await
         .unwrap_err();
     assert!(
@@ -162,7 +162,7 @@ async fn settle_grows_ball_and_thickens_travelled_pipe() {
         .pipe_base_thickness;
 
     let result = settle
-        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes)
+        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes, None)
         .await
         .unwrap();
 
@@ -217,7 +217,7 @@ async fn settle_never_exceeds_token_budget() {
     let outcome = flow.flow(&store, &query, 1.0).await.unwrap();
     let sub = store.load_subgraph(&[BallId(0)], config.max_flow_depth).await.unwrap();
     let result = settle
-        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes)
+        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes, None)
         .await
         .unwrap();
 
@@ -248,7 +248,7 @@ async fn settle_only_injects_lit_balls() {
     let outcome = flow.flow(&store, &query, 1.0).await.unwrap();
     let sub = store.load_subgraph(&[BallId(0)], config.max_flow_depth).await.unwrap();
     let result = settle
-        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes)
+        .settle(&store, &outcome.lit_balls, &sub, &[&query], &outcome.blocked_pipes, None)
         .await
         .unwrap();
 

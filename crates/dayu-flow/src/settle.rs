@@ -113,6 +113,11 @@ impl SettleEngine {
     }
 
     /// 执行结算
+    ///
+    /// `query_text` 是触发本次流动的原始查询文本，只用于渲染措辞的
+    /// 「关于 X」——`docs/01` 条目 77 的 X 是「用户当前在问的事」，
+    /// 不是记忆内容的开头。`None` 表示调用方不提供（测试、基准、批量回放），
+    /// 此时措辞退化为不带主题的短句，而不是拿内容开头冒充主题。
     pub async fn settle(
         &self,
         storage: &dyn StorageBackend,
@@ -120,6 +125,7 @@ impl SettleEngine {
         sub: &SubGraph,
         queries: &[&[f32]],
         blocked_pipes: &[PipeId],
+        query_text: Option<&str>,
     ) -> Result<SettleResult, SettleError> {
         if lit_balls.is_empty() {
             return Err(SettleError::NoLitBalls);
@@ -155,7 +161,7 @@ impl SettleEngine {
         // 注入块是纯计算（只依赖 max_relevance 与 sub），先算出来：
         // 共激活建边要知道「谁进了注入 Top-K」，而它必须和强化同事务写入。
         let sorted = self.sort_for_injection(&max_relevance, sub);
-        let injection_blocks = self.render_injection_blocks(&sorted, lit_balls, sub);
+        let injection_blocks = self.render_injection_blocks(&sorted, lit_balls, sub, query_text);
 
         let mut tx = storage.begin_transaction().await?;
         let (reinforced_balls, impression_balls, min_reinforced_balls) = self
@@ -664,6 +670,7 @@ impl SettleEngine {
         sorted: &[(BallId, f64)],
         _lit_balls: &[LitBall],
         sub: &SubGraph,
+        query_text: Option<&str>,
     ) -> Vec<InjectionBlock> {
         let ball_map: HashMap<BallId, &Ball> =
             sub.balls.iter().map(|b| (b.id, b)).collect();
@@ -725,21 +732,35 @@ impl SettleEngine {
             }
 
             let combined = texts.join("\n");
-            // 条目 77：四档措辞由系统侧生成。主题取首条内容的开头——
-            // 注入阶段拿不到原始 query 文本，用它作为「关于 X」的 X。
-            let topic = truncate_chars(&texts[0], 16);
-            let rendered = match confidence {
-                InjectionConfidence::Clear => {
-                    format!("[记忆] 关于「{topic}」，我记得：{combined}")
+            // 条目 77：四档措辞由系统侧生成。X 是「用户当前在问的事」——
+            // 取 query 原文，不拿记忆内容开头冒充（那会和 Y 重复，
+            // 且句首多是「用户说他…」这类无信息量的叙述开头）。
+            // 没传 query 时不编造主题，退化为不带 X 的短句。
+            let topic = query_text
+                .map(|q| truncate_chars(q.trim(), TOPIC_MAX_CHARS))
+                .filter(|q| !q.is_empty());
+            let rendered = match (confidence, topic) {
+                (InjectionConfidence::Clear, Some(t)) => {
+                    format!("[记忆] 关于「{t}」，我记得：{combined}")
                 }
-                InjectionConfidence::DeepImpression => {
-                    format!("我对「{topic}」有比较深的印象……{combined}")
+                (InjectionConfidence::DeepImpression, Some(t)) => {
+                    format!("我对「{t}」有比较深的印象……{combined}")
                 }
-                InjectionConfidence::Impression => {
-                    format!("我对「{topic}」有印象……{combined}")
+                (InjectionConfidence::Impression, Some(t)) => {
+                    format!("我对「{t}」有印象……{combined}")
                 }
-                InjectionConfidence::FaintImpression => {
-                    format!("我对「{topic}」有模糊的印象……{combined}")
+                (InjectionConfidence::FaintImpression, Some(t)) => {
+                    format!("我对「{t}」有模糊的印象……{combined}")
+                }
+                (InjectionConfidence::Clear, None) => format!("[记忆] 我记得：{combined}"),
+                (InjectionConfidence::DeepImpression, None) => {
+                    format!("我对此有比较深的印象……{combined}")
+                }
+                (InjectionConfidence::Impression, None) => {
+                    format!("我对此有印象……{combined}")
+                }
+                (InjectionConfidence::FaintImpression, None) => {
+                    format!("我对此有模糊的印象……{combined}")
                 }
             };
             // 预算按实际注入的文本算，不是按纯内容算
@@ -772,6 +793,12 @@ impl SettleEngine {
 // ============================================================
 
 /// 截断到 `n` 个字符（按 char 计，不按字节）
+/// 渲染措辞里「关于 X」的 X 最长字符数
+///
+/// query 可能很长（「帮看看这个 Rust 项目里 unwrap 的问题怎么处理」），
+/// 但 X 只需要回答「在说什么事」，超过一句就变成复述问题了。
+const TOPIC_MAX_CHARS: usize = 24;
+
 fn truncate_chars(text: &str, n: usize) -> String {
     let mut out: String = text.chars().take(n).collect();
     if text.chars().count() > n {
@@ -882,7 +909,7 @@ mod tests {
             },
         ];
         engine
-            .settle(&store, &lit, &sub, &[&unit], &[])
+            .settle(&store, &lit, &sub, &[&unit], &[], None)
             .await
             .unwrap();
 
@@ -931,7 +958,7 @@ mod tests {
         }];
         let query = vec![1.0f32; 3];
         engine
-            .settle(&store, &lit, &sub, &[&query], &[])
+            .settle(&store, &lit, &sub, &[&query], &[], None)
             .await
             .unwrap();
 
@@ -966,7 +993,7 @@ mod tests {
             via_pipe: None,
         }];
         engine
-            .settle(&store, &lit, &sub, &[&unit], &[])
+            .settle(&store, &lit, &sub, &[&unit], &[], None)
             .await
             .unwrap();
 
@@ -1026,7 +1053,7 @@ mod tests {
                 via_pipe: None,
             },
         ];
-        let r = engine.settle(&store, &lit, &sub, &[&unit], &[]).await.unwrap();
+        let r = engine.settle(&store, &lit, &sub, &[&unit], &[], None).await.unwrap();
 
         assert_eq!(r.co_activated_pipes, 1, "两个球都补充且都注入，应建一条边");
         let pipes = store.list_pipes().await.unwrap();
@@ -1069,7 +1096,7 @@ mod tests {
             via_pipe: None,
         }];
         let result = engine
-            .settle(&store, &lit, &sub_at_flow, &[&unit], &[])
+            .settle(&store, &lit, &sub_at_flow, &[&unit], &[], None)
             .await
             .unwrap();
 
@@ -1115,7 +1142,7 @@ mod tests {
 
         let query = vec![0.5; 512];
         let result = engine
-            .settle(&store, &lit_balls, &sub, &[&query], &[])
+            .settle(&store, &lit_balls, &sub, &[&query], &[], None)
             .await
             .unwrap();
 
@@ -1134,7 +1161,7 @@ mod tests {
         let engine = SettleEngine::new(config);
 
         let result = engine
-            .settle(&store, &[], &sub, &[&vec![0.5; 512][..]], &[])
+            .settle(&store, &[], &sub, &[&vec![0.5; 512][..]], &[], None)
             .await;
         assert!(result.is_err());
     }
@@ -1177,7 +1204,7 @@ mod tests {
             pipes: vec![],
         };
 
-        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub);
+        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub, None);
         assert!(blocks.len() <= 2);
         let total: usize = blocks.iter().map(|b| b.token_count).sum();
         assert!(total <= 50);
@@ -1205,7 +1232,7 @@ mod tests {
             pipes: vec![],
         };
 
-        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub);
+        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub, None);
         assert_eq!(blocks.len(), 1);
     }
 
@@ -1244,7 +1271,7 @@ mod tests {
         let engine = SettleEngine::new(config).with_metrics(recorder.clone());
 
         let query = vec![0.5; 512];
-        let _result = engine.settle(&store, &lit_balls, &sub, &[&query], &[]).await.unwrap();
+        let _result = engine.settle(&store, &lit_balls, &sub, &[&query], &[], None).await.unwrap();
 
         // 断言至少记录了 4 种不同指标
         let distinct = recorder.distinct_metric_count();
@@ -1289,7 +1316,7 @@ mod tests {
 
         // 旧口径 cos(query,B)=1 会强化；新口径必须拒绝
         let r = engine
-            .settle(&store, &lit_balls, &sub, &[a.as_slice()], &[])
+            .settle(&store, &lit_balls, &sub, &[a.as_slice()], &[], None)
             .await
             .unwrap();
         assert_eq!(r.reinforced_balls, 0, "语义不相关的球不应被强化");
@@ -1315,14 +1342,14 @@ mod tests {
 
         // 维度匹配：relevance > 0，球被强化
         let matched = engine
-            .settle(&store, &lit_balls, &sub, &[&vec![0.5; 512][..]], &[])
+            .settle(&store, &lit_balls, &sub, &[&vec![0.5; 512][..]], &[], None)
             .await
             .unwrap();
         assert!(matched.reinforced_balls > 0, "维度匹配时应强化球");
 
         // 维度不匹配（256 vs 512）：不 panic，relevance 计 0 → 无强化
         let mismatched = engine
-            .settle(&store, &lit_balls, &sub, &[&vec![0.5; 256]], &[])
+            .settle(&store, &lit_balls, &sub, &[&vec![0.5; 256]], &[], None)
             .await
             .expect("维度不匹配不应报错");
         assert_eq!(mismatched.reinforced_balls, 0, "维度不匹配的球不应被强化");
@@ -1351,7 +1378,7 @@ mod tests {
 
         let cfg = sample_config();
         SettleEngine::new(cfg.clone())
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0, 0.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0, 0.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1390,7 +1417,7 @@ mod tests {
             }];
 
             SettleEngine::new(sample_config())
-                .settle(&store, &lit, &sub, &[&[1.0, 0.0, 0.0, 0.0]], &[])
+                .settle(&store, &lit, &sub, &[&[1.0, 0.0, 0.0, 0.0]], &[], None)
                 .await
                 .unwrap();
 
@@ -1433,7 +1460,7 @@ mod tests {
         // 加权语境会把球 1 自身染进来，但只占 α=0.2：
         // cos(ctx, B) = 0.2/sqrt(0.8²+0.2²) ≈ 0.243 < impression_threshold(0.3)
         let r = SettleEngine::new(sample_config())
-            .settle(&store, &lit, &sub, &[a.as_slice()], &[])
+            .settle(&store, &lit, &sub, &[a.as_slice()], &[], None)
             .await
             .unwrap();
 
@@ -1464,7 +1491,7 @@ mod tests {
             .collect();
 
         let result = SettleEngine::new(sample_config())
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1505,7 +1532,7 @@ mod tests {
 
         let cfg = sample_config();
         let r = SettleEngine::new(cfg.clone())
-            .settle(&store, &lit, &sub, &[query.as_slice()], &[])
+            .settle(&store, &lit, &sub, &[query.as_slice()], &[], None)
             .await
             .unwrap();
 
@@ -1581,7 +1608,7 @@ mod tests {
             .collect();
 
         let result = SettleEngine::new(sample_config())
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1618,7 +1645,7 @@ mod tests {
         cfg.flow_context_blend_alpha = 0.0;
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1655,7 +1682,7 @@ mod tests {
         cfg.flow_context_blend_alpha = 0.0;
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1696,7 +1723,7 @@ mod tests {
             let mut cfg = (*sample_config()).clone();
             cfg.flow_context_blend_alpha = 0.0;
             SettleEngine::new(Arc::new(cfg))
-                .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+                .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
                 .await
                 .unwrap();
             store.get_ball(BallId(0)).await.unwrap().unwrap().ball_stored_size - size
@@ -1736,7 +1763,7 @@ mod tests {
         cfg.flow_context_blend_alpha = 0.0;
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1765,7 +1792,7 @@ mod tests {
                     balls: store.get_balls(&[BallId(0)]).await.unwrap(),
                     pipes: vec![],
                 };
-                engine.settle(&store, &lit, &fresh, &[&[1.0, 0.0]], &[]).await.unwrap();
+                engine.settle(&store, &lit, &fresh, &[&[1.0, 0.0]], &[], None).await.unwrap();
             }
             store.get_ball(BallId(0)).await.unwrap().unwrap().ball_stability
         }
@@ -1798,7 +1825,7 @@ mod tests {
         cfg.flow_context_blend_alpha = 0.0;
 
         SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1870,7 +1897,7 @@ mod tests {
         cfg.tokens_per_size = 0.0; // 关掉预筛，只留实际 token 判断
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 
@@ -1909,7 +1936,14 @@ mod tests {
         cfg.flow_context_blend_alpha = 0.0;
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(
+                &store,
+                &lit,
+                &sub,
+                &[&[1.0, 0.0]],
+                &[],
+                Some("这个项目怎么用 Rust 写服务端"),
+            )
             .await
             .unwrap();
 
@@ -1937,23 +1971,94 @@ mod tests {
             .iter()
             .flat_map(|b| b.ball_ids.iter().map(move |id| (id.0, b.rendered.as_str())))
             .collect();
+        // X 是 query 原文，不是记忆内容开头——三个球的 X 完全相同
         assert!(
-            rendered[&0].starts_with("[记忆] 关于「清晰」"),
+            rendered[&0].starts_with("[记忆] 关于「这个项目怎么用 Rust 写服务端」，我记得："),
             "清晰档措辞：{}",
             rendered[&0]
         );
         assert!(
-            rendered[&1].starts_with("我对「较深印象」有比较深的印象"),
+            rendered[&1].starts_with("我对「这个项目怎么用 Rust 写服务端」有比较深的印象"),
             "深印象档措辞：{}",
             rendered[&1]
         );
         assert!(
-            rendered[&2].starts_with("我对「有印象」有印象"),
+            rendered[&2].starts_with("我对「这个项目怎么用 Rust 写服务端」有印象"),
             "印象档措辞：{}",
             rendered[&2]
         );
         // 内容本体必须原样保留在渲染文本里
         assert!(rendered[&0].ends_with("清晰"));
+    }
+
+    /// 条目 77：没有 query 文本时不编造主题
+    ///
+    /// 拿首条内容的开头当 X 会和 Y 重复（X 就是 Y 的前缀），
+    /// 且句首多是「用户说他…」这类无信息量的叙述开头。
+    /// 宁可不带 X，也不假装知道用户在问什么。
+    #[tokio::test]
+    async fn render_without_query_text_omits_topic() {
+        let store = temp_store();
+        let balls = vec![sample_ball_with_content(
+            0,
+            1.0,
+            vec![1.0, 0.0],
+            &["用户说他今天在杭州开会"],
+        )];
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        seed(&store, balls, vec![]).await;
+
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 1.0,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
+        let mut cfg = (*sample_config()).clone();
+        cfg.flow_context_blend_alpha = 0.0;
+
+        let r = SettleEngine::new(Arc::new(cfg))
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
+            .await
+            .unwrap();
+
+        let text = &r.injection_blocks[0].rendered;
+        assert_eq!(text, "[记忆] 我记得：用户说他今天在杭州开会");
+        assert!(!text.contains("关于"), "没有 query 就不该出现「关于 X」");
+    }
+
+    /// 条目 77：X 过长时截断，不把整句问题复述一遍
+    #[tokio::test]
+    async fn render_truncates_long_topic() {
+        let store = temp_store();
+        let balls = vec![sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["内容"])];
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        seed(&store, balls, vec![]).await;
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 1.0,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
+        let mut cfg = (*sample_config()).clone();
+        cfg.flow_context_blend_alpha = 0.0;
+
+        let long = "帮我看看这个 Rust 项目里所有 unwrap 该怎么换成 expect 并加上下文信息";
+        let r = SettleEngine::new(Arc::new(cfg))
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], Some(long))
+            .await
+            .unwrap();
+
+        let text = &r.injection_blocks[0].rendered;
+        let topic = text
+            .split('「')
+            .nth(1)
+            .and_then(|s| s.split('」').next())
+            .expect("渲染文本里应有「X」");
+        assert_eq!(topic.chars().count(), TOPIC_MAX_CHARS + 1, "24 字 + 省略号");
+        assert!(topic.ends_with('…'));
     }
 
     /// 条目 67「折扣触底」
@@ -1982,7 +2087,7 @@ mod tests {
         let min_discount = cfg.min_discount;
 
         SettleEngine::new(Arc::new(cfg))
-            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
             .await
             .unwrap();
 

@@ -96,6 +96,7 @@ fn bench_settle_and_inject(c: &mut Criterion) {
                     black_box(&sub),
                     black_box(&[query.as_slice()]),
                     black_box(&[]),
+                    None,
                 ).await;
             });
         })

@@ -1,18 +1,33 @@
-fix(judge): `--features onnx` 单独开启时编译失败
+fix(settle): 渲染措辞的「X」改为 query 原文，不再拿内容开头冒充
 
-`with_judge_from_config` 无条件引用 `with_ort_judge`，而后者只在
-`judge-onnx` 下存在（ort 每进程只允许一个 Environment，嵌入与判别各建
-一个会互斥，所以两个 feature 是分开的）。
+条目 77 的措辞是「关于 X」，X 是**用户当前在问的事**。之前实现取的是
+球内首条内容的前 16 个字符，三个毛病：
 
-`--features onnx` 因此编译不过——这正是真模型 e2e 的入口。
+1. X 就是 Y 的前缀，渲染成「关于「用户说他今天下午在杭州开会…」，
+   我记得：用户说他今天下午在杭州开会，回来路上堵了两个小时」——说了两遍
+2. 句首多是「用户说他…」这类无信息量的叙述开头，不承载「关于什么」
+3. 16 字硬截断不看词边界，可能切在半个词上
 
-改为按 feature 分派：无 `judge-onnx` 时配置 `judge_backend = "ort"`
-直接返回明确错误，而不是编译失败。
+改为把 query 文本一路透传到结算层：
 
-## 真模型验证
+  DayuCore::recall_with_text_qid(query_text)
+    → recall_with_qid(.., query_text: Option<&str>)
+      → SettleEngine::settle(.., query_text)
+        → render_injection_blocks(.., query_text)
 
-`cargo test -p dayu-core --features onnx --test e2e`：7 通过 / 0 失败
-（pizza-embed-zh-small-v1，512 维）
+没有 query 文本时不编造主题（`recall_by_embedding`、基准、批量回放都只有
+向量），措辞退化为不带 X 的短句：「[记忆] 我记得：…」而不是假装知道用户
+在问什么。
 
-`cargo test --workspace --all-features`：293 通过 / 0 失败
-clippy 0 警告
+X 超过 24 字截断加省略号（TOPIC_MAX_CHARS）——X 只需要回答「在说什么事」，
+超过一句就变成复述问题了。
+
+## 测试
+
+- `render_confidence_tiers_follow_similarity` 改传 query，断言三个球的 X
+  完全相同（都是 query），而不是各自的「清晰」「较深印象」「有印象」
+- 新增 `render_without_query_text_omits_topic`：None 时渲染文本不含「关于」
+- 新增 `render_truncates_long_topic`：X 恰好 24 字 + 省略号
+
+cargo test --workspace --all-features：294 通过 / 0 失败 / 19 忽略
+cargo clippy --workspace --all-targets --all-features：0 警告

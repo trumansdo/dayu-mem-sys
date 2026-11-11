@@ -357,7 +357,7 @@ pub async fn recall_by_embedding(
     let emb: Vec<f32> = embedding.into_iter().map(|x| x as f32).collect();
     let output = st
         .core
-        .recall_with_qid(&st.storage, &emb, significance, qid)
+        .recall_with_qid(&st.storage, &emb, significance, qid, None)
         .await
         .map_err(|e| Error::new(Status::GenericFailure, format!("[RECALL_EMB] {e}")))?;
     Ok(RecallResultDto {

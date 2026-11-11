@@ -1036,7 +1036,7 @@ mod tests {
 
         let settle = SettleEngine::new(cfg);
         settle
-            .settle(&store, &lit, &sub_after, &[query.as_slice()], &[])
+            .settle(&store, &lit, &sub_after, &[query.as_slice()], &[], None)
             .await
             .unwrap();
 
@@ -1807,7 +1807,7 @@ mod tests {
         assert_eq!(first.blocked_pipes, vec![PipeId(0)], "应记录被挡管道");
 
         settle
-            .settle(&store, &first.lit_balls, &sub, &[query.as_slice()], &first.blocked_pipes)
+            .settle(&store, &first.lit_balls, &sub, &[query.as_slice()], &first.blocked_pipes, None)
             .await
             .unwrap();
         let after_one = store.load_subgraph(&[BallId(0)], 1).await.unwrap();
@@ -1821,7 +1821,7 @@ mod tests {
             let sub_now = store.load_subgraph(&[BallId(0)], 1).await.unwrap();
             let out = engine.flow(&store, &query, 1.0).await.unwrap();
             settle
-                .settle(&store, &out.lit_balls, &sub_now, &[query.as_slice()], &out.blocked_pipes)
+                .settle(&store, &out.lit_balls, &sub_now, &[query.as_slice()], &out.blocked_pipes, None)
                 .await
                 .unwrap();
         }
@@ -2014,7 +2014,7 @@ mod tests {
         let out = engine.propagate(&sub_now, &[(BallId(1), 0.1)], &[&query]);
         assert_eq!(out.1.len(), 1, "小水应被细管挡住");
         settle
-            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1)
+            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1, None)
             .await
             .unwrap();
 
@@ -2026,7 +2026,7 @@ mod tests {
         let out = engine.propagate(&sub_now, &[(BallId(1), 100.0)], &[&query]);
         assert_eq!(out.0.len(), 2, "足量水应通过");
         settle
-            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1)
+            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1, None)
             .await
             .unwrap();
 

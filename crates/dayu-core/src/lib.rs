@@ -499,18 +499,22 @@ impl DayuCore {
         significance: f64,
     ) -> Result<Vec<InjectionBlock>, Box<dyn std::error::Error + Send + Sync>> {
         let output = self
-            .recall_with_qid(storage, query_embedding, significance, QueryId::new())
+            .recall_with_qid(storage, query_embedding, significance, QueryId::new(), None)
             .await?;
         Ok(output.injection_blocks)
     }
 
     /// 回忆（带查询标识）：整轮打一个 `info` span，退出时回填统计字段
+    ///
+    /// `query_text` 只用于渲染措辞的「关于 X」（`docs/01` 条目 77）。
+    /// 传 `None` 时措辞退化为不带主题的短句——不拿记忆内容开头冒充主题。
     pub async fn recall_with_qid(
         &self,
         storage: &dyn StorageBackend,
         query_embedding: &[f32],
         significance: f64,
         qid: QueryId,
+        query_text: Option<&str>,
     ) -> Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> {
         let span = tracing::info_span!(
             "recall",
@@ -552,6 +556,7 @@ impl DayuCore {
                     &sub,
                     &[query_embedding],
                     &outcome.blocked_pipes,
+                    query_text,
                 )
                 .await?;
 
@@ -610,7 +615,10 @@ impl DayuCore {
         let query_embedding = self.embedding_backend.embed(query_text)
             .await
             .map_err(CoreError::Embedding)?;
-        self.recall_with_qid(storage, &query_embedding, significance, qid).await
+        // 文本一路传到结算层：条目 77 的 X 是「用户当前在问的事」，
+        // 只有这里知道它是什么。
+        self.recall_with_qid(storage, &query_embedding, significance, qid, Some(query_text))
+            .await
     }
 
     /// 异步判别：对候选片段进行判别，返回处理结果
@@ -711,7 +719,8 @@ impl DayuCore {
                     &sub,
                     query_embeddings,
                     &outcome.blocked_pipes,
-                )
+                None,
+)
                 .await?;
 
             let stats = RecallStats {
