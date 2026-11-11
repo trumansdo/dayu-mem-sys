@@ -90,6 +90,10 @@ impl StorageBackend for TestStore {
         self.opened().list_pipes().await
     }
 
+    async fn graph_version(&self) -> Result<u64, StorageError> {
+        self.opened().graph_version().await
+    }
+
     async fn begin_transaction(&self) -> Result<Box<dyn StorageTx>, StorageError> {
         self.opened().begin_transaction().await
     }

@@ -121,7 +121,7 @@ async fn flow_multi_with_single_source_equals_flow() {
 async fn settle_rejects_empty_lit_balls() {
     let store = temp_store();
     let engine = SettleEngine::new(dayu_testkit::sample_config());
-    let sub = SubGraph {
+    let sub = SubGraph { graph_version: 0,
         balls: vec![],
         pipes: vec![],
     };

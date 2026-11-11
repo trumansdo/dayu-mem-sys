@@ -33,6 +33,17 @@ fn to_node(id: BallId) -> NodeId {
 fn to_ball(id: NodeId) -> BallId {
     BallId(id.saturating_sub(1))
 }
+
+/// 读取持久化的图版本号；文件不存在或内容损坏时从 0 开始
+///
+/// 版本号只用于「流动期间图有没有被改过」的判定，读不到时退化为 0
+/// 只会让第一次写之后必然判定为「变过」，代价是多一次重算，不会数据错误。
+fn load_graph_version(db_path: &str) -> u64 {
+    std::fs::read_to_string(format!("{db_path}.gver"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
 /// 默认向量维度（与 `Config::embedding_dim` 默认值一致）
 const DEFAULT_DIM: usize = 512;
 
@@ -92,6 +103,10 @@ pub struct TriviumStorage {
     next_ball_id: Arc<AtomicU64>,
     next_pipe_id: Arc<AtomicU64>,
     dim: usize,
+    /// 图版本号（docs/01 条目 78）：每次成功写事务递增
+    graph_version: Arc<AtomicU64>,
+    /// 版本号落盘位置：`{db_path}.gver`
+    version_path: Arc<std::path::PathBuf>,
 }
 
 impl TriviumStorage {
@@ -127,6 +142,8 @@ impl TriviumStorage {
             next_ball_id: Arc::new(AtomicU64::new(max_node.max(1))),
             next_pipe_id: Arc::new(AtomicU64::new(max_pipe + 1)),
             dim,
+            graph_version: Arc::new(AtomicU64::new(load_graph_version(path))),
+            version_path: Arc::new(std::path::PathBuf::from(format!("{path}.gver"))),
         })
     }
 
@@ -246,7 +263,12 @@ impl StorageBackend for TriviumStorage {
         // 多源汇合结果（先到的路径先点亮）。按 id 排序保证同输入同输出（docs/07 第三层）。
         balls.sort_by_key(|b| b.id.0);
         pipes.sort_by_key(|p| p.id.0);
-        Ok(SubGraph { balls, pipes })
+        Ok(SubGraph {
+            balls,
+            pipes,
+            // 条目 78：子图带上加载时的图版本，供结算检测「流动期间图有没有被改过」
+            graph_version: self.graph_version.load(Ordering::SeqCst),
+        })
     }
 
     async fn search_by_embedding(
@@ -351,7 +373,13 @@ impl StorageBackend for TriviumStorage {
             deleted_balls: Vec::new(),
             next_ball_id: Arc::clone(&self.next_ball_id),
             next_pipe_id: Arc::clone(&self.next_pipe_id),
+            graph_version: Arc::clone(&self.graph_version),
+            version_path: Arc::clone(&self.version_path),
         }))
+    }
+
+    async fn graph_version(&self) -> Result<u64, StorageError> {
+        Ok(self.graph_version.load(Ordering::SeqCst))
     }
 }
 
@@ -363,6 +391,8 @@ struct TriviumTx {
     db: Arc<Mutex<Database<f32>>>,
     dirty_balls: HashMap<BallId, Ball>,
     dirty_pipes: HashMap<PipeId, Pipe>,
+    graph_version: Arc<AtomicU64>,
+    version_path: Arc<std::path::PathBuf>,
     /// 待物理删除的球（`docs/13` R6），保序以便日志可读
     deleted_balls: Vec<BallId>,
     /// 与存储共享的 ID 计数器。commit 时把计数器推到 `max(id) + 1`——
@@ -529,6 +559,19 @@ impl StorageTx for TriviumTx {
 
         db.flush()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))?;
+
+        // 条目 78「版本冲突重算」：只要有 ball/pipe 变更就递增版本。
+        // 写版本文件失败不阻断——版本号是「检测并发冲突」的优化，
+        // 不是数据正确性的前提；阻断会让调用方误以为写入失败而重试。
+        let changed = !self.dirty_balls.is_empty()
+            || !self.dirty_pipes.is_empty()
+            || !self.deleted_balls.is_empty();
+        if changed {
+            let v = self.graph_version.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Err(e) = std::fs::write(self.version_path.as_ref(), v.to_string()) {
+                eprintln!("[dayu] 图版本号写入失败（不影响数据）: {e}");
+            }
+        }
         Ok(())
     }
 

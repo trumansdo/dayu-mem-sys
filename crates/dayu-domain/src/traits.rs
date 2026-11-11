@@ -57,6 +57,16 @@ pub trait StorageBackend: Send + Sync {
     /// 是「联想被强化」最直接的证据，光看球的大小看不出来。
     async fn list_pipes(&self) -> Result<Vec<Pipe>, StorageError>;
 
+    /// 当前图版本号（docs/01 条目 78「版本冲突重算」）
+    ///
+    /// 任何一次成功的写事务都会递增它。流动开始时记下 V_start，
+    /// 结算开事务时比对 V_now：不相等说明流动期间图被改过，
+    /// 基于旧状态算出的强化增量已失效，必须重读重算。
+    ///
+    /// 为什么需要它：结算增量基于流动时读到的 size / 粗细 / S / blocked_count，
+    /// 这些值在流动期间被另一个进程改过时，旧增量会把新状态往回拽。
+    async fn graph_version(&self) -> Result<u64, StorageError>;
+
     /// 开启写事务
     async fn begin_transaction(&self) -> Result<Box<dyn StorageTx>, StorageError>;
 }

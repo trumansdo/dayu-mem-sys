@@ -233,11 +233,29 @@ impl FlowEngine {
             .map(|s| s.iter().map(|(_, c)| c.max(0.0)).fold(0.0, f64::max))
             .collect();
         let cos_sum: f64 = max_cos.iter().sum();
-        let source_budget: Vec<f64> = if cos_sum > 0.0 {
-            max_cos.iter().map(|c| total_water * c / cos_sum).collect()
-        } else {
-            vec![total_water / n as f64; n]
-        };
+
+        // 条目 8「除零防御」+ 条目 3「无球超阈值」
+        //
+        // `cos_sum = 0` 意味着所有源的最高余弦都是 0——它们与输入毫无关系。
+        // 这与「无球超阈值」是同一件事，本轮不注水、正常状态非故障。
+        // 曾经的「平均分兑底」把它变成了「注水并扩散」：cos=0 的球被点亮，
+        // 水沿管道流到下游，下游球可能与查询有非零余弦而被结算强化——
+        // 等于用一次毫无依据的注水往图里沉淀噪声，而且一码两义。
+        if cos_sum <= 0.0 {
+            if let Some(ref m) = self.metrics {
+                m.record_counter(
+                    METRIC_FLOW_TRIGGER_RATE,
+                    1,
+                    &[("status", "skipped_zero_cosine")],
+                );
+            }
+            return Err(FlowError::NoStartingBalls);
+        }
+
+        let source_budget: Vec<f64> = max_cos
+            .iter()
+            .map(|c| total_water * c / cos_sum)
+            .collect();
 
         // 5. 每组一次流动
         let mut lit_balls: Vec<LitBall> = Vec::new();
@@ -1770,7 +1788,7 @@ mod tests {
         let settle = SettleEngine::new(Arc::new(cfg));
 
         let query = vec![0.5; 512];
-        let sub = SubGraph { balls: balls.clone(), pipes: pipes.clone() };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: pipes.clone() };
 
         // 第 1 次：细管挡住
         let first = engine.flow(&store, &query, 1.0).await.unwrap();
@@ -1811,7 +1829,7 @@ mod tests {
 
     /// 直线图 1—2—3—…，边权全部相同，球大小全为 0（不释放补充）
     fn line_graph(n: u64, weight: f64) -> SubGraph {
-        SubGraph {
+        SubGraph { graph_version: 0,
             balls: (1..=n)
                 .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
                 .collect(),
@@ -1823,7 +1841,7 @@ mod tests {
 
     /// 菱形图 1—2—4、1—3—4：球 4 会被两条路径先后到达
     fn diamond_graph(weight: f64) -> SubGraph {
-        SubGraph {
+        SubGraph { graph_version: 0,
             balls: (1..=4)
                 .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
                 .collect(),
@@ -1858,7 +1876,7 @@ mod tests {
     #[tokio::test]
     async fn water_is_split_before_resistance_check() {
         let engine = FlowEngine::new(lossless_config());
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![
                 sample_ball(1, 0.0, vec![1.0, 0.0]),
                 sample_ball(2, 0.0, vec![1.0, 0.0]),
@@ -1916,7 +1934,7 @@ mod tests {
     #[tokio::test]
     async fn water_never_flows_back_to_visited_ball() {
         let engine = FlowEngine::new(lossless_config());
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![
                 sample_ball(1, 0.0, vec![1.0, 0.0]),
                 sample_ball(2, 0.0, vec![1.0, 0.0]),
@@ -1938,7 +1956,7 @@ mod tests {
     #[tokio::test]
     async fn depth_is_shortest_path_not_longest() {
         let engine = FlowEngine::new(lossless_config());
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: (1..=3)
                 .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
                 .collect(),
@@ -2074,7 +2092,7 @@ mod tests {
         let engine = FlowEngine::new(Arc::new(cfg));
 
         // 1（小）→ 2（巨大、与查询完全对齐）→ 3
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![
                 sample_ball(1, 0.0, vec![1.0, 0.0]),
                 sample_ball(2, 10.0, vec![1.0, 0.0]),
@@ -2115,7 +2133,7 @@ mod tests {
         stale.ball_stability = 100.0;
         stale.last_watered = chrono::Utc::now() - chrono::Duration::days(100);
 
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![
                 sample_ball(1, 0.0, vec![1.0, 0.0]),
                 stale,

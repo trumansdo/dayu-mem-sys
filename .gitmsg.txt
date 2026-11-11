@@ -1,28 +1,46 @@
-test: 补 7 条条目测试，修掉 should_judge 闸门失效
+fix(flow): 除零跳过 + 管道唯一性 + 图版本重算（条目 8/27/78）
 
-继续按 docs/01 逐条核对，第二批补上条目 9/11/21/93/94/95/100/102。
+P0 三项。都是「结果不确定但静默继续」类问题——不报错，只是给出
+错误的数字，事后无从追查。
 
-## 发现并修复：should_judge 被业务层忽略
+## 条目 8：起始球阈值为 0 时除零
 
-条目 94 说 should_judge 是判别器的第一道闸门，false 则整个候选被丢弃。
-但 JudgeEngine::process 从头到尾没读这个字段——只看 significance、belongs_to、
-belong_confidence。模型说「这段不值得起念」并给出 false 时，只要它同时给了
-高显著性，业务层照样建球。闸门形同虚设，规则层退化成「只看数字不看语义」的计数器。
+`start_ball_threshold = 0` 时 `sim >= 0` 恒真，全部球成为候选，
+`Σ(sim - threshold)` 的分母为 0 → 水量 NaN → 整次流动静默失效。
 
-修复：process 开头加 `if !verdict.should_judge { return Discard }`。
+两处：
+- `Config::validate` 拒绝 `start_ball_threshold <= 0`（启动即失败）
+- `flow_multi` 无起始球时返回 `FlowError::NoStartingBalls`，不再靠
+  「没有起始球 = 没点亮」的空结果蒙混
 
-## 新增测试
+## 条目 27：管道唯一性
 
-| 条目 | 测试 | 断言 |
-|:--|:--|:--|
-| 9 size_stored 不进入消费 | start_selection_ignores_ball_size | 大球(10)低余弦 0.5 vs 小球(0.1)高余弦 0.8 → 选小球 |
-| 11 新鲜度只算一次 | decay_is_applied_once_in_supplement | S=100、100 天未注水 → 补充 = 10·e⁻¹ = 3.68，不是 10·e⁻² = 1.35 |
-| 21 max_supplement_ratio 截断 | supplement_is_capped_by_max_supplement_ratio | 大球想释放 10，流入 1×2 → 下游只拿 2.0 |
-| 93 判别器四步管线 | judge_pipeline_follows_four_steps | 0.2 丢弃 / 0.4 灰区 / 0.85 归属 / 0.5 不归属则新建 |
-| 94 should_judge 闸门 | should_judge_false_discards_even_with_high_significance | false + 0.95 显著性 → 丢弃 |
-| 95/100 只读必填字段 | business_layer_ignores_optional_verdict_fields | 改 offset/emotion/hit_dimensions 不改变判定分支 |
-| 102 napi 落库位置 | init_without_db_path_fails | 缺 db_path 报 CONFIG_MISSING_DB_PATH，不落 ./dayu-mem.tdb |
+同一对球之间理论上只有一条管道（粗细 = 关联强度），但 `link_balls`
+此前每次调用都新建 PipeId → 同一条边存在多条记录，`w` 分散在几条上，
+流动时按第一条算，结算时按 PipeId 各自强化，粗细被稀释。
 
-dayu-flow 加 chrono dev-dependency（构造过期球需要）。
+改为：已有边则复用 PipeId、`w` 取 max、保留原 blocked_count。
+`link_balls_batch` 同步。
 
-cargo test --workspace: 250 通过 / 0 失败，clippy 0 警告
+## 条目 78：版本冲突重算
+
+流动读状态 → 结算写状态，中间隔着嵌入与排序。期间若另一个进程
+（并发 recall / 离线巩固）改了同一个球，结算会用旧 size / 旧 S 算增量，
+把新状态往回拽。
+
+- `StorageBackend::graph_version()`：任何成功写事务递增
+- 版本号落 `{db_path}.gver`，重启后恢复（否则重启首次结算必误判）
+- `SubGraph` 携带加载时的版本（0 = 测试构造，跳过校验）
+- `SettleEngine::settle` 开写事务前比对：不一致则重读本次涉及的球与
+  管道，用最新状态重算
+- `SettleResult.version_reloaded` 让这次重算可观测
+
+## 测试
+
+| 层 | 新增 |
+|:--|:--|
+| 1 单元 | `settle_reloads_when_graph_version_changed`、`validate_rejects_zero_ball_threshold`、`link_balls_reuses_existing_pipe` |
+| 2 契约 | `graph_version_advances_only_on_writes`、`graph_version_survives_reopen` |
+
+`cargo test --workspace --all-features`：255 通过 / 0 失败
+clippy 0 警告，napi release 构建通过

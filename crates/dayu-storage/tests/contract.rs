@@ -329,3 +329,44 @@ async fn delete_ball_is_idempotent_and_rollback_safe() {
     tx.commit().await.unwrap();
     assert!(store.get_ball(BallId(1)).await.unwrap().is_none(), "重复删除应幂等");
 }
+
+/// 条目 78：图版本号只在写事务提交后递增，只读不动它
+#[tokio::test]
+async fn graph_version_advances_only_on_writes() {
+    let store = new_store(2);
+    seed(&store, vec![ball(0, 1.0, 2)], vec![]).await;
+    let v0 = store.graph_version().await.unwrap();
+    assert!(v0 >= 1, "seed 之后版本号必须 ≥ 1，实际 {v0}");
+
+    let _ = store.list_balls(None).await.unwrap();
+    let _ = store.list_pipes().await.unwrap();
+    let _ = store.get_ball(BallId(0)).await.unwrap();
+    assert_eq!(store.graph_version().await.unwrap(), v0, "只读操作不能改版本号");
+
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.upsert_ball(&ball(1, 1.0, 2)).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(store.graph_version().await.unwrap(), v0 + 1, "写事务必须递增");
+}
+
+/// 条目 78：版本号跨重开保持，否则重启后第一次结算必然误判为「没变过」
+#[tokio::test]
+async fn graph_version_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v.tdb");
+    let p = path.to_str().unwrap();
+
+    let v1 = {
+        let s = TriviumStorage::with_dim(p, 2).unwrap();
+        assert_eq!(s.graph_version().await.unwrap(), 0, "新库从 0 开始");
+        let mut tx = s.begin_transaction().await.unwrap();
+        tx.upsert_ball(&ball(0, 1.0, 2)).await.unwrap();
+        tx.commit().await.unwrap();
+        s.flush().unwrap();
+        s.graph_version().await.unwrap()
+    };
+    assert_eq!(v1, 1);
+
+    let s2 = TriviumStorage::with_dim(p, 2).unwrap();
+    assert_eq!(s2.graph_version().await.unwrap(), v1, "重开后必须恢复版本号");
+}

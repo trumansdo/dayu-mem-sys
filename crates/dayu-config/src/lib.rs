@@ -114,9 +114,13 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
             "start_top_n 必须 > 0".into(),
         ));
     }
-    if config.start_ball_threshold < 0.0 || config.start_ball_threshold > 1.0 {
+    // 条目 8「除零防御」：下限不能是 0。
+    // threshold=0 等于「任何球都是起始球」，会让注水分配的 Σcos 可能为 0；
+    // 而 0 余弦的起始球与输入毫无关系，这属于「无球超阈值」而非「有起点」。
+    // 这种配置不是「更宽松」，是把边界态放进了系统，所以在 init 阶段就拒掉。
+    if config.start_ball_threshold <= 0.0 || config.start_ball_threshold > 1.0 {
         return Err(ConfigError::Validation(format!(
-            "start_ball_threshold 必须在 [0,1] 范围内，当前: {}",
+            "start_ball_threshold 必须在 (0,1] 范围内，当前: {}",
             config.start_ball_threshold
         )));
     }
@@ -524,6 +528,24 @@ dry_run = true
             ..Config::default()
         };
         assert!(validate_config(&config).is_err());
+    }
+
+    /// 条目 8「除零防御」：threshold=0 必须在 init 阶段就被拒
+    ///
+    /// threshold=0 等于「任何球都是起始球」，包括与输入余弦为 0 的球。
+    /// 这会让注水分配的 Σcos 可能为 0，而 0 余弦的起点与输入毫无关系——
+    /// 它属于「无球超阈值」，不该被当成「有起点」去扩散。
+    #[test]
+    fn validate_rejects_zero_start_ball_threshold() {
+        let config = Config {
+            start_ball_threshold: 0.0,
+            supplement_threshold: 0.5,
+            ..Config::default()
+        };
+        assert!(
+            validate_config(&config).is_err(),
+            "start_ball_threshold = 0 应被拒绝，否则会掉进除零边界"
+        );
     }
 
     #[test]

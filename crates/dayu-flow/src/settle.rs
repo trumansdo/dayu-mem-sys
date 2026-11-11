@@ -85,6 +85,8 @@ pub struct SettleResult {
     pub injection_blocks: Vec<InjectionBlock>,
     /// 总 token 数
     pub total_tokens: usize,
+    /// 本次结算是否因图版本变化而重读了状态（docs/01 条目 78）
+    pub version_reloaded: bool,
 }
 
 impl SettleEngine {
@@ -120,6 +122,30 @@ impl SettleEngine {
         if lit_balls.is_empty() {
             return Err(SettleError::NoLitBalls);
         }
+
+        // 条目 78「版本冲突重算」
+        //
+        // 流动开始时读到的 `sub` 带着当时的图版本。结算开写事务前再读一次：
+        // 不相等说明流动期间图被其他进程改过（并发结算 / 离线巩固），
+        // 基于旧状态算出的强化增量会把新状态往回拽——
+        // 所以重读本次涉及的球与管道，用最新状态重算。
+        //
+        // `graph_version == 0` 表示测试手工构造的子图，跳过校验。
+        let reloaded;
+        let mut version_reloaded = false;
+        let sub = if sub.graph_version != 0 {
+            let v_now = storage.graph_version().await?;
+            if v_now != sub.graph_version {
+                let ids: Vec<BallId> = lit_balls.iter().map(|l| l.ball_id).collect();
+                reloaded = storage.load_subgraph(&ids, 1).await?;
+                version_reloaded = true;
+                &reloaded
+            } else {
+                sub
+            }
+        } else {
+            sub
+        };
 
         let path_relevance = self.calculate_path_relevance(lit_balls, sub, queries);
         let max_relevance = self.max_relevance_per_ball(&path_relevance);
@@ -174,6 +200,7 @@ impl SettleEngine {
             blocked_pipes,
             injection_blocks,
             total_tokens,
+            version_reloaded,
         })
     }
 
@@ -678,13 +705,56 @@ mod tests {
     use dayu_storage::testing::{seed, temp_store};
     use dayu_testkit::*;
 
+    /// 条目 78「版本冲突重算」：流动期间图被改过，结算必须重读
+    #[tokio::test]
+    async fn settle_reloads_when_graph_version_changed() {
+        let store = temp_store();
+        let unit = vec![1.0f32; 512];
+        let b0 = sample_ball(0, 1.0, unit.clone());
+        let b1 = sample_ball(1, 1.0, unit.clone());
+        let pipe = sample_pipe(0, 0, 1, 0.5);
+        seed(&store, vec![b0.clone(), b1], vec![pipe]).await;
+
+        // 流动时读到的快照
+        let sub_at_flow = store.load_subgraph(&[BallId(0)], 1).await.unwrap();
+        assert_ne!(sub_at_flow.graph_version, 0, "生产子图必须带真实版本号");
+
+        // 流动之后、结算之前，另一个进程把球 0 改大
+        let mut grown = b0.clone();
+        grown.ball_stored_size = 9.0;
+        let mut tx = store.begin_transaction().await.unwrap();
+        tx.upsert_ball(&grown).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let engine = SettleEngine::new(sample_config());
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 1.0,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
+        let result = engine
+            .settle(&store, &lit, &sub_at_flow, &[&unit], &[])
+            .await
+            .unwrap();
+
+        assert!(result.version_reloaded, "图变了必须重读，否则会用旧 size 算强化量");
+        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        assert!(
+            after.ball_stored_size > 9.0,
+            "必须基于新状态 9.0 累加，实际 {}",
+            after.ball_stored_size
+        );
+    }
+
     #[tokio::test]
     async fn settle_engine_basic_reinforcement() {
         let store = temp_store();
         let (balls, pipes) = build_chain_graph(3);
         seed(&store, balls.clone(), pipes.clone()).await;
 
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: balls.clone(),
             pipes: pipes.clone(),
         };
@@ -722,7 +792,7 @@ mod tests {
     #[tokio::test]
     async fn settle_engine_empty_lit_balls() {
         let store = temp_store();
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![],
             pipes: vec![],
         };
@@ -768,7 +838,7 @@ mod tests {
 
         let ball1 = sample_ball_with_content(1, 3.0, vec![0.1; 512], &["hello world"]);
         let ball2 = sample_ball_with_content(2, 2.0, vec![0.2; 512], &["foo bar baz qux"]);
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![ball1, ball2],
             pipes: vec![],
         };
@@ -796,7 +866,7 @@ mod tests {
 
         let ball1 = sample_ball_with_content(1, 3.0, vec![0.1; 512], &["hello"]);
         let ball2 = sample_ball_with_content(2, 2.0, vec![0.2; 512], &["world"]);
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: vec![ball1, ball2],
             pipes: vec![],
         };
@@ -825,7 +895,7 @@ mod tests {
         let (balls, pipes) = build_chain_graph(3);
         seed(&store, balls.clone(), pipes.clone()).await;
 
-        let sub = SubGraph {
+        let sub = SubGraph { graph_version: 0,
             balls: balls.clone(),
             pipes: pipes.clone(),
         };
@@ -872,7 +942,7 @@ mod tests {
         let balls = vec![sample_ball(0, 1.0, a.clone()), sample_ball(1, 1.0, b.clone())];
         let pipes = vec![sample_pipe(1, 0, 1, 0.5)];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { balls, pipes };
+        let sub = SubGraph { graph_version: 0, balls, pipes };
 
         let lit_balls = vec![LitBall {
             ball_id: BallId(1),
@@ -898,7 +968,7 @@ mod tests {
         let store = temp_store();
         let (balls, pipes) = build_chain_graph(2); // 384 维球
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { balls, pipes };
+        let sub = SubGraph { graph_version: 0, balls, pipes };
 
         let lit_balls = vec![LitBall {
             ball_id: BallId(0),
@@ -934,7 +1004,7 @@ mod tests {
     async fn settle_increment_matches_hand_calculated_value() {
         let store = temp_store();
         let ball = sample_ball(0, 1.0, vec![1.0, 0.0, 0.0, 0.0]);
-        let sub = SubGraph { balls: vec![ball.clone()], pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
         seed(&store, vec![ball], vec![]).await;
 
         let lit = vec![LitBall {
@@ -974,7 +1044,7 @@ mod tests {
         async fn increment_with_water(water: f64) -> f64 {
             let store = temp_store();
             let ball = sample_ball(0, 1.0, vec![1.0, 0.0, 0.0, 0.0]);
-            let sub = SubGraph { balls: vec![ball.clone()], pipes: vec![] };
+            let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
             seed(&store, vec![ball], vec![]).await;
 
             let lit = vec![LitBall {
@@ -1015,7 +1085,7 @@ mod tests {
         let balls = vec![sample_ball(0, 1.0, a.clone()), sample_ball(1, 1.0, b.clone())];
         let pipes = vec![sample_pipe(1, 0, 1, 0.5)];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { balls, pipes };
+        let sub = SubGraph { graph_version: 0, balls, pipes };
 
         // 水量再大也不能把“语义不相关”变成“相关”
         let lit = vec![LitBall {
@@ -1046,7 +1116,7 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["b"]),
             sample_ball_with_content(2, 1.0, vec![1.0, 0.0], &["c"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
@@ -1088,7 +1158,7 @@ mod tests {
             sample_ball(0, 1.0, origin.clone()),
             sample_ball(1, 1.0, ball_vec.clone()),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![LitBall {
@@ -1160,7 +1230,7 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["b"]),
             sample_ball_with_content(2, 1.0, vec![1.0, 0.0], &["c"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         // 语义完全相同（同一 embedding、同一深度、各自为水源），
@@ -1202,7 +1272,7 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![0.5, 0.866], &["印象"]),
             sample_ball_with_content(2, 1.0, vec![0.1, 0.995], &["路过"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
@@ -1239,7 +1309,7 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["浅且相关"]),
             sample_ball_with_content(1, 1.0, vec![0.6, 0.8], &["深但一般"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![
@@ -1268,7 +1338,7 @@ mod tests {
     async fn zero_alpha_context_equals_raw_query() {
         let store = temp_store();
         let balls = vec![sample_ball(0, 1.0, vec![0.6, 0.8])];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None }];
@@ -1286,7 +1356,7 @@ mod tests {
         async fn increment_with_size(size: f64) -> f64 {
             let store = temp_store();
             let ball = sample_ball(0, size, vec![1.0, 0.0]);
-            let sub = SubGraph { balls: vec![ball.clone()], pipes: vec![] };
+            let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
             seed(&store, vec![ball], vec![]).await;
             let lit = vec![LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None }];
             let mut cfg = (*sample_config()).clone();
@@ -1320,7 +1390,7 @@ mod tests {
             sample_pipe(2, 1, 2, 0.5), // 两端都亮，但没有水从它流过
         ];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { balls, pipes };
+        let sub = SubGraph { graph_version: 0, balls, pipes };
 
         let lit = vec![
             LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None },
@@ -1357,7 +1427,7 @@ mod tests {
 
             for _ in 0..times {
                 // 每次结算前重读：S 增长基于存储里的当前值，不是过期快照
-                let fresh = SubGraph {
+                let fresh = SubGraph { graph_version: 0,
                     balls: store.get_balls(&[BallId(0)]).await.unwrap(),
                     pipes: vec![],
                 };
@@ -1383,7 +1453,7 @@ mod tests {
             sample_ball(0, 1.0, vec![1.0, 0.0]),
             sample_ball(1, 1.0, vec![0.0, 1.0]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![
@@ -1452,7 +1522,7 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &[long_text.as_str()]),
             sample_ball_with_content(1, 1.0, vec![0.9, 0.1], &[short_text.as_str()]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..2)
@@ -1494,7 +1564,7 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![0.65, 0.7602], &["较深印象"]),
             sample_ball_with_content(2, 1.0, vec![0.55, 0.8352], &["有印象"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
@@ -1538,7 +1608,7 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["深 5"]),
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["深 10"]),
         ];
-        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![

@@ -188,6 +188,11 @@ pub struct CorrectionLog {
 pub struct SubGraph {
     pub balls: Vec<Ball>,
     pub pipes: Vec<Pipe>,
+    /// 加载这份子图时的图版本号（docs/01 条目 78）
+    ///
+    /// `0` = 未知（测试构造的子图），结算遇到 0 时跳过版本校验。
+    /// 生产路径由 `StorageBackend::load_subgraph` 填入真实值。
+    pub graph_version: u64,
 }
 
 #[cfg(test)]

@@ -870,11 +870,39 @@ impl DayuCore {
         let id = storage.allocate_pipe_id().await?;
         let now = chrono::Utc::now();
         let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        let clamped = weight.clamp(0.0, self.config.pipe_thickness_ceiling);
+
+        // 条目 27「唯一性约束」：同一对球只能有一条管道。
+        //
+        // triviumdb 的 edge 按 `(src, dst, label)` 唯一，数据层本来就不会出现两条边；
+        // 但应用层每次都 allocate 新 PipeId，会让 id 漂移：旧 id 写的管道在库里已经
+        // 不存在（被同一条边的 upsert 覆盖），而 `upsert_pipe` 会整份覆盖 metadata，
+        // 把 `blocked_pass_count` / `last_flowed` 这类历史丢掉。
+        //
+        // 所以这里先查已有边：有就复用 PipeId，粗细取 max（关联只会变强），
+        // 其余元数据原样保留。
+        if let Some(existing) = storage
+            .load_subgraph(&[lo], 1)
+            .await?
+            .pipes
+            .into_iter()
+            .find(|p| p.a == lo && p.b == hi)
+        {
+            if clamped > existing.pipe_base_thickness {
+                let mut updated = existing.clone();
+                updated.pipe_base_thickness = clamped;
+                let mut tx = storage.begin_transaction().await?;
+                tx.upsert_pipe(&updated).await?;
+                tx.commit().await?;
+            }
+            return Ok(existing.id);
+        }
+
         let pipe = Pipe {
             id,
             a: lo,
             b: hi,
-            pipe_base_thickness: weight.clamp(0.0, self.config.pipe_thickness_ceiling),
+            pipe_base_thickness: clamped,
             pipe_stability: 3.0,
             last_blocked_at: None,
             blocked_pass_count_stored: 0,
@@ -915,19 +943,46 @@ impl DayuCore {
             .collect();
 
         let now = chrono::Utc::now();
+
+        // 条目 27：批量路径同样要先查已有边，否则同一对球会拿到多个 PipeId、
+        // 元数据互相覆盖。一次加载所有端点的 1 跳邻域，避免逐条查询。
+        let mut uniq = ids.clone();
+        uniq.sort();
+        uniq.dedup();
+        let mut known: std::collections::HashMap<(BallId, BallId), Pipe> = storage
+            .load_subgraph(&uniq, 1)
+            .await?
+            .pipes
+            .into_iter()
+            .map(|p| ((p.a, p.b), p))
+            .collect();
+
         let mut tx = storage.begin_transaction().await?;
         let mut written = 0usize;
         for (a, b, weight) in edges {
             if a == b || !existing.contains(a) || !existing.contains(b) {
                 continue;
             }
-            let id = storage.allocate_pipe_id().await?;
             let (lo, hi) = if a < b { (*a, *b) } else { (*b, *a) };
+            let clamped = weight.clamp(0.0, self.config.pipe_thickness_ceiling);
+
+            if let Some(prev) = known.get(&(lo, hi)) {
+                if clamped > prev.pipe_base_thickness {
+                    let mut updated = prev.clone();
+                    updated.pipe_base_thickness = clamped;
+                    tx.upsert_pipe(&updated).await?;
+                    known.insert((lo, hi), updated);
+                    written += 1;
+                }
+                continue;
+            }
+
+            let id = storage.allocate_pipe_id().await?;
             let pipe = Pipe {
                 id,
                 a: lo,
                 b: hi,
-                pipe_base_thickness: weight.clamp(0.0, self.config.pipe_thickness_ceiling),
+                pipe_base_thickness: clamped,
                 pipe_stability: 3.0,
                 last_blocked_at: None,
                 blocked_pass_count_stored: 0,
@@ -936,6 +991,7 @@ impl DayuCore {
                 status: PipeStatus::Active,
             };
             tx.upsert_pipe(&pipe).await?;
+            known.insert((lo, hi), pipe);
             written += 1;
         }
         tx.commit().await?;
@@ -1466,6 +1522,44 @@ mod tests {
         assert_eq!(pipe.pipe_base_thickness, 1.0, "粗细应夹到 pipe_thickness_ceiling");
         assert_eq!((pipe.a, pipe.b), (a, b), "端点应规范化成 (min, max)");
         assert_eq!(pipe.source, PipeSource::Manual);
+    }
+
+    /// 条目 27「唯一性约束」：同一对球只能有一条管道
+    ///
+    /// triviumdb 的 edge 按 `(src, dst, label)` 唯一，数据层不会出现两条边；
+    /// 但应用层若每次 allocate 新 PipeId，旧 id 就指向不存在的边，
+    /// 且 upsert 会整份覆盖 metadata、丢掉 blocked 计数。
+    #[tokio::test]
+    async fn link_balls_reuses_existing_pipe() {
+        let core = archive_test_core();
+        let store = temp_store();
+        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
+        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
+
+        let first = core.link_balls(&store, a, b, 0.3).await.unwrap();
+
+        // 反向再建一条更粗的：必须复用同一个 PipeId，粗细取 max
+        let second = core.link_balls(&store, b, a, 0.5).await.unwrap();
+        assert_eq!(first, second, "同一对球必须复用同一个 PipeId");
+
+        let pipes = store.list_pipes().await.unwrap();
+        assert_eq!(pipes.len(), 1, "库里只能有一条边，实际 {} 条", pipes.len());
+        assert!(
+            (pipes[0].pipe_base_thickness - 0.5).abs() < 1e-9,
+            "粗细应取 max = 0.5，实际 {}",
+            pipes[0].pipe_base_thickness
+        );
+
+        // 再建一条更细的：不能把已有的粗边降回去
+        let third = core.link_balls(&store, a, b, 0.1).await.unwrap();
+        assert_eq!(third, first);
+        let pipes = store.list_pipes().await.unwrap();
+        assert_eq!(pipes.len(), 1);
+        assert!(
+            (pipes[0].pipe_base_thickness - 0.5).abs() < 1e-9,
+            "细边不能覆盖粗边，实际 {}",
+            pipes[0].pipe_base_thickness
+        );
     }
 
     #[tokio::test]
