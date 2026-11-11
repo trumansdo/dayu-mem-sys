@@ -676,6 +676,7 @@ dependencies = [
  "dayu-core",
  "dayu-domain",
  "dayu-embedding",
+ "dayu-observability",
  "dayu-storage",
  "serde_json",
  "tokio",

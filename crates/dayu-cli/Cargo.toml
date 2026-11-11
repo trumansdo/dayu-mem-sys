@@ -10,6 +10,7 @@ dayu-domain = { path = "../dayu-domain" }
 dayu-storage = { path = "../dayu-storage" }
 dayu-config = { path = "../dayu-config" }
 dayu-embedding = { path = "../dayu-embedding" }
+dayu-observability = { path = "../dayu-observability" }
 tokio = { workspace = true, features = ["rt", "macros"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

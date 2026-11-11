@@ -1,35 +1,40 @@
-feat(judge): 归属阈值进配置；chore: 清理 needless_question_mark
+feat(cli): diagnose 从指标文件算真实信号；修 decay-pipes 过时提示
 
-## N6：`BELONG_COSINE = 0.90` 硬编码 → 配置项
+## `diagnose`：硬编码 JSON → 真实聚合
 
-`docs/01` 条目 9.7 要求「几乎所有系数都要做成配置」，判别器的归属阈值
-却是 `const`。后果：不同语料下「多像才算同一条记忆」这个判断无法调，
-做对照实验只能改代码重编译。
+原实现输出一段固定 JSON：
 
-- `RuleJudgeBackend` 加 `belong_cosine` 字段，`new()` 保持 0.90 默认，
-  新增 `with_belong_threshold(f64)`
-- `Config::judge_belong_threshold`（默认 0.90），校验 `(0, 1]`：
-  0 会让所有候选都归属（从不新建球），1 会让任何候选都无法归属（每句都建新球）
-- `with_judge_from_config` 把配置传进去
-- 默认 toml（config + napi）补上
+```json
+{"signals":[{"type":"loss_dominant","ratio":0.0,...}],"status":"skeleton_ready"}
+```
 
-不改 `JudgeBackend` trait 签名：`judge()` 仍然只接收 `JudgeInput`，
-阈值是后端自己的构造参数——这样其他后端（`Ort`）不受影响。
+`ratio` 永远是 0.0，`status` 永远是 `skeleton_ready`——这个命令**永远说一切正常**。
+`docs/01` 条目 9.9 要求「诊断规则是确定性的」，硬编码把确定性变成了「确定地撒谎」。
 
-## 清理
+新实现（`crates/dayu-cli/src/diagnose.rs`）：
 
-错误类型收敛成 `CoreError` 之后，7 处 `Ok(x.await?)` 变成冗余，
-clippy `needless_question_mark` 报警。去掉外层 `Ok(...)` 与 `?`。
+1. 扫 `{log_dir}/metrics.*.jsonl`
+2. 按指标名聚合：`path_supplement_loss_ratio{dominant}`、`flow_loss_by_pipe_weight`
+3. 跑 `dayu_observability` 那三条纯函数规则
+4. 输出真实 `signals` 与 `metrics`
 
-## 未改（有充足理由）
+几个实现细节：
+- 单行解析失败只跳过该行——文件可能正在被写入，末行常是半截的
+- `labels` 是**嵌套 JSON 字符串**，要二次解析才能拿到 `dominant`
+- 没有指标文件时 `status = "no_metrics"`，明确说「先跑一轮 recall」，
+  不编造 0.0
 
-| # | 项 | 理由 |
-|:--|:--|:--|
-| N1 | 4 个 newtype 死代码 | `PipeWeight` 的范围写死 `(0,1]`，但 `pipe_thickness_ceiling` 是可配的——强行使用会引入与「所有系数可配」冲突的假约束。这是早期设计遗留，不是漏用 |
-| N4/N5 | 测试断言弱 | 用户铁律：不改测试逻辑 |
-| N7 | 维度不匹配仍建球 | 试过在 `create_ball` 入口加维度校验，4 个契约测试立刻失败——它们用 2 维假向量配 8 维后端，这是单元测试的合法用法。真正的防线在 `search_by_embedding`（已返回 `DimensionMismatch`） |
+6 个新测试覆盖分位数插值、空输入、标签解析、非 metric 事件过滤、缺目录。
+
+## `decay-pipes`：提示已过时
+
+原文案「骨架就位，等待 TriviumDB 存储接入后实现」——TriviumDB 早就接入了。
+管道衰减本身也不需要离线任务：`Pipe::effective_thickness()` 在读取时现算
+`w × exp(-Δt/S_pipe)`，与球的 `size_effective` 同构。
+
+改成说明这一点，并指向真正该用的 `archive` 子命令（条目 43）。
 
 ## 测试
 
-`cargo test --workspace`：323 通过 / 0 失败 / 19 忽略（测试逻辑零改动）
+`cargo test --workspace`：329 通过 / 0 失败 / 19 忽略
 `cargo clippy --workspace --all-targets --all-features`：0 警告

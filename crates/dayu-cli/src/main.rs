@@ -11,6 +11,8 @@ compile_error!(
     "dayu-cli 至少需要一个嵌入后端 feature：onnx / http / test-support"
 );
 
+mod diagnose;
+
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -309,30 +311,25 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::DecayPipes { factor, unused_days } => {
             println!("[decay-pipes] factor={factor} unused_days={unused_days}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+            // 管道衰减不是离线任务：`Pipe::effective_thickness()` 在读取时现算
+            // `w × exp(-Δt/S_pipe)`，与球的 `size_effective` 同构。真正需要离线
+            // 执行的是「把细到几乎不存在的管道归档」，那是 `archive` 子命令。
+            println!("说明：管道粗细衰减在读取时现算（Pipe::effective_thickness），无需离线任务；");
+            println!("      管道归档请用 `dayu archive`（条目 43：久未走通 + 已细到几乎不存在）");
         }
         Commands::Diagnose { format } => {
-            println!("[diagnose] format={format}");
-            // 输出示例诊断信号
-            let diagnostics = serde_json::json!({
-                "timestamp": chrono::Utc::now().to_rfc3339(),
-                "signals": [
-                    {
-                        "type": "loss_dominant",
-                        "ratio": 0.0,
-                        "threshold": 0.6,
-                        "recommendation": "loss_dominant ratio below threshold, no action needed"
-                    },
-                    {
-                        "type": "supplement_insufficient",
-                        "ratio": 0.0,
-                        "threshold": 0.5,
-                        "recommendation": "supplement ratio below threshold, no action needed"
-                    }
-                ],
-                "status": "skeleton_ready"
-            });
-            println!("{}", serde_json::to_string_pretty(&diagnostics).unwrap());
+            let config = dayu_config::ConfigManager::from_file_or_default(&cli.config)?
+                .snapshot()
+                .clone();
+            let log_dir = PathBuf::from(&config.log_dir);
+            let report = diagnose::run(&log_dir, &config)?;
+            let out = if format == "text" {
+                diagnose::to_text(&report)
+            } else {
+                serde_json::to_string_pretty(&diagnose::to_json(&report))
+                    .expect("诊断结果是内存里的 Value，序列化不会失败")
+            };
+            println!("{out}");
         }
         Commands::Reembed { dry_run, max_balls } => {
             // TODO(reembed)：方案见上方 Commands::Reembed 文档注释
