@@ -1,33 +1,52 @@
-feat(judge): capabilities 能力声明 + Rule 后端与配置分派（条目 97/99）
+feat(correction): 审计先行 + 软删默认 + 强度守恒 + 对称操作 + 可逆性（条目 87/88/89/90/92）
 
-## 条目 97：capabilities()
+## 存储层：审计日志与状态变更同事务
 
-`JudgeBackend::capabilities() -> JudgeCapabilities`，四个布尔字段
-（emotion / offset_direction / hit_dimensions / reason）。
+`StorageTx::append_correction_log` / `StorageBackend::list_correction_logs`。
 
-默认实现返回**全 false** 是刻意的：新增后端若忘了实现，调用方会走
-「字段不可用」分支，而不是拿到一堆默认值当成真判定。
+日志存在一个远离球空间的固定 NodeId（`u64::MAX - 1`），payload 是全量数组。
+不需要新增表结构，且能随事务一起提交——这正是条目 87 的要求。
+日志不删除：即使球被硬删，它仍是「这个球曾经存在过」的唯一记录。
 
-## 条目 99：Rule 后端 + 配置分派
+## 条目 87：审计先行
 
-新增 `RuleJudgeBackend`：不加载任何模型，只用「候选与已有球的余弦」
-一条信号做判定。
+`correct_memory` 里的顺序是 `append_correction_log` → `upsert_ball` → `commit`。
+中途任何一步失败都整体回滚。目标不存在时日志仍写入、状态变更跳过。
 
-- 无候选 → 显著性 0.5（全新话题，值得起念）
-- 最高余弦 ≥ 0.90 → 不起新念，归属给那个球
-- 否则 → 显著性 = 1 − max_cos
+## 条目 88：软删默认
 
-它的价值不是「省事」：
-1. 无模型环境也能跑完整流程（评测、冒烟、CI）
-2. 作为 `Ort` 的对照组——一致率足够高说明这个场景不需要模型
+`Forget { hard: false }` 只把状态置 `archived`，球和数据都在。
+`hard: true` 才物理删除，日志标记 `reversible: false`，`undo` 直接拒绝。
+硬删是系统里唯一不可逆的操作。
 
-`BackendKind` 加 `Rule`，`Config.judge_backend` 默认 `Rule`，
-`DayuCore::with_judge_from_config()` 按配置分派。显式配置优于自动猜：
-猜错时用户看到的是「判定结果很奇怪」而不是「加载失败」。
+## 条目 89：强度守恒
+
+- 否定：`扣减 = size × severity × negate_ratio`（默认 0.5），扣后 `max(0, …)`
+- 移除内容：按条数占比扣减（2 条内容移除 1 条 → 扣一半）
+- 内容软删（`ContentStatus::Archived`），不物理移除
+- `ball_stability` 不重置——它记录的是「被巩固过多少次」的历史
+
+新增 `ContentStatus::Archived`，与 `Evicted`（冷热分层淘汰）语义区分。
+
+## 条目 90：对称操作
+
+否定与确认作用于同一组状态量，只是方向相反：
+- 否定 → size 减、状态 `contested`
+- 确认 → size 增、`last_watered` 刷新、S 增长、`contested` 恢复 `active`
+
+确认不是「另一套强化算法」，它就是一次额外注水。
+
+## 条目 92：可逆性
+
+`undo_correction(log_id)` 按日志原值快照（整颗球）覆盖回去，
+size / status / content_list 一并恢复。回滚本身也写日志（回退的回退），
+审计链完整。
 
 ## 测试
 
-`RuleJudgeBackend` 4 条：无候选 / 近似重复归属 / 无关候选 / 能力声明全 false。
+7 条契约（`crates/dayu-core/tests/contract.rs`）：
+否定扣一半并标争议、确认是对称的、软删球还在、硬删不可回滚但日志保留、
+回滚恢复原状态、移除内容按比例扣减、目标不存在时仍留痕。
 
-`cargo test --workspace --all-features`：267 通过 / 0 失败
+`cargo test --workspace --all-features`：274 通过 / 0 失败
 clippy 0 警告

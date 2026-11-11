@@ -13,6 +13,8 @@ dayu-embedding = { path = "../dayu-embedding" }
 dayu-config = { path = "../dayu-config" }
 dayu-observability = { path = "../dayu-observability" }
 chrono.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 

@@ -44,6 +44,23 @@ fn load_graph_version(db_path: &str) -> u64 {
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(0)
 }
+/// 审计日志节点 ID
+///
+/// TriviumDB 的 NodeId 0 是内部哨兵，球的 NodeId = BallId + 1，实际不会接近
+/// u64::MAX。用一个远离球空间的常量存审计日志：不需要新增表结构，
+/// 且能随事务一起提交——这正是条目 87「日志与状态变更同事务」要求的。
+const LOG_NODE: NodeId = u64::MAX - 1;
+
+/// 读审计日志（节点不存在时返回空）
+fn load_correction_logs(db: &Database<f32>) -> Result<Vec<CorrectionLog>, StorageError> {
+    match db.get(LOG_NODE) {
+        Ok(Some(view)) => serde_json::from_value(view.payload)
+            .map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}"))),
+        Ok(None) => Ok(Vec::new()),
+        Err(e) => Err(StorageError::Io(format!("[TRIVIUM_LOG] {e}"))),
+    }
+}
+
 /// 默认向量维度（与 `Config::embedding_dim` 默认值一致）
 const DEFAULT_DIM: usize = 512;
 
@@ -371,6 +388,8 @@ impl StorageBackend for TriviumStorage {
             dirty_balls: HashMap::new(),
             dirty_pipes: HashMap::new(),
             deleted_balls: Vec::new(),
+            pending_logs: None,
+            dim: self.dim,
             next_ball_id: Arc::clone(&self.next_ball_id),
             next_pipe_id: Arc::clone(&self.next_pipe_id),
             graph_version: Arc::clone(&self.graph_version),
@@ -380,6 +399,11 @@ impl StorageBackend for TriviumStorage {
 
     async fn graph_version(&self) -> Result<u64, StorageError> {
         Ok(self.graph_version.load(Ordering::SeqCst))
+    }
+
+    async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError> {
+        let db = self.lock()?;
+        load_correction_logs(&db)
     }
 }
 
@@ -395,6 +419,10 @@ struct TriviumTx {
     version_path: Arc<std::path::PathBuf>,
     /// 待物理删除的球（`docs/13` R6），保序以便日志可读
     deleted_balls: Vec<BallId>,
+    /// 本事务内已追加的审计日志（None = 还没读过）
+    pending_logs: Option<Vec<CorrectionLog>>,
+    /// 向量维度：审计日志节点也要写向量，必须与库维度一致
+    dim: usize,
     /// 与存储共享的 ID 计数器。commit 时把计数器推到 `max(id) + 1`——
     /// 否则任何带显式 ID 的写入（seed、导入、合并）之后 `allocate_*_id`
     /// 都会发一个已被占用的 ID，直接覆盖别人的数据。
@@ -435,6 +463,24 @@ impl StorageTx for TriviumTx {
         updated.ball_stored_size = (effective + delta).clamp(0.0, updated.ball_size_ceiling);
         updated.last_watered = now;
         self.dirty_balls.insert(id, updated);
+        Ok(())
+    }
+
+    async fn append_correction_log(&mut self, log: CorrectionLog) -> Result<(), StorageError> {
+        // 追加到节点 payload 里。同事务内多次 append 会互相覆盖，
+        // 所以每次先读「已提交 + 本事务已追加」的最新列表。
+        let mut logs = match self.pending_logs.take() {
+            Some(v) => v,
+            None => {
+                let db = self
+                    .db
+                    .lock()
+                    .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+                load_correction_logs(&db)?
+            }
+        };
+        logs.push(log);
+        self.pending_logs = Some(logs);
         Ok(())
     }
 
@@ -542,6 +588,17 @@ impl StorageTx for TriviumTx {
             let (vector, payload) = ball_to_payload(ball)?;
             db.upsert_with_id(to_node(ball.id), &vector, payload)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_BALL] {e}")))?;
+        }
+
+        // 条目 87：审计日志与状态变更同事务落盘。
+        // 日志节点用一个远离球空间的固定 NodeId，payload 是全量数组。
+        if let Some(logs) = self.pending_logs.as_ref() {
+            let payload = serde_json::to_value(logs)
+                .map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}")))?;
+            // 审计日志不参与相似度检索，但向量长度必须与库维度一致
+            let zero = vec![0.0f32; self.dim];
+            db.upsert_with_id(LOG_NODE, &zero, payload)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_LOG] {e}")))?;
         }
 
         for pipe in self.dirty_pipes.values() {

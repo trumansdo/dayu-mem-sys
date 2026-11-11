@@ -695,9 +695,11 @@ dependencies = [
  "dayu-storage",
  "dayu-testkit",
  "proptest",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

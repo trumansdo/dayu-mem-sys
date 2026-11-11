@@ -94,6 +94,10 @@ impl StorageBackend for TestStore {
         self.opened().graph_version().await
     }
 
+    async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError> {
+        self.opened().list_correction_logs().await
+    }
+
     async fn begin_transaction(&self) -> Result<Box<dyn StorageTx>, StorageError> {
         self.opened().begin_transaction().await
     }

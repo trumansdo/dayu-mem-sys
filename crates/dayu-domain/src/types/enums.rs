@@ -58,6 +58,12 @@ pub enum ContentEncoding {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ContentStatus {
     Active,
+    /// 被纠正软删（条目 88）：留在存储里、不参与渲染，可通过日志回滚恢复
+    ///
+    /// 与 `Evicted` 不同：`Evicted` 是冷热分层淘汰（条目 85），
+    /// 内容还在但被移到冷层；`Archived` 是「用户说这条不对」，语义是纠正。
+    Archived,
+    /// 冷层淘汰（条目 85）
     Evicted,
 }
 

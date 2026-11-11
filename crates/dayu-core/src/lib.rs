@@ -4,7 +4,8 @@
 //! - 组装 StorageBackend + JudgeBackend + EmbeddingBackend + Config + LossModel
 //! - 暴露 recall / judge_turn / archive_turn / correct_memory / get_stats
 
-pub mod merge;
+pub mod correction;
+mod merge;
 
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
@@ -395,6 +396,33 @@ impl DayuCore {
         );
         self.judge_backend = Some(Arc::new(ort_backend));
         Ok(self)
+    }
+
+    /// 执行一次纠正（`docs/02` 七：审计先行 / 软删默认 / 强度守恒 / 对称操作）
+    pub async fn correct(
+        &self,
+        storage: &dyn StorageBackend,
+        op: correction::CorrectionOp,
+    ) -> Result<correction::CorrectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit").await?)
+    }
+
+    /// 按日志回滚一次纠正（条目 92）
+    pub async fn undo(
+        &self,
+        storage: &dyn StorageBackend,
+        log_id: uuid::Uuid,
+    ) -> Result<correction::CorrectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(correction::undo_correction(storage, log_id).await?)
+    }
+
+    /// 全部纠正审计记录（条目 87：日志不删除，硬删后仍保留）
+    pub async fn correction_logs(
+        &self,
+        storage: &dyn StorageBackend,
+    ) -> Result<Vec<dayu_domain::types::CorrectionLog>, Box<dyn std::error::Error + Send + Sync>>
+    {
+        Ok(storage.list_correction_logs().await?)
     }
 
     /// 条目 99：按配置分派判别器后端

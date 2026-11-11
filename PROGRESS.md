@@ -50,12 +50,12 @@
 
 ### P4 纠正子系统（新增 `dayu-core/src/correct.rs`）
 
-- [ ] 87 审计先行：先写 `correction_log` 再改状态（同一事务）
-- [ ] 88 软删默认：状态置 archived，不物理删
-- [ ] 89 强度守恒：内容移除时按贡献比例扣减 size
-- [ ] 90 对称操作：正/负反馈统一走 `correct_memory`
+- [x] 87 审计先行：先写 `correction_log` 再改状态（同一事务）
+- [x] 88 软删默认：状态置 archived，不物理删
+- [x] 89 强度守恒：内容移除时按贡献比例扣减 size
+- [x] 90 对称操作：正/负反馈统一走 `correct_memory`
 - [ ] 91 隐式纠正：注入后语义矛盾 → contested
-- [ ] 92 可逆性：`undo_correction(id)` 按日志回滚
+- [x] 92 可逆性：`undo_correction(id)` 按日志回滚
 - [ ] 22 `contested` 状态转换补齐
 
 ### P5 运维

@@ -10,9 +10,12 @@
 
 use std::sync::Arc;
 
+use dayu_core::correction::CorrectionOp;
 use dayu_core::DayuCore;
 use dayu_domain::traits::StorageBackend;
-use dayu_domain::types::{BallId, BallStatus, Config, ContentEncoding, ContentId, ContentStatus, TurnId};
+use dayu_domain::types::{
+    Ball, BallId, BallStatus, Config, ContentEncoding, ContentId, ContentStatus, TurnId,
+};
 use dayu_storage::testing::{seed, temp_store};
 
 fn core() -> DayuCore {
@@ -109,4 +112,211 @@ async fn create_ball_returns_existing_id_when_absorbed() {
 
     let ball = store.get_ball(BallId(1)).await.unwrap().unwrap();
     assert_eq!(ball.content_list.len(), 2, "新内容要并进 content_list");
+}
+
+// ============================================================
+// 纠正机制契约（docs/02 七）
+// ============================================================
+
+/// 条目 87 + 89 + 90：否定 = 扣强度 + 标记 contested + 写审计
+#[tokio::test]
+async fn negate_reduces_size_marks_contested_and_audits() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 8.0, [0.6, 0.6])], vec![]).await;
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::Negate {
+                ball_id: BallId(1),
+                severity: 1.0,
+                reason: "用户说记错了".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(out.applied);
+    assert_eq!(out.size_before, 8.0);
+    assert_eq!(out.size_after, 4.0, "severity 1.0 × negate_ratio 0.5 → 砍一半");
+    assert_eq!(out.status_after, BallStatus::Contested, "单次否定只标争议，不删除");
+
+    let logs = core.correction_logs(&store).await.unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].id, out.log_id);
+    assert!(logs[0].reversible, "软操作必须可逆");
+    // 条目 92：原值快照是恢复的唯一依据
+    let old: Ball = serde_json::from_value(logs[0].old_value.clone()).unwrap();
+    assert_eq!(old.ball_stored_size, 8.0);
+    assert_eq!(old.status, BallStatus::Active);
+}
+
+/// 条目 90：确认与否定对称——加强度、恢复 active
+#[tokio::test]
+async fn confirm_is_the_mirror_of_negate() {
+    let store = temp_store();
+    let core = core();
+    let mut b = ball(1, 4.0, [0.6, 0.6]);
+    b.status = BallStatus::Contested;
+    seed(&store, vec![b], vec![]).await;
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::Confirm {
+                ball_id: BallId(1),
+                significance: 1.0,
+                reason: "用户确认".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(out.size_after > 4.0, "确认应加强度");
+    assert_eq!(out.status_after, BallStatus::Active, "确认后争议解除");
+}
+
+/// 条目 88：默认软删——球还在，只是归档
+#[tokio::test]
+async fn forget_is_soft_by_default() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 5.0, [0.6, 0.6])], vec![]).await;
+
+    core.correct(
+        &store,
+        CorrectionOp::Forget {
+            ball_id: BallId(1),
+            hard: false,
+            reason: "先收起来".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let b = store.get_ball(BallId(1)).await.unwrap().expect("软删后球仍在");
+    assert_eq!(b.status, BallStatus::Archived);
+    assert_eq!(b.ball_stored_size, 5.0, "软删不动强度");
+}
+
+/// 条目 88 + 92：硬删不可逆，回滚被拒绝，但日志保留
+#[tokio::test]
+async fn hard_forget_is_irreversible_but_audited() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 5.0, [0.6, 0.6])], vec![]).await;
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::Forget {
+                ball_id: BallId(1),
+                hard: true,
+                reason: "永远忘掉".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(store.get_ball(BallId(1)).await.unwrap().is_none(), "硬删后球没了");
+    assert!(!store.list_correction_logs().await.unwrap()[0].reversible);
+    assert!(core.undo(&store, out.log_id).await.is_err(), "硬删不可回滚");
+    assert_eq!(
+        core.correction_logs(&store).await.unwrap().len(),
+        1,
+        "日志必须保留——它是「这个球曾经存在过」的唯一记录"
+    );
+}
+
+/// 条目 92：软删可逆，回滚恢复原状态
+#[tokio::test]
+async fn undo_restores_soft_deleted_state() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 6.0, [0.6, 0.6])], vec![]).await;
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::Negate {
+                ball_id: BallId(1),
+                severity: 1.0,
+                reason: "否定".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.get_ball(BallId(1)).await.unwrap().unwrap().status, BallStatus::Contested);
+
+    core.undo(&store, out.log_id).await.unwrap();
+
+    let restored = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert_eq!(restored.ball_stored_size, 6.0, "强度按日志回补");
+    assert_eq!(restored.status, BallStatus::Active, "状态回滚");
+    assert_eq!(
+        core.correction_logs(&store).await.unwrap().len(),
+        2,
+        "回滚本身也写日志（回退的回退）"
+    );
+}
+
+/// 条目 89：移除一条内容按条数占比扣减，内容软删不物理删
+#[tokio::test]
+async fn remove_content_deducts_proportionally() {
+    let store = temp_store();
+    let core = core();
+    let mut b = ball(1, 6.0, [0.6, 0.6]);
+    b.content_list.push(dayu_domain::types::Content {
+        id: ContentId(8),
+        text: "第二条".into(),
+        encoding: ContentEncoding::Raw,
+        source: TurnId("turn-2".into()),
+        injected_count: 0,
+        status: ContentStatus::Active,
+    });
+    seed(&store, vec![b], vec![]).await;
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::RemoveContent {
+                ball_id: BallId(1),
+                content_id: ContentId(8),
+                reason: "这条不对".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 两条内容各占一半
+    assert!((out.size_after - 3.0).abs() < 1e-9, "实际 {}", out.size_after);
+    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert_eq!(after.content_list.len(), 2, "内容软删，不物理移除");
+    let removed = after.content_list.iter().find(|c| c.id == ContentId(8)).unwrap();
+    assert_eq!(removed.status, ContentStatus::Archived);
+}
+
+/// 条目 87：目标不存在时日志仍写入（记录「曾经想纠正什么」）
+#[tokio::test]
+async fn correcting_missing_target_still_audits() {
+    let store = temp_store();
+    let core = core();
+
+    let out = core
+        .correct(
+            &store,
+            CorrectionOp::Forget {
+                ball_id: BallId(99),
+                hard: false,
+                reason: "不存在的球".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(!out.applied, "目标不存在时不做状态变更");
+    let logs = core.correction_logs(&store).await.unwrap();
+    assert_eq!(logs.len(), 1, "但意图必须留痕");
+    assert!(logs[0].old_value.is_null());
 }

@@ -57,6 +57,12 @@ pub trait StorageBackend: Send + Sync {
     /// 是「联想被强化」最直接的证据，光看球的大小看不出来。
     async fn list_pipes(&self) -> Result<Vec<Pipe>, StorageError>;
 
+    /// 全部纠正审计记录（按追加顺序）
+    ///
+    /// 条目 87：日志不删除，即使球被硬删——它是「这个球曾经存在过、
+    /// 曾经被纠正过」的唯一记录。所以这里是全量读取，不做过滤。
+    async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError>;
+
     /// 当前图版本号（docs/01 条目 78「版本冲突重算」）
     ///
     /// 任何一次成功的写事务都会递增它。流动开始时记下 V_start，
@@ -129,6 +135,11 @@ pub trait StorageTx: Send + Sync {
     /// 幂等：删除不存在的球不报错。合并流程里同一球可能被多簇引用，
     /// 让底层容忍重复删除比让每个调用方自己防重更省事。
     async fn delete_ball(&mut self, id: BallId) -> Result<(), StorageError>;
+
+    /// 追加一条纠正审计记录（条目 87：审计先行，与状态变更同事务）
+    ///
+    /// 顺序不能反——先写日志再改状态。日志本身不删除，即使目标球被硬删。
+    async fn append_correction_log(&mut self, log: CorrectionLog) -> Result<(), StorageError>;
 
     /// 提交事务
     async fn commit(self: Box<Self>) -> Result<(), StorageError>;

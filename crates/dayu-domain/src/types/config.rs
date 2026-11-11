@@ -224,6 +224,11 @@ pub struct Config {
     /// 球合并（docs/13）
     pub merge: MergeConfig,
 
+    /// 否定强度系数（条目 89/90）：`扣减量 = size × severity × 此值`
+    ///
+    /// 0.5 表示「一次完全否定砍掉一半强度」——不归零，因为单次否定可能是
+    /// 情绪化或误触，球仍应可被强线索唤醒。
+    pub negate_ratio: f64,
     /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
     pub judge_backend: BackendKind,
 
@@ -435,6 +440,7 @@ impl Default for Config {
             metrics_enabled: true,
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
+            negate_ratio: 0.5,
             judge_backend: BackendKind::Rule,
             create: CreateConfig::default(),
         }
