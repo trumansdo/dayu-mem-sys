@@ -1,60 +1,33 @@
-feat(stability): S 随时间衰减 + 饱和后 S 仍增长 + 点亮计数解耦（条目 12/15/25）
+feat(judge): capabilities 能力声明 + Rule 后端与配置分派（条目 97/99）
 
-P2 三项，都是「球的生命周期」上的事。前两项互相咬合，一起改。
+## 条目 97：capabilities()
 
-## 条目 12：S 自身也衰减
+`JudgeBackend::capabilities() -> JudgeCapabilities`，四个布尔字段
+（emotion / offset_direction / hit_dimensions / reason）。
 
-原来 `size_effective` 用 `S_stored` 算 `exp(-Δt/S)`，S 一旦涨上去就永远不降
-——一个注水 20 次的老球会「永生」，衰减机制对它完全失效。
+默认实现返回**全 false** 是刻意的：新增后端若忘了实现，调用方会走
+「字段不可用」分支，而不是拿到一堆默认值当成真判定。
 
-改为 `S_effective = S_stored × exp(-Δt / ball_stability_decay_days)`（默认 365 天），
-size 衰减用 `S_effective`：`exp(-Δt/S_effective)`。
+## 条目 99：Rule 后端 + 配置分派
 
-结算时先衰减再增长，并**物化写回**（即使增长后仍低于 S_stored）——
-不物化的话 S_stored 停在历史峰值，「记忆淡化」对 S 还是失效。
+新增 `RuleJudgeBackend`：不加载任何模型，只用「候选与已有球的余弦」
+一条信号做判定。
 
-`ball_stability_decay_days <= 0` 表示不衰减，测试用。
+- 无候选 → 显著性 0.5（全新话题，值得起念）
+- 最高余弦 ≥ 0.90 → 不起新念，归属给那个球
+- 否则 → 显著性 = 1 − max_cos
 
-## 条目 15：饱和后只有 size 停止增长
+它的价值不是「省事」：
+1. 无模型环境也能跑完整流程（评测、冒烟、CI）
+2. 作为 `Ort` 的对照组——一致率足够高说明这个场景不需要模型
 
-`delta` 原来统一乘 `room^gamma`（剩余空间比例），饱和时 room=0 → delta=0
-→ **S 也不增长**。到顶的球从此「停止变牢固」，一旦衰减下来再也回不去。
-
-拆成两个量：
-- `size_delta = raw_delta × room^gamma`（size 用）
-- `raw_delta`（S 增长用，也用于阈值判定）
-
-球饱和 ≠ 强化次数饱和。`last_watered` 照常刷新、管道照常变粗、内容可追加
-——这些本来就是独立路径。
-
-## 条目 25：点亮计数与衰减时钟解耦
-
-`lit_count` 原来在 `increment_ball_size` 里 +1，意味着只有**被强化**的球才计数。
-条目 25 要的是「被水流到达过多少次」，包括没被强化的。
-
-- 新增 `StorageTx::increment_lit_count(id, cap)`：只动 lit_count，
-  不碰 `last_watered` / size / S
-- `increment_ball_size` 里的 +1 去掉
-- `settle` 对所有 `lit_balls` 统一计数（强化球也走这条，不重复）
-- `lit_count_cap` 默认 1000，避免长期运行后数值无意义膨胀
-
-如果点亮就刷新 `last_watered`，经常被路过但从未被真正激活的球会「永葆青春」，
-衰减机制失效——这正是条目 25 要防的。
+`BackendKind` 加 `Rule`，`Config.judge_backend` 默认 `Rule`，
+`DayuCore::with_judge_from_config()` 按配置分派。显式配置优于自动猜：
+猜错时用户看到的是「判定结果很奇怪」而不是「加载失败」。
 
 ## 测试
 
-| 测试 | 断言 |
-|:--|:--|
-| `stability_effective_decays_with_idle_time` | 365 天 idle、S_decay=365 → 衰减到 1/e |
-| `size_effective_uses_decayed_stability` | S 衰减后 size 更小 |
-| `settle_decays_stability_before_growth` | 衰减物化写回，增长发生在衰减值之上 |
-| `saturated_ball_still_evolves_other_state` | size 不超上限，但 S 继续增长、管道继续变粗 |
-| `lit_count_does_not_touch_decay_clock` | 只被到达的球 lit_count+1，last_watered/size/S 全不变 |
+`RuleJudgeBackend` 4 条：无候选 / 近似重复归属 / 无关候选 / 能力声明全 false。
 
-## 顺带
-
-`archive_sweep_archives_only_idle_and_decayed` 的强壮球 S 从 30 提到 100——
-S 衰减生效后，S=30 的球 100 天不注水确实该归档，测试前提变了。
-
-`cargo test --workspace --all-features`：263 通过 / 0 失败
+`cargo test --workspace --all-features`：267 通过 / 0 失败
 clippy 0 警告

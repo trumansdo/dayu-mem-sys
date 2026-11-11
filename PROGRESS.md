@@ -45,8 +45,8 @@
 
 ### P3 判别器扩展
 
-- [ ] 97 `capabilities()`：声明后端支持哪些可选字段
-- [ ] 99 枚举分派：`BackendKind` 加 `Rule`，按配置分派后端
+- [x] 97 `capabilities()`：声明后端支持哪些可选字段
+- [x] 99 枚举分派：`BackendKind` 加 `Rule`，按配置分派后端
 
 ### P4 纠正子系统（新增 `dayu-core/src/correct.rs`）
 

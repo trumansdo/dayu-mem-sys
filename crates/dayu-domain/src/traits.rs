@@ -149,6 +149,14 @@ pub trait JudgeBackend: Send + Sync {
 
     /// 后端类型（用于指标标签）
     fn backend_kind(&self) -> BackendKind;
+
+    /// 能力声明（条目 97）：默认全 false —— 只声明**确实会产出**的字段
+    ///
+    /// 默认全 false 是刻意的：新增后端若忘了实现，调用方会走「字段不可用」
+    /// 分支，而不是拿到一堆默认值当成真判定。
+    fn capabilities(&self) -> JudgeCapabilities {
+        JudgeCapabilities::default()
+    }
 }
 
 // ============================================================

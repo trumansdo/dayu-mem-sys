@@ -8,8 +8,10 @@
 
 mod engine;
 mod ort;
+mod rule;
 
 pub use engine::{JudgeEngine, VerdictPostProcessor};
+pub use rule::RuleJudgeBackend;
 #[cfg(feature = "onnx")]
 pub use ort::OrtJudgeBackend;
 pub use ort::DEFAULT_JUDGE_PROMPT_TEMPLATE;

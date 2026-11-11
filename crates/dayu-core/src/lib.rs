@@ -397,6 +397,21 @@ impl DayuCore {
         Ok(self)
     }
 
+    /// 条目 99：按配置分派判别器后端
+    ///
+    /// `Rule` 不加载模型（评测/冒烟/无模型环境可用），`Ort` 需要 embedding 模型路径。
+    /// 显式配置优于「自动猜」：猜错时用户看到的是「判定结果很奇怪」而不是「加载失败」。
+    pub fn with_judge_from_config(mut self) -> Result<Self, CoreError> {
+        match self.config.judge_backend {
+            dayu_domain::types::BackendKind::Rule => {
+                self.judge_backend = Some(Arc::new(dayu_judge::RuleJudgeBackend::new()));
+                tracing::info!(backend = "rule", "judge backend loaded");
+                Ok(self)
+            }
+            dayu_domain::types::BackendKind::Ort => self.with_ort_judge(),
+        }
+    }
+
     /// 回忆：query → 流动 → 结算 → 注入块
     ///
     /// 便利方法：内部生成 `QueryId`。需要串联链路时用 [`Self::recall_with_qid`]。

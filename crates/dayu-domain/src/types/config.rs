@@ -1,7 +1,7 @@
 //! 系统配置
 
 use serde::{Deserialize, Serialize};
-use super::enums::{InjectionMode, SplitMode};
+use super::enums::{BackendKind, InjectionMode, SplitMode};
 
 /// 系统配置（流动 + 结算 + 注入参数）
 ///
@@ -224,6 +224,9 @@ pub struct Config {
     /// 球合并（docs/13）
     pub merge: MergeConfig,
 
+    /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
+    pub judge_backend: BackendKind,
+
     // --- 新球创建参数 ---
     /// 新球创建（docs/01 条目 16/17/20/35）
     pub create: CreateConfig,
@@ -432,6 +435,7 @@ impl Default for Config {
             metrics_enabled: true,
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
+            judge_backend: BackendKind::Rule,
             create: CreateConfig::default(),
         }
     }

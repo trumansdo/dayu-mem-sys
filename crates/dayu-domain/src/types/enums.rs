@@ -140,10 +140,41 @@ pub enum ConflictStrategy {
     Abort,
 }
 
-/// 判别器后端类型
+/// 判别器后端类型（条目 99：按配置分派）
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum BackendKind {
+    /// ONNX 模型后端（嵌入 + 规则，或未来的决策小模型）
     Ort,
+    /// 纯规则后端：不加载任何模型，只用嵌入相似度与阈值
+    ///
+    /// 与 `Ort` 的区别不是「有没有嵌入」——嵌入来自 `EmbeddingBackend`，
+    /// 两个后端共用；区别是 `Ort` 还会加载判别模型本身。
+    Rule,
+}
+
+impl BackendKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ort => "ort",
+            Self::Rule => "rule",
+        }
+    }
+}
+
+/// 判别器能力声明（条目 97）
+///
+/// 显式声明后端能产出哪些可选字段。调用方据此决定「这个字段能不能用」，
+/// 而不是拿到一个恒为默认值的字段去猜。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JudgeCapabilities {
+    /// 能否产出情绪效价 / 强度
+    pub emotion: bool,
+    /// 能否产出偏移方向
+    pub offset_direction: bool,
+    /// 能否产出命中的人格维度
+    pub hit_dimensions: bool,
+    /// 能否产出自然语言理由
+    pub reason: bool,
 }
 
 /// 球创建状态
