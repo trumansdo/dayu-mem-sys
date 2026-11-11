@@ -1137,6 +1137,17 @@ impl DayuCore {
         Ok(merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await?)
     }
 
+    /// 条目 35③：离线相似补边（孤岛补边 + 衰减管道加粗）
+    ///
+    /// 与 `merge_sweep` 是两条独立的离线任务：合并减少球数，补边增加边数。
+    /// 都按 `offline_max_balls` 限制单轮扫描量。
+    pub async fn similarity_sweep(
+        &self,
+        storage: &dyn StorageBackend,
+    ) -> Result<merge::SimilaritySweepReport, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(merge::similarity_sweep(self, storage).await?)
+    }
+
     /// 归档扫描：把长期未注水且已衰减的活跃球移出主图
     pub async fn archive_sweep(
         &self,

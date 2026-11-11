@@ -87,6 +87,8 @@ pub struct SettleResult {
     pub total_tokens: usize,
     /// 本次结算是否因图版本变化而重读了状态（docs/01 条目 78）
     pub version_reloaded: bool,
+    /// 本次新建的共激活管道数（docs/01 条目 35②，默认关闭）
+    pub co_activated_pipes: usize,
 }
 
 impl SettleEngine {
@@ -150,6 +152,11 @@ impl SettleEngine {
         let path_relevance = self.calculate_path_relevance(lit_balls, sub, queries);
         let max_relevance = self.max_relevance_per_ball(&path_relevance);
 
+        // 注入块是纯计算（只依赖 max_relevance 与 sub），先算出来：
+        // 共激活建边要知道「谁进了注入 Top-K」，而它必须和强化同事务写入。
+        let sorted = self.sort_for_injection(&max_relevance, sub);
+        let injection_blocks = self.render_injection_blocks(&sorted, lit_balls, sub);
+
         let mut tx = storage.begin_transaction().await?;
         let (reinforced_balls, impression_balls, min_reinforced_balls) = self
             .reinforce_balls(&mut *tx, &max_relevance, lit_balls, sub)
@@ -160,10 +167,10 @@ impl SettleEngine {
         let blocked_pipes = self
             .record_blocked_pipes(&mut *tx, blocked_pipes, sub)
             .await?;
+        let co_activated_pipes = self
+            .link_co_activated(storage, &mut *tx, lit_balls, &injection_blocks, sub)
+            .await?;
         tx.commit().await?;
-
-        let sorted = self.sort_for_injection(&max_relevance, sub);
-        let injection_blocks = self.render_injection_blocks(&sorted, lit_balls, sub);
 
         let total_tokens: usize = injection_blocks.iter().map(|b| b.token_count).sum();
 
@@ -201,6 +208,7 @@ impl SettleEngine {
             injection_blocks,
             total_tokens,
             version_reloaded,
+            co_activated_pipes,
         })
     }
 
@@ -341,6 +349,68 @@ impl SettleEngine {
         } else {
             BallTier::Minimum
         }
+    }
+
+    /// 条目 35②：共激活建边（默认关闭）
+    ///
+    /// 同一次激活里，两个球**都产生补充**且**都进了注入 Top-K**，说明它们
+    /// 确实一起被想起了——在它们之间建一条极细的管道（`co_activation_initial`）。
+    ///
+    /// 语义是「它们一起被想起过」，单次共现不足以建立强关联，所以初始权重
+    /// 极低、需要多次共激活才能变粗。默认关闭：会增加图密度，MVP 先不开。
+    async fn link_co_activated(
+        &self,
+        storage: &dyn StorageBackend,
+        tx: &mut dyn StorageTx,
+        lit_balls: &[LitBall],
+        blocks: &[InjectionBlock],
+        sub: &SubGraph,
+    ) -> Result<usize, SettleError> {
+        if !self.config.create.enable_co_activation_pipe {
+            return Ok(0);
+        }
+        let injected: HashSet<BallId> = blocks
+            .iter()
+            .flat_map(|b| b.ball_ids.iter().copied())
+            .collect();
+        let supplemented: HashSet<BallId> = lit_balls
+            .iter()
+            .filter(|l| l.supplement > 0.0)
+            .map(|l| l.ball_id)
+            .collect();
+        let mut both: Vec<BallId> = injected.intersection(&supplemented).copied().collect();
+        both.sort_unstable_by_key(|b| b.0);
+        if both.len() < 2 {
+            return Ok(0);
+        }
+
+        let mut existing: HashSet<(BallId, BallId)> =
+            sub.pipes.iter().map(|p| (p.a, p.b)).collect();
+        let now = self.clock.now();
+        let mut created = 0;
+        for i in 0..both.len() {
+            for j in (i + 1)..both.len() {
+                let (a, b) = (both[i], both[j]);
+                if !existing.insert((a, b)) {
+                    continue;
+                }
+                let pipe = Pipe {
+                    id: storage.allocate_pipe_id().await?,
+                    a,
+                    b,
+                    pipe_base_thickness: self.config.create.co_activation_initial,
+                    pipe_stability: self.config.create.ball_stability_init,
+                    last_blocked_at: None,
+                    blocked_pass_count_stored: 0,
+                    last_flowed: now,
+                    source: PipeSource::CoActivation,
+                    status: PipeStatus::Active,
+                };
+                tx.upsert_pipe(&pipe).await?;
+                created += 1;
+            }
+        }
+        Ok(created)
     }
 
     async fn reinforce_balls(
@@ -704,6 +774,61 @@ mod tests {
     use proptest::prelude::*;
     use dayu_storage::testing::{seed, temp_store};
     use dayu_testkit::*;
+
+    /// 条目 35②：共激活建边 —— 都产生补充且都进注入 Top-K 才建边
+    #[tokio::test]
+    async fn co_activation_links_injected_and_supplemented_balls() {
+        let store = temp_store();
+        let unit = vec![1.0f32; 512];
+        seed(
+            &store,
+            vec![
+                dayu_testkit::sample_ball_with_content(0, 5.0, unit.clone(), &["第一件事"]),
+                dayu_testkit::sample_ball_with_content(1, 5.0, unit.clone(), &["第二件事"]),
+            ],
+            vec![],
+        )
+        .await;
+
+        let mut config = sample_config();
+        Arc::get_mut(&mut config)
+            .expect("[TEST] config 独占")
+            .create
+            .enable_co_activation_pipe = true;
+        let engine = SettleEngine::new(config);
+
+        let sub = store
+            .load_subgraph(&[BallId(0), BallId(1)], 1)
+            .await
+            .unwrap();
+        let lit = vec![
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+        ];
+        let r = engine.settle(&store, &lit, &sub, &[&unit], &[]).await.unwrap();
+
+        assert_eq!(r.co_activated_pipes, 1, "两个球都补充且都注入，应建一条边");
+        let pipes = store.list_pipes().await.unwrap();
+        assert_eq!(pipes.len(), 1);
+        assert_eq!(pipes[0].source, PipeSource::CoActivation);
+        assert!(
+            (pipes[0].pipe_base_thickness - 0.1).abs() < 1e-9,
+            "初始粗细应为 co_activation_initial，实际 {}",
+            pipes[0].pipe_base_thickness
+        );
+    }
 
     /// 条目 78「版本冲突重算」：流动期间图被改过，结算必须重读
     #[tokio::test]

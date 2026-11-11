@@ -354,6 +354,109 @@ pub async fn merge_cluster(
 /// 也不该删任何球。`size` 是"本该新建的那个球"的大小，作为虚拟副本参与 R2。
 ///
 /// 返回 `Ok(false)` 表示目标球不是 `Active`，调用方应改为新建球。
+/// 离线相似补边报告（`docs/01` 条目 35③）
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SimilaritySweepReport {
+    /// 扫描的 active 球数
+    pub scanned: usize,
+    /// 新建的管道数（孤岛或稀疏区域补边）
+    pub created: usize,
+    /// 加粗的已有管道数
+    pub thickened: usize,
+}
+
+/// 条目 35③：离线相似补边
+///
+/// 新球接图只在创建那一刻做一次。之后球会演化（追加内容 → 嵌入 EMA 漂移），
+/// 早期是孤岛的球可能已经和某个球高度相似，但没有任何机制回头补这条边。
+///
+/// 两类操作：
+/// - **补边**：余弦 > `offline_pipe_threshold` 且当前无管道 → 建 `w = 余弦 × 0.3`
+/// - **加粗**：已有管道但 `effective_thickness < offline_pipe_min` 且余弦 > 0.8
+///   → 抬到 `余弦 × 0.3`，防止本该连接的球因长期不流动而断开
+///
+/// 加粗比补边更保守（0.8 vs 0.7）：已经存在的管道说明当初判定过有关联，
+/// 只是因为久不流动衰减了，这时才允许「续上」。
+pub async fn similarity_sweep(
+    core: &crate::DayuCore,
+    storage: &dyn StorageBackend,
+) -> Result<SimilaritySweepReport, CoreError> {
+    let cfg = &core.config().create;
+    let balls = storage
+        .list_balls(Some(BallStatus::Active))
+        .await?;
+    let scanned = balls.len().min(core.config().merge.offline_max_balls.max(1));
+
+    let mut existing: HashMap<(BallId, BallId), Pipe> = HashMap::new();
+    for p in storage.list_pipes().await? {
+        existing.insert((p.a, p.b), p);
+    }
+
+    let now = Utc::now();
+    let mut report = SimilaritySweepReport {
+        scanned,
+        ..Default::default()
+    };
+    let mut tx = storage.begin_transaction().await?;
+
+    for ball in balls.iter().take(scanned) {
+        let hits = match storage
+            .search_by_embedding(&ball.embedding, cfg.new_pipe_top_k.max(1) + 1)
+            .await
+        {
+            Ok(hits) => hits,
+            // 维度不匹配（切过模型的历史球）：跳过，不阻断整轮补边
+            Err(StorageError::DimensionMismatch { .. }) => continue,
+            Err(e) => return Err(e.into()),
+        };
+
+        for (other_id, cos) in hits {
+            if other_id == ball.id {
+                continue;
+            }
+            let cos = f64::from(cos);
+            let key = (ball.id.min(other_id), ball.id.max(other_id));
+
+            match existing.get_mut(&key) {
+                // 已有管道：只在「衰减到几乎断开」且余弦很高时续上
+                Some(pipe) => {
+                    if cos > 0.8 && pipe.effective_thickness(now) < cfg.offline_pipe_min {
+                        let target = cos * 0.3;
+                        if target > pipe.pipe_base_thickness {
+                            pipe.pipe_base_thickness = target;
+                            pipe.last_flowed = now;
+                            tx.upsert_pipe(pipe).await?;
+                            report.thickened += 1;
+                        }
+                    }
+                }
+                None => {
+                    if cos > cfg.offline_pipe_threshold {
+                        let pipe = Pipe {
+                            id: storage.allocate_pipe_id().await?,
+                            a: key.0,
+                            b: key.1,
+                            pipe_base_thickness: cos * 0.3,
+                            pipe_stability: cfg.ball_stability_init,
+                            last_blocked_at: None,
+                            blocked_pass_count_stored: 0,
+                            last_flowed: now,
+                            source: PipeSource::OfflineSimilarity,
+                            status: PipeStatus::Active,
+                        };
+                        tx.upsert_pipe(&pipe).await?;
+                        existing.insert(key, pipe);
+                        report.created += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    tx.commit().await?;
+    Ok(report)
+}
+
 pub async fn absorb_content(
     storage: &dyn StorageBackend,
     target: &Ball,
@@ -860,6 +963,46 @@ mod tests {
             "只剩 1 个 Active 球时不合并"
         );
         assert!(store.get_ball(BallId(2)).await.unwrap().is_some(), "Archived 球不能被吞");
+    }
+
+    /// 条目 35③：离线相似补边 —— 孤岛补一条、第二轮幂等
+    #[tokio::test]
+    async fn similarity_sweep_links_orphans_once() {
+        let store = temp_store();
+        let core = dayu_core_test_core();
+
+        let mut a = vec![0.0f32; 512];
+        a[0] = 1.0;
+        let mut b = vec![0.0f32; 512];
+        b[0] = 0.92;
+        b[1] = 0.39; // 与 a 余弦 ≈ 0.92 > offline_pipe_threshold(0.7)
+
+        seed(
+            &store,
+            vec![
+                dayu_testkit::sample_ball_with_content(1, 1.0, a, &["孤岛一"]),
+                dayu_testkit::sample_ball_with_content(2, 1.0, b, &["孤岛二"]),
+            ],
+            vec![],
+        )
+        .await;
+        assert!(store.list_pipes().await.unwrap().is_empty());
+
+        let r = core.similarity_sweep(&store).await.unwrap();
+        assert_eq!(r.created, 1, "两个孤岛余弦 0.92 应补一条边");
+
+        let pipes = store.list_pipes().await.unwrap();
+        assert_eq!(pipes.len(), 1);
+        assert_eq!(pipes[0].source, PipeSource::OfflineSimilarity);
+        assert!(
+            (pipes[0].pipe_base_thickness - 0.92 * 0.3).abs() < 0.01,
+            "w 应为 余弦 × 0.3，实际 {}",
+            pipes[0].pipe_base_thickness
+        );
+
+        let again = core.similarity_sweep(&store).await.unwrap();
+        assert_eq!(again.created, 0, "已有管道时不该重复补边");
+        assert_eq!(again.thickened, 0, "新鲜管道不该被加粗");
     }
 
     #[tokio::test]

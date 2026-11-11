@@ -1,49 +1,41 @@
-feat(create): 新球初始大小 + 新球接图 + 嵌入 EMA（条目 16/17/20）
+feat(create): 共激活建边 + 离线相似补边（条目 35②③）
 
-P1 前三项。都是「新球创建」这一条路径上的事，一起改最自然。
+条目 35 四条创建来源，此前只有 `NewBall`（上一提交）和 `Manual`（已有）。
+补上剩下两条。
 
-## 条目 16：初始大小由显著性决定
+## 35② 共激活建边（默认关闭）
 
-`size = size_init_min + 显著性 × size_init_factor`（默认 0.1 + 0.5）
+同一次激活里，两个球**都产生补充**且**都进了注入 Top-K**，说明它们确实
+一起被想起了——在它们之间建一条极细的管道（`co_activation_initial`，0.1）。
 
-原来 `create_ball` 直接收最终 size，调用方各传各的（1.0 / 2.0 / 99.0），
-新球一出生就大小不一，且没有保底——传 0.01 的球释放的补充连中等阻力
-管道都过不去，是「死球」。
+单次共现不足以建立强关联，所以初始权重极低、需要多次共激活才能变粗。
+`enable_co_activation_pipe = false` 默认关闭：会增加图密度，MVP 先不开。
 
-- `create_ball(.., significance)` 参数语义改为显著性
-- 稳定性初始值 `ball_stability_init`（默认 30 天）
-- `Config::validate` 加联合约束：`size_init_min × exp(-7/ball_stability_init)
-  × supplement_ratio ≥ min_water_threshold`，否则「保底可扩散」在第一次
-  注水前就已失效
-- 兜底合并只加 `显著性 × size_init_factor`，不叠加 `size_init_min`
-  ——已有球不需要保底
+实现上把注入块的计算提前到开事务之前——共激活建边需要知道「谁进了 Top-K」，
+而它必须和强化同事务写入。注入块是纯计算（只依赖 max_relevance 与 sub），
+提前算不改变语义。
 
-## 条目 17：新球接图
+## 35③ 离线相似补边
 
-原来新球永远是孤岛，只能等强线索直接命中，多跳扩散到不了它。
+新球接图只在创建那一刻做一次。之后球会演化（追加内容 → 嵌入 EMA 漂移），
+早期是孤岛的球可能已经和某个球高度相似，但没有任何机制回头补这条边。
 
-创建时用嵌入算余弦，过滤 `< new_pipe_threshold`（0.5），取 Top-2，
-初始粗细 `w = 余弦 × new_pipe_initial_factor`（0.5），来源 `NewBall`，
-**与建球同一事务**——不出现「球建了但管道没建」。
+- **补边**：余弦 > `offline_pipe_threshold`(0.7) 且无管道 → `w = 余弦 × 0.3`
+- **加粗**：已有管道但 `effective_thickness < offline_pipe_min`(0.05)
+  且余弦 > 0.8 → 抬到 `余弦 × 0.3`
 
-没有球超阈值就是孤岛，这是正常状态：新概念刚出现时图上确实没有
-相关节点，强行接一条弱管道反而破坏结构。
+加粗比补边更保守（0.8 vs 0.7）：已有管道说明当初判定过有关联，只是久不
+流动衰减了，这时才允许「续上」。
 
-## 条目 20：嵌入 EMA
-
-原来 `absorb_content` 用「按 size 加权平均」，新内容一次性占满权重，
-球的语义身份会突变。改为 `e = normalize((1-β)·e_old + β·e_new)`，
-β 默认 0.1 —— 语义重心缓慢漂移。
-
-维度不一致（切过模型的历史球）时不更新，保留旧向量。
+`DayuCore::similarity_sweep` 与 `merge_sweep` 是两条独立离线任务：
+合并减少球数，补边增加边数，都受 `offline_max_balls` 限制单轮量。
 
 ## 测试
 
 | 测试 | 断言 |
 |:--|:--|
-| `create_ball_writes_content_and_allocates_ids` | 显著性 1.0 → 0.6，显著性 0.0 → 0.1（保底） |
-| `new_ball_links_top_k_above_threshold` | 只连 Top-2；余弦 0.4 < 0.5 不连；w = 0.8 × 0.5；来源 NewBall |
-| `write_path_absorbs_duplicate_instead_of_creating` | 强化量 = 显著性 × factor = 0.5 |
+| `co_activation_links_injected_and_supplemented_balls` | 两个球都补充且都注入 → 一条边，w=0.1，来源 CoActivation |
+| `similarity_sweep_links_orphans_once` | 余弦 0.92 的孤岛补一条边 w≈0.276；第二轮 created=0、thickened=0 |
 
-`cargo test --workspace --all-features`：256 通过 / 0 失败
+`cargo test --workspace --all-features`：258 通过 / 0 失败
 clippy 0 警告
