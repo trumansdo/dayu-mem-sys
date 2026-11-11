@@ -199,12 +199,17 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Commands::Summaries { max_balls } => {
-            println!("[consolidate summaries] max_balls={max_balls}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+            // 返回错误而不是打印一句「骨架就位」：命令没做事却退出码 0，
+            // 脚本与 CI 会把它当成成功。原来的提示还说「等待 TriviumDB
+            // 存储接入」，而存储早就接入了——那是一句假话。
+            anyhow::bail!(
+                "`summaries` 尚未实现（max_balls={max_balls}）：离线摘要巩固算法未定，见 docs/03 §21.2。当前可用的离线巩固：merge / split / archive"
+            );
         }
         Commands::Abstractions { max_balls } => {
-            println!("[consolidate abstractions] max_balls={max_balls}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+            anyhow::bail!(
+                "`abstractions` 尚未实现（max_balls={max_balls}）：抽象层巩固算法未定，见 docs/03 §21.2。当前可用的离线巩固：merge / split / archive"
+            );
         }
         Commands::Merge {
             threshold,
