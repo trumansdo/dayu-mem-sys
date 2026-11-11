@@ -390,3 +390,77 @@ cargo clippy --workspace --all-targets --all-features   0 警告
 ```
 
 测试逻辑改动：**0 处**。文档 `docs/01`/`docs/02` 除序号外：**0 处**。
+
+---
+
+## 阶段 18：换嵌入模型的显式迁移（条目 6.8 落地）
+
+> 起因：阶段 17 的 N7 留下一条张力——「允许切模型」与「球永远检索不到」。
+> 定论：**不做按需回填，做全量重算**（用户 m10104）。理由见下。
+
+### 18.1 为什么必须全量重算
+
+条目 6.8 给了两条路：全库重算 / 新建球表旧球按需回填。选第一条的原因是
+**按需回填会让新库存在两种向量**——回填前用新模型、回填后用旧模型（或反之），
+`search_by_embedding` 的排序在这两种球之间不可比，而系统无法判断哪条结果可信。
+
+全量重算的代价是离线时间，收益是**迁移后库内向量空间单一**，这是
+「维度一致性是启动时硬校验」这条理念的直接延伸。
+
+### 18.2 为什么必须写新库
+
+TriviumDB 的维度在 `Database::open(path, dim)` 时确定，之后不可变
+（`memtable.dim() != dim` 直接返回 `DimensionMismatch`）。「原地改维度」
+在存储层不存在，迁移只能是两个库之间搬。
+
+保留什么：`BallId`、`ball_stored_size`、`last_watered`、`ball_stability`、
+`content_list`、`status`、管道（粗细/来源/阻挡计数）、审计日志、注入快照、
+冷层内容。**只换 `embedding` 一个字段**——迁移的是「用哪个模型理解这些文字」，
+不是「这些记忆本身」。
+
+### 18.3 元数据与指纹（条目 6.8 新增）
+
+维度校验拦不住 `pizza-512` vs `bge-small-512`。补 `{db}.meta.json`：
+
+| 决策 | 理由 |
+|:--|:--|
+| 指纹不进文件名 | 切模型要改名会让配置/CLI/测试全跟着变；模型被悄悄替换时文件名写着旧指纹更误导 |
+| 指纹不自动推断 | 算文件哈希会因量化版本（fp32/fp16/int8）和重新下载误报 |
+| 与库同目录 | 库与 meta 是一个存储单元，复制/移动/打包必须一起走 |
+| **B 方案：有数据无 meta 拒绝** | 静默补写会让「用别的模型建的库」被当前模型接管，之后所有检索错且查不出原因 |
+| 空库无 meta 直接写 | 无向量可污染 |
+| 迁移后删旧库 | 删除不可逆，放在逐球校验通过之后作为最后一步 |
+
+`fingerprint = sha256(model_id|dim|normalized)`。`normalized` 也进指纹：
+同一模型 L2 归一化前后是两个不同的空间。
+
+### 18.4 产物
+
+| 文件 | 内容 |
+|:--|:--|
+| `crates/dayu-storage/src/meta.rs` | `StoreMeta` / `MetaError` / `MetaCheck` / `read_meta` / `write_meta` / `remove_store` / 内置 SHA-256 |
+| `crates/dayu-storage/src/trivium.rs` | `open_checked`（三档校验）、`probe_dimension` |
+| `crates/dayu-core/src/store.rs` | `expected_meta` / `open_store`——**唯一应该开库的入口** |
+| `crates/dayu-core/src/reembed.rs` | `reembed_all` / `verify`，批量 64 球一提交 |
+| `crates/dayu-cli/src/main.rs` | `reembed --to`、`meta adopt`、`meta show` |
+| `crates/dayu-domain/src/types/config.rs` | `embedding_model_id`（空 = 不校验）、`embedding_normalized` |
+
+接入点：CLI 三个 sweep 命令、serve 的 namespace 打开、napi 的 init 全部改走
+`open_store`。绕过它就绕过指纹校验。
+
+### 18.5 验证
+
+```
+cargo test --workspace                    349 通过 / 0 失败 / 19 忽略
+cargo clippy --workspace --all-targets    0 警告
+```
+
+新增测试 12 个：meta 8（含 SHA-256 标准向量、路径边界、同维度换模型、
+有数据拒绝认领、`remove_store` 不误伤 `.bak` 与同名兄弟库）+ store 5 +
+reembed 8（ID 保留、dry_run、已正确维度跳过、管道两端存活才复制、
+deleted 不迁、archived 要迁、无 active 内容计 failed）。
+
+### 18.6 已知未做
+
+- `reembed` 的进度输出：几万球时只有最后一行汇总，看不到中间进度
+- 冷层容量上限（`cold_content_max_gb`）：阶段 16 遗留，与本次无关
