@@ -518,8 +518,6 @@ impl FlowEngine {
         let mut lit_balls: Vec<LitBall> = Vec::new();
         let mut blocked_pipes: Vec<PipeId> = Vec::new();
         let mut visited: HashMap<BallId, usize> = HashMap::new();
-        // 球 → lit_balls 下标，供多源汇合时原地更新水量
-        let mut lit_index: HashMap<BallId, usize> = HashMap::new();
         // (当前球, 水量, 深度, 水流源头球)
         let mut queue: VecDeque<(BallId, f64, usize, Option<PipeId>)> = VecDeque::new();
 
@@ -542,24 +540,15 @@ impl FlowEngine {
                 break;
             }
 
-            // 一个球只点亮一次：重复点亮会重复累加 supplement 与强化量。
-            // 但多源汇合时，后来的水要累加到已点亮的球上——
-            // 上限 = 最大单源 × merge_cap（避免线性叠加导致水量爆炸）。
-            // 合并后的水不再向下游传播：各源的水已各自沿路径分发过，
-            // 这里合并只影响该球自身的相关性强度（结算与注入）。
+            // 一个球只点亮一次。第二次到达时水已经分好、无法回收，只能全损
+            // （docs/01 条目 54「第二次到达只损失」）。
+            // 多源之间的水量合并在 `build_seeds` 阶段已经做完（受 merge_cap 约束），
+            // 这里不能再累加：否则单源菱形图里被两条路径到达的球会凭空多拿 50% 水，
+            // 而它只是一次「多跳联想」，不该因此比直连的球更强。
             if visited.contains_key(&current_id) {
-                if let Some(&idx) = lit_index.get(&current_id) {
-                    let old = lit_balls[idx].water;
-                    let cap = old.max(water) * self.config.multi_source_merge_cap;
-                    let merged = (old + water).min(cap);
-                    if merged > old {
-                        lit_balls[idx].water = merged;
-                    }
-                }
                 continue;
             }
             visited.insert(current_id, depth);
-            lit_index.insert(current_id, lit_balls.len());
 
             let ball = match ball_map.get(&current_id) {
                 Some(b) => b,
@@ -1351,12 +1340,14 @@ mod tests {
         let ids: Vec<u64> = lit.iter().map(|l| l.ball_id.0).collect();
         assert_eq!(ids, vec![0, 1, 2], "环图应各点亮一次: {ids:?}");
 
-        // 多源汇合：ball2 先由 ball0 直达 0.88，后由 ball1 汇入 0.704，
-        // 累加受上限约束 → min(0.88+0.704, max(0.88,0.704)×1.5) = 1.32
+        // 单源多路径汇聚：ball2 先由 ball0 直达，后由 ball1 经两跳到达。
+        // 第二条到达时水已经分好、无法回收，只能全损（docs/01 条目 54）——
+        // ball2 保持首次到达的水量。多源之间的合并在 build_seeds 阶段完成，
+        // 传播阶段不累加，否则多跳联想会让球凭空变强。
         let w2 = lit.iter().find(|l| l.ball_id == BallId(2)).unwrap().water;
         assert!(
-            (w2 - 1.32).abs() < 1e-9,
-            "ball2 水量 {w2} 应为多源汇合后的上限值 1.32（最大单源 0.88 × 1.5）"
+            (w2 - 0.88).abs() < 1e-9,
+            "ball2 水量 {w2} 应为首次到达值 0.88，不应因第二次到达而累加"
         );
     }
 
@@ -1812,5 +1803,224 @@ mod tests {
             "被挡 5 次后阻力降 50%，同样水量应能通过: {:?}",
             last.lit_balls
         );
+    }
+
+    // ============================================================
+    // 概念确认条目：分配顺序与到达语义
+    // ============================================================
+
+    /// 直线图 1—2—3—…，边权全部相同，球大小全为 0（不释放补充）
+    fn line_graph(n: u64, weight: f64) -> SubGraph {
+        SubGraph {
+            balls: (1..=n)
+                .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
+                .collect(),
+            pipes: (1..n)
+                .map(|i| sample_pipe(100 + i, i, i + 1, weight))
+                .collect(),
+        }
+    }
+
+    /// 菱形图 1—2—4、1—3—4：球 4 会被两条路径先后到达
+    fn diamond_graph(weight: f64) -> SubGraph {
+        SubGraph {
+            balls: (1..=4)
+                .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
+                .collect(),
+            pipes: vec![
+                sample_pipe(10, 1, 2, weight),
+                sample_pipe(11, 1, 3, weight),
+                sample_pipe(12, 2, 4, weight),
+                sample_pipe(13, 3, 4, weight),
+            ],
+        }
+    }
+
+    /// 无损失、无阻挡折扣的配置，用于隔离分配顺序这一个变量
+    fn lossless_config() -> Arc<Config> {
+        let mut c = (*sample_config()).clone();
+        c.base_loss = 0.0;
+        c.loss_pipe_factor = 0.0;
+        c.blocked_discount = 0.0;
+        Arc::new(c)
+    }
+
+    fn water_of(lit: &[LitBall], id: u64) -> Option<f64> {
+        lit.iter().find(|l| l.ball_id == BallId(id)).map(|l| l.water)
+    }
+
+    /// 条目 51「先分配后判断」
+    ///
+    /// 两条 `w=0` 的出边、总水量 2.0。按 `1+w` 分配后每条得 1.0，阻力 `1/(1+0)=1.0`，
+    /// `1.0 > 1.0` 不成立 → 两条都过不去。
+    /// 若实现是「先判断后分配」（拿总量 2.0 去比阻力），`2.0 > 1.0` 成立 → 两条都通过。
+    /// 两种顺序只在这里产生可观测差异，所以这条测试直接锁定顺序。
+    #[tokio::test]
+    async fn water_is_split_before_resistance_check() {
+        let engine = FlowEngine::new(lossless_config());
+        let sub = SubGraph {
+            balls: vec![
+                sample_ball(1, 0.0, vec![1.0, 0.0]),
+                sample_ball(2, 0.0, vec![1.0, 0.0]),
+                sample_ball(3, 0.0, vec![1.0, 0.0]),
+            ],
+            pipes: vec![sample_pipe(10, 1, 2, 0.0), sample_pipe(11, 1, 3, 0.0)],
+        };
+
+        let (lit, blocked) = engine.propagate(&sub, &[(BallId(1), 2.0)], &[&[1.0f32, 0.0][..]]);
+
+        assert_eq!(lit.len(), 1, "只有起始球被点亮: {lit:?}");
+        assert_eq!(
+            blocked.len(),
+            2,
+            "两条细管各分到 1.0，都不够过阻力 1.0；若只有 0 条被挡，说明是「先判断后分配」"
+        );
+    }
+
+    /// 条目 53「同一次激活每球只注一次」
+    #[tokio::test]
+    async fn each_ball_is_lit_at_most_once() {
+        let engine = FlowEngine::new(lossless_config());
+        let sub = diamond_graph(1.0);
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 2.0)], &[&[1.0f32, 0.0][..]]);
+
+        let four_count = lit.iter().filter(|l| l.ball_id == BallId(4)).count();
+        assert_eq!(four_count, 1, "球 4 被两条路径到达，也只能点亮一次: {lit:?}");
+    }
+
+    /// 条目 54「第二次到达只损失」
+    ///
+    /// 单源菱形图里，球 4 的水来自第一条到达的路径；第二条到达时水已经分好、
+    /// 无法回收，只能全损——**不叠加到球 4 的水量上**。
+    /// 球 4 的水量必须与「只有一条路径」时完全一致。
+    #[tokio::test]
+    async fn second_arrival_does_not_add_water() {
+        let engine = FlowEngine::new(lossless_config());
+        let sub = diamond_graph(1.0);
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 2.0)], &[&[1.0f32, 0.0][..]]);
+
+        let w2 = water_of(&lit, 2).expect("球 2 应被点亮");
+        let w4 = water_of(&lit, 4).expect("球 4 应被点亮");
+        assert!(
+            (w4 - w2).abs() < 1e-9,
+            "球 4 的水应等于单条路径送达的水 {w2}，实际 {w4}；多出的部分是第二次到达被错误累加"
+        );
+    }
+
+    /// 条目 48「回边排除」
+    ///
+    /// 1—2 一条粗管道，1 是起始球。2 点亮后唯一的出边是 1（已访问），
+    /// 不应参与分配，否则水会沿来路原样退回。
+    #[tokio::test]
+    async fn water_never_flows_back_to_visited_ball() {
+        let engine = FlowEngine::new(lossless_config());
+        let sub = SubGraph {
+            balls: vec![
+                sample_ball(1, 0.0, vec![1.0, 0.0]),
+                sample_ball(2, 0.0, vec![1.0, 0.0]),
+            ],
+            pipes: vec![sample_pipe(10, 1, 2, 1.0)],
+        };
+
+        let (lit, blocked) = engine.propagate(&sub, &[(BallId(1), 2.0)], &[&[1.0f32, 0.0][..]]);
+
+        assert_eq!(lit.len(), 2, "1 和 2 都应被点亮: {lit:?}");
+        assert!(blocked.is_empty(), "回边不该被当成「被挡」，它根本不参与分配");
+        assert_eq!(water_of(&lit, 1), Some(2.0), "起始球的水量不该被回流改变");
+    }
+
+    /// 条目 61「深度计算」
+    ///
+    /// 深度按 BFS 首次到达算，即**最短路径**。图中 3 有两条路：1—2—3（2 跳）
+    /// 与 1—3 直连（1 跳），取 1。
+    #[tokio::test]
+    async fn depth_is_shortest_path_not_longest() {
+        let engine = FlowEngine::new(lossless_config());
+        let sub = SubGraph {
+            balls: (1..=3)
+                .map(|i| sample_ball(i, 0.0, vec![1.0, 0.0]))
+                .collect(),
+            pipes: vec![
+                sample_pipe(10, 1, 2, 1.0),
+                sample_pipe(11, 2, 3, 1.0),
+                sample_pipe(12, 1, 3, 1.0),
+            ],
+        };
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 2.0)], &[&[1.0f32, 0.0][..]]);
+
+        let d3 = lit
+            .iter()
+            .find(|l| l.ball_id == BallId(3))
+            .map(|l| l.depth)
+            .expect("球 3 应被点亮");
+        assert_eq!(d3, 1, "3 与 1 直连，深度应是 1（最短路径），不是 2");
+    }
+
+    /// 条目 39「成功通过后」
+    ///
+    /// 管道被成功通过后，`blocked_pass_count_stored` 不清零（曾经被挡是历史事实）、
+    /// 也不再增长（已通的管道不需要继续降阻）。
+    #[tokio::test]
+    async fn successful_pass_freezes_blocked_count() {
+        let store = temp_store();
+        let mut cfg = (*sample_config()).clone();
+        cfg.blocked_discount = 0.5;
+        let config = Arc::new(cfg);
+        let engine = FlowEngine::new(Arc::clone(&config));
+        let settle = SettleEngine::new(Arc::clone(&config));
+        let query = vec![1.0f32, 0.0];
+
+        // 细管 w=0.02：小水过不去，先制造一次 blocked
+        seed(
+            &store,
+            vec![sample_ball(1, 0.0, vec![1.0, 0.0]), sample_ball(2, 0.0, vec![1.0, 0.0])],
+            vec![sample_pipe(10, 1, 2, 0.02)],
+        )
+        .await;
+
+        let sub_now = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        let out = engine.propagate(&sub_now, &[(BallId(1), 0.1)], &[&query]);
+        assert_eq!(out.1.len(), 1, "小水应被细管挡住");
+        settle
+            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1)
+            .await
+            .unwrap();
+
+        let after_blocked = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        assert_eq!(after_blocked.pipes[0].blocked_pass_count_stored, 1);
+
+        // 再给足水通过
+        let sub_now = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        let out = engine.propagate(&sub_now, &[(BallId(1), 100.0)], &[&query]);
+        assert_eq!(out.0.len(), 2, "足量水应通过");
+        settle
+            .settle(&store, &out.0, &sub_now, &[query.as_slice()], &out.1)
+            .await
+            .unwrap();
+
+        let after_pass = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        assert_eq!(
+            after_pass.pipes[0].blocked_pass_count_stored, 1,
+            "通过后不清零、不增长"
+        );
+    }
+
+    /// 条目 60「安全阀触发后」
+    ///
+    /// 触发上限后已点亮的球照常进入结算、不被撤销——上限只阻止继续扩散，
+    /// 不回头删掉已经发生的点亮。
+    #[tokio::test]
+    async fn max_lit_balls_keeps_already_lit_balls() {
+        let mut cfg = (*sample_config()).clone();
+        cfg.max_lit_ball_count = 2;
+        let engine = FlowEngine::new(Arc::new(cfg));
+        let sub = line_graph(6, 1.0);
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 100.0)], &[&[1.0f32, 0.0][..]]);
+
+        assert_eq!(lit.len(), 2, "上限 2 → 正好点亮 2 个，不是 0 个: {lit:?}");
     }
 }

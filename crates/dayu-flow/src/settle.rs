@@ -1432,4 +1432,137 @@ mod tests {
             prop_assert_eq!(grow_stability(s0, -1.0, &cfg), s0);
         }
     }
+
+    // ============================================================
+    // 概念确认条目：注入渲染
+    // ============================================================
+
+    /// 条目 76「不切割完整球」
+    ///
+    /// 一个球的内容要么完整注入、要么完全不注入。预算只装得下 100 token
+    /// 而球有 250 token 时，**整个球不注入**——模型看到的不能是半条记忆。
+    /// 关掉 `tokens_per_size` 预筛，专门验证实际字符估算那条路径。
+    #[tokio::test]
+    async fn injection_never_splits_a_ball() {
+        let store = temp_store();
+        let long_text = "长".repeat(1000); // 1000 字 ÷ 4 = 250 token
+        let short_text = "短".repeat(40); // 40 字 ÷ 4 = 10 token
+
+        let balls = vec![
+            sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &[long_text.as_str()]),
+            sample_ball_with_content(1, 1.0, vec![0.9, 0.1], &[short_text.as_str()]),
+        ];
+        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        seed(&store, balls, vec![]).await;
+
+        let lit: Vec<LitBall> = (0..2)
+            .map(|i| LitBall { ball_id: BallId(i), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None })
+            .collect();
+
+        let mut cfg = (*sample_config()).clone();
+        cfg.flow_context_blend_alpha = 0.0;
+        cfg.injection_mode = InjectionMode::Token;
+        cfg.token_budget = 100;
+        cfg.tokens_per_size = 0.0; // 关掉预筛，只留实际 token 判断
+
+        let r = SettleEngine::new(Arc::new(cfg))
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .await
+            .unwrap();
+
+        let injected: Vec<u64> = r
+            .injection_blocks
+            .iter()
+            .flat_map(|b| b.ball_ids.iter().map(|id| id.0))
+            .collect();
+        assert_eq!(injected, vec![1], "长球整条不注入，不能只截前 100 token: {injected:?}");
+        assert!(
+            r.injection_blocks.iter().all(|b| !b.text.starts_with("长长长")),
+            "不该出现被截断的长球"
+        );
+    }
+
+    /// 条目 77「渲染档位」
+    ///
+    /// 注入块按 semantic_similarity 分档，四档对应不同置信度：
+    /// ≥0.7 清晰、0.6–0.7 深印象、0.5–0.6 有印象。低于 0.5 是最低强化球，不参与注入。
+    #[tokio::test]
+    async fn render_confidence_tiers_follow_similarity() {
+        let store = temp_store();
+        let balls = vec![
+            sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["清晰"]),
+            sample_ball_with_content(1, 1.0, vec![0.65, 0.7602], &["较深印象"]),
+            sample_ball_with_content(2, 1.0, vec![0.55, 0.8352], &["有印象"]),
+        ];
+        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        seed(&store, balls, vec![]).await;
+
+        let lit: Vec<LitBall> = (0..3)
+            .map(|i| LitBall { ball_id: BallId(i), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None })
+            .collect();
+
+        let mut cfg = (*sample_config()).clone();
+        cfg.flow_context_blend_alpha = 0.0;
+
+        let r = SettleEngine::new(Arc::new(cfg))
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .await
+            .unwrap();
+
+        let by_id: HashMap<u64, InjectionConfidence> = r
+            .injection_blocks
+            .iter()
+            .flat_map(|b| b.ball_ids.iter().map(move |id| (id.0, b.confidence)))
+            .collect();
+        assert_eq!(by_id.get(&0), Some(&InjectionConfidence::Clear), "cos=1.0 应为清晰档");
+        assert_eq!(
+            by_id.get(&1),
+            Some(&InjectionConfidence::DeepImpression),
+            "cos=0.65 应为深印象档"
+        );
+        assert_eq!(
+            by_id.get(&2),
+            Some(&InjectionConfidence::Impression),
+            "cos=0.55 应为有印象档"
+        );
+    }
+
+    /// 条目 67「折扣触底」
+    ///
+    /// `max(min_discount, 1 - per_hop × 跳数)`：深度 5 折扣 0.5，深度 10 还是 0.5。
+    /// 两个同余弦、同大小的球，只差深度 5 和 10，强化增量必须完全相等。
+    #[tokio::test]
+    async fn path_discount_bottoms_out_at_min_discount() {
+        let store = temp_store();
+        let balls = vec![
+            sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["深 5"]),
+            sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["深 10"]),
+        ];
+        let sub = SubGraph { balls: balls.clone(), pipes: vec![] };
+        seed(&store, balls, vec![]).await;
+
+        let lit = vec![
+            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 5, via_pipe: None },
+            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.0, depth: 10, via_pipe: None },
+        ];
+
+        let mut cfg = (*sample_config()).clone();
+        cfg.flow_context_blend_alpha = 0.0;
+        assert!((cfg.discount_per_hop * 5.0 + cfg.min_discount - 1.0).abs() < 1e-9,
+            "前置条件：5 跳刚好触底（per_hop=0.1, min=0.5）");
+        let min_discount = cfg.min_discount;
+
+        SettleEngine::new(Arc::new(cfg))
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[])
+            .await
+            .unwrap();
+
+        let a = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        let b = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        assert!(
+            (a.ball_stored_size - b.ball_stored_size).abs() < 1e-12,
+            "深度 5 与 10 折扣都是 {:.2}，增量应相等：{} vs {}",
+            min_discount, a.ball_stored_size, b.ball_stored_size
+        );
+    }
 }
