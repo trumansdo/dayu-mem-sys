@@ -1,0 +1,28 @@
+test: 补 7 条条目测试，修掉 should_judge 闸门失效
+
+继续按 docs/01 逐条核对，第二批补上条目 9/11/21/93/94/95/100/102。
+
+## 发现并修复：should_judge 被业务层忽略
+
+条目 94 说 should_judge 是判别器的第一道闸门，false 则整个候选被丢弃。
+但 JudgeEngine::process 从头到尾没读这个字段——只看 significance、belongs_to、
+belong_confidence。模型说「这段不值得起念」并给出 false 时，只要它同时给了
+高显著性，业务层照样建球。闸门形同虚设，规则层退化成「只看数字不看语义」的计数器。
+
+修复：process 开头加 `if !verdict.should_judge { return Discard }`。
+
+## 新增测试
+
+| 条目 | 测试 | 断言 |
+|:--|:--|:--|
+| 9 size_stored 不进入消费 | start_selection_ignores_ball_size | 大球(10)低余弦 0.5 vs 小球(0.1)高余弦 0.8 → 选小球 |
+| 11 新鲜度只算一次 | decay_is_applied_once_in_supplement | S=100、100 天未注水 → 补充 = 10·e⁻¹ = 3.68，不是 10·e⁻² = 1.35 |
+| 21 max_supplement_ratio 截断 | supplement_is_capped_by_max_supplement_ratio | 大球想释放 10，流入 1×2 → 下游只拿 2.0 |
+| 93 判别器四步管线 | judge_pipeline_follows_four_steps | 0.2 丢弃 / 0.4 灰区 / 0.85 归属 / 0.5 不归属则新建 |
+| 94 should_judge 闸门 | should_judge_false_discards_even_with_high_significance | false + 0.95 显著性 → 丢弃 |
+| 95/100 只读必填字段 | business_layer_ignores_optional_verdict_fields | 改 offset/emotion/hit_dimensions 不改变判定分支 |
+| 102 napi 落库位置 | init_without_db_path_fails | 缺 db_path 报 CONFIG_MISSING_DB_PATH，不落 ./dayu-mem.tdb |
+
+dayu-flow 加 chrono dev-dependency（构造过期球需要）。
+
+cargo test --workspace: 250 通过 / 0 失败，clippy 0 警告

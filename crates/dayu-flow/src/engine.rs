@@ -2023,4 +2023,117 @@ mod tests {
 
         assert_eq!(lit.len(), 2, "上限 2 → 正好点亮 2 个，不是 0 个: {lit:?}");
     }
+
+    /// 条目 9「size_stored」：大小不直接进入消费计算
+    ///
+    /// 起始球选择只用余弦。球 1 很大（10）但余弦低（0.5），球 2 很小（0.1）
+    /// 但余弦高（0.8）；`top_n=1` 时必须选球 2。若排序乘了大小，
+    /// 10×0.5=5 会压过 0.1×0.8=0.08，选中的就是球 1。
+    #[tokio::test]
+    async fn start_selection_ignores_ball_size() {
+        let store = temp_store();
+        seed(
+            &store,
+            vec![
+                sample_ball(1, 10.0, vec![0.5, 0.866]),
+                sample_ball(2, 0.1, vec![0.8, 0.6]),
+            ],
+            vec![],
+        )
+        .await;
+
+        let mut cfg = (*sample_config()).clone();
+        cfg.start_top_n = 1;
+        let engine = FlowEngine::new(Arc::new(cfg));
+
+        let starts = engine.select_starts(&store, &[1.0f32, 0.0]).await.unwrap();
+
+        assert_eq!(starts.len(), 1);
+        assert_eq!(
+            starts[0].0,
+            BallId(2),
+            "该选余弦高的小球，实际选了 {:?}——大小不该参与起始球选择",
+            starts
+        );
+    }
+
+    /// 条目 21「可释放水量」：`max_supplement_ratio` 截断
+    ///
+    /// 可分配总量 = min(流入 + 补充, 流入 × max_supplement_ratio)。
+    /// 大球想释放 2.0，但流入只有 0.1、上限 2 倍，所以下游最多拿到 0.2。
+    /// 没有这个截断，一个大球能让水流指数爆炸。
+    #[tokio::test]
+    async fn supplement_is_capped_by_max_supplement_ratio() {
+        let mut cfg = (*sample_config()).clone();
+        cfg.base_loss = 0.0;
+        cfg.loss_pipe_factor = 0.0;
+        cfg.blocked_discount = 0.0;
+        cfg.max_supplement_ratio = 2.0;
+        cfg.supplement_threshold = 0.3;
+        cfg.supplement_ratio = 1.0;
+        let engine = FlowEngine::new(Arc::new(cfg));
+
+        // 1（小）→ 2（巨大、与查询完全对齐）→ 3
+        let sub = SubGraph {
+            balls: vec![
+                sample_ball(1, 0.0, vec![1.0, 0.0]),
+                sample_ball(2, 10.0, vec![1.0, 0.0]),
+                sample_ball(3, 0.0, vec![1.0, 0.0]),
+            ],
+            pipes: vec![sample_pipe(10, 1, 2, 1.0), sample_pipe(11, 2, 3, 1.0)],
+        };
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 1.0)], &[&[1.0f32, 0.0][..]]);
+
+        let w3 = water_of(&lit, 3).expect("球 3 应被点亮");
+        assert!(
+            (w3 - 2.0).abs() < 1e-9,
+            "球 2 想释放 10.0，但流入 1.0 × 上限 2 = 2.0，球 3 最多拿到 2.0，实际 {w3}"
+        );
+    }
+
+    /// 条目 11「新鲜度只算一次」
+    ///
+    /// 补充量 = `size_effective × headroom × ratio`，而 `size_effective` 已经含了
+    /// `exp(-Δt/S)`。若消费方在它之上再乘一次衰减因子，同一个 R(t) 就被算了两次，
+    /// 陈旧球被平方过度沉底——这正是之前被废弃的「新鲜度乘三次」。
+    ///
+    /// 构造：球 2 大小 10、S=100 天、100 天未注水 → R = e⁻¹ ≈ 0.368，
+    /// `size_effective` = 3.68。只算一次则补充 3.68；算两次则只剩 1.35。
+    #[tokio::test]
+    async fn decay_is_applied_once_in_supplement() {
+        let mut cfg = (*sample_config()).clone();
+        cfg.base_loss = 0.0;
+        cfg.loss_pipe_factor = 0.0;
+        cfg.blocked_discount = 0.0;
+        cfg.supplement_threshold = 0.0; // 只要相关就补充
+        cfg.supplement_ratio = 1.0;
+        cfg.max_supplement_ratio = 100.0; // 放开截断，专测衰减次数
+        let engine = FlowEngine::new(Arc::new(cfg));
+
+        let mut stale = sample_ball(2, 10.0, vec![1.0, 0.0]);
+        stale.ball_stability = 100.0;
+        stale.last_watered = chrono::Utc::now() - chrono::Duration::days(100);
+
+        let sub = SubGraph {
+            balls: vec![
+                sample_ball(1, 0.0, vec![1.0, 0.0]),
+                stale,
+                sample_ball(3, 0.0, vec![1.0, 0.0]),
+            ],
+            pipes: vec![sample_pipe(10, 1, 2, 1.0), sample_pipe(11, 2, 3, 1.0)],
+        };
+
+        let (lit, _) = engine.propagate(&sub, &[(BallId(1), 1.0)], &[&[1.0f32, 0.0][..]]);
+
+        let w3 = water_of(&lit, 3).expect("球 3 应被点亮");
+        let supplement = w3 - 1.0;
+        let once = 10.0 * (-1.0f64).exp(); // 3.6788
+        assert!(
+            (supplement - once).abs() < 0.05,
+            "补充应为 size_effective = {once:.3}（衰减只算一次），实际 {supplement:.3}；\
+             若接近 {:.3} 说明衰减被乘了两次",
+            10.0 * (-2.0f64).exp()
+        );
+    }
 }

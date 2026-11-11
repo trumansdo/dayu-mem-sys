@@ -17,6 +17,8 @@ dayu-testkit = { path = "../dayu-testkit" }
 criterion = { version = "0.5", features = ["html_reports"] }
 tokio = { workspace = true, features = ["time"] }
 proptest = "1.12.0"
+# 测「衰减只算一次」需要构造过期球（last_watered = now - N 天）
+chrono.workspace = true
 
 [[bench]]
 name = "flow_bench"

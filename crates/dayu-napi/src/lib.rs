@@ -916,4 +916,20 @@ impression_threshold = 0.4
     fn init_with_invalid_config_fails() {
         assert!(init("not valid toml {{{".to_string(), None).is_err());
     }
+
+    /// 缺 db_path 时必须失败：落库位置不能有静默默认值
+    ///
+    /// 曾经的默认值是 `./dayu-mem.tdb`——任何漏传参数的脚本都会把库写进
+    /// 当前工作目录（仓库根），多轮实验数据混在一起，还留下一堆无主的
+    /// `.vec` / `.wal` / `.pld.<generation>`。这个错必须当场炸。
+    #[test]
+    fn init_without_db_path_fails() {
+        // 配置合法、但没有 db_path，调用也没传 → 在加载模型之前就该报错
+        let err = init(config_toml("", ""), None).unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("CONFIG_MISSING_DB_PATH"),
+            "应报缺 db_path，实际: {msg}"
+        );
+    }
 }
