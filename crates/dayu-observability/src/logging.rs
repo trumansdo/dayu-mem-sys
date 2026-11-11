@@ -57,7 +57,13 @@ pub fn init(log_dir: &str, log_level: &str, log_retention_days: usize, metrics_e
     } else {
         format!("{level},triviumdb=warn,ort=warn")
     };
-    let filter = EnvFilter::try_new(&directive).unwrap_or_else(|_| EnvFilter::new("info"));
+    // 配置写错时降级到 info，但必须说出来——静默降级会让用户以为
+    // `log_level = "deubg"` 生效了，实际日志一直停在 info。
+    // 此时 subscriber 尚未安装，只能用 stderr。
+    let filter = EnvFilter::try_new(&directive).unwrap_or_else(|e| {
+        eprintln!("[dayu] log_level 无法解析（{e}），已降级为 info：{directive}");
+        EnvFilter::new("info")
+    });
 
     // --- 主日志文件：JSON，排除指标事件 ---
     let log_appender = RollingFileAppender::builder()

@@ -1,0 +1,40 @@
+refactor(embedding,observability): 修维度推断静默降级与过时引用
+
+## `ort.rs`：动态轴会把维度变成 `usize::MAX`
+
+```rust
+let dim = session.outputs().first()
+    .and_then(|o| o.dtype().tensor_shape())
+    .and_then(|shape| shape.last().copied())
+    .unwrap_or(768) as usize;   // ← 病根
+```
+
+两个问题叠在一起：
+
+1. `shape.last()` 拿到 `-1`（动态轴）时，`unwrap_or(768)` 不触发——它是 `Some(-1)`。
+   接着 `-1 as usize` 得到 `18446744073709551615`。
+2. 真的拿不到形状时，猜一个 768。
+
+维度是启动期硬校验的依据。猜错的结果是：全库向量与后端维度不一致，但报出来的
+是「维度不匹配」，而不是「模型输出形状读不出」——排查方向完全跑偏。
+
+改成 `filter(|d| *d > 0)` + `ok_or_else`：拿不到正的静态末维就明确失败，
+错误信息直接说明「末维不是正的静态值（可能是动态轴 -1）」。
+
+## `logging.rs`：日志级别写错时静默降级
+
+`EnvFilter::try_new(&directive).unwrap_or_else(|_| EnvFilter::new("info"))`
+——用户把 `log_level` 写成 `"deubg"`，日志一直停在 info，而没有任何提示。
+
+降级本身是对的（不能让日志配置错误导致进程起不来），但必须说出来。
+此时 subscriber 还没装，用 `eprintln!` 带出解析错误原文。
+
+## `diagnostics.rs`：建议文本引用已改名的配置项
+
+`strengthen_threshold` 早已改名为 `strengthen_eligibility_threshold`。
+诊断建议是给人看的操作指引，指向一个不存在的配置项等于没写。
+
+## 测试
+
+`cargo test --workspace --all-features`：323 通过 / 0 失败 / 19 忽略
+`cargo clippy --workspace --all-targets --all-features`：0 警告

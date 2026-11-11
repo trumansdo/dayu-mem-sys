@@ -51,7 +51,7 @@ pub fn diagnose_supplement_weak(
             rule: "supplement_weak_high".to_string(),
             severity: DiagnosisSeverity::Warning,
             suggestion: format!(
-                "补充不足路径占比 {:.1}% 超过阈值 {:.1}%，考虑提高 max_supplement_ratio 或降低 strengthen_threshold",
+                "补充不足路径占比 {:.1}% 超过阈值 {:.1}%，考虑提高 max_supplement_ratio 或降低 strengthen_eligibility_threshold",
                 supplement_weak_ratio * 100.0,
                 threshold * 100.0
             ),

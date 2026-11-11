@@ -69,12 +69,23 @@ impl OrtEmbeddingBackend {
         // 从输出形状推断嵌入维度
         // ort 2.0: outputs() 是方法，返回 &[Outlet]
         // Outlet.dtype() → &ValueType, ValueType.tensor_shape() → Option<&[i64]>
+        //
+        // 动态轴是 `-1`，`-1 as usize` 会变成 `usize::MAX`——维度直接爆炸。
+        // 也不能猜一个默认值：维度是启动期硬校验的依据，猜错会让全库向量
+        // 与后端维度不一致，报出来的却是「维度不匹配」而非「模型形状读不出」。
+        // 所以拿不到正的静态末维就明确失败。
         let dim = session
             .outputs()
             .first()
             .and_then(|o| o.dtype().tensor_shape())
             .and_then(|shape| shape.last().copied())
-            .unwrap_or(768) as usize;
+            .filter(|d| *d > 0)
+            .map(|d| d as usize)
+            .ok_or_else(|| {
+                EmbeddingError::InferenceFailed(
+                    "无法从模型输出形状推断嵌入维度：末维不是正的静态值（可能是动态轴 -1）".into(),
+                )
+            })?;
 
         // 加载 tokenizer
         let tokenizer = Tokenizer::from_file(tokenizer_path)
