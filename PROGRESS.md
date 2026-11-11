@@ -299,9 +299,9 @@ cargo test --workspace --all-features
 | T3.1 | `dayu-domain` 审查（零依赖，一切的地基） | 修复 + 报告 | ✅ `c56dca0` |
 | T3.2 | `dayu-config` / `dayu-storage` / `dayu-observability`（只依赖 domain） | 修复 + 报告 | ✅ `ecbaa71` / `7e5db06` |
 | T3.3 | `dayu-flow` / `dayu-judge` / `dayu-embedding` | 修复 + 报告 | ✅ `ecbaa71` / `7e5db06` |
-| T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | 🟡 已审 merge/split/correction/lib 主干；N6-N8 记录待决策 |
-| T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | 🟡 consolidate 清理完成 `ecbaa71` |
-| T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | 🟡 323 通过 / clippy 0；真模型 e2e 待跑 |
+| T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | ✅ settle 主干与条目对齐；N7 已回退并说明理由 |
+| T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | ✅ `8ec61f7` |
+| T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | ✅ 329 通过 / clippy 0 / e2e 7 通过 |
 
 ### 17.1 审查维度
 
@@ -367,3 +367,26 @@ cargo test --workspace --all-features
 | `#[ignore]` 无原因 | 0 处（http_e2e 与 ort 都写了模块级说明） |
 | 五层归位 | 单元 214 / 契约 23 / 聚合 12 / 冒烟 3 脚本 / 基准未覆盖 |
 | 测试逻辑改动 | **0 处**（用户铁律） |
+
+### 17.5 收尾（N1–N8 处置）
+
+| # | 项 | 处置 |
+|:--|:--|:--|
+| N1 | 4 个 newtype 死代码 | **跳过**：`PipeWeight` 范围写死 `(0,1]`，与 `pipe_thickness_ceiling` 可配冲突；强行使用会引入假约束 |
+| N2 | 错误信息英文 | ✅ 39 条全改中文 `84c78e0` |
+| N3 | CLI `diagnose` 硬编码 | ✅ 改为真实读 metrics 聚合 `8ec61f7` |
+| N4/N5 | 测试断言弱 | **跳过**：用户铁律不改测试 |
+| N6 | `BELONG_COSINE` 硬编码 | ✅ 进配置 `judge_belong_threshold` `73f2014` |
+| N7 | 维度不匹配仍建球 | **回退**：加校验后 4 个契约测试失败（它们用 2 维假向量配 8 维后端，是单元测试的合法用法）。防线在 `search_by_embedding` |
+| N8 | `Box<dyn Error>` | ✅ 32 处收敛为 `CoreError` `84c78e0` |
+
+### 17.6 最终验证
+
+```
+cargo test --workspace                    329 通过 / 0 失败 / 19 忽略
+cargo test --workspace --all-features     329 通过
+cargo test -p dayu-core --features onnx --test e2e   7 通过（真模型）
+cargo clippy --workspace --all-targets --all-features   0 警告
+```
+
+测试逻辑改动：**0 处**。文档 `docs/01`/`docs/02` 除序号外：**0 处**。
