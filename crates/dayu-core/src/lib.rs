@@ -478,7 +478,14 @@ impl DayuCore {
                 tracing::info!(backend = "rule", "judge backend loaded");
                 Ok(self)
             }
+            // 判别器的 ONNX 后端需要独立 feature：ort 每进程只允许一个
+            // Environment，嵌入与判别各建一个会互斥（见 Cargo.toml 注释）
+            #[cfg(feature = "judge-onnx")]
             dayu_domain::types::BackendKind::Ort => self.with_ort_judge(),
+            #[cfg(not(feature = "judge-onnx"))]
+            dayu_domain::types::BackendKind::Ort => Err(CoreError::Config(
+                "judge_backend = \"ort\" 需要开启 `judge-onnx` feature".into(),
+            )),
         }
     }
 
