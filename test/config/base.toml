@@ -106,6 +106,7 @@ write_top_k = 3
 offline_enabled = true
 offline_threshold = 0.88
 offline_max_balls = 2000
+offline_neighbor_k = 8
 offline_max_merges = 500
 merge_archived = false
 

@@ -45,14 +45,23 @@ enum Commands {
         #[arg(long, default_value = "50")]
         max_balls: usize,
     },
-    /// 合并相似球
+    /// 离线合并相似球（docs/13）
+    ///
+    /// 用 ANN 邻居建余弦图，取连通分量作为待合并簇；与处理顺序无关。
+    /// 不传参数则用配置文件里的 `[merge]` 段。
     Merge {
-        /// 相似度阈值（余弦）
-        #[arg(long, default_value = "0.85")]
-        threshold: f64,
-        /// 最大合并数
-        #[arg(long, default_value = "20")]
-        max_merges: usize,
+        /// 相似度阈值（余弦），不传则用配置的 `merge.offline_threshold`
+        #[arg(long)]
+        threshold: Option<f64>,
+        /// 一轮最多执行多少次合并，不传则用配置
+        #[arg(long)]
+        max_merges: Option<usize>,
+        /// 一轮最多扫描多少个球，不传则用配置
+        #[arg(long)]
+        max_balls: Option<usize>,
+        /// 试运行：只统计不落库
+        #[arg(long)]
+        dry_run: bool,
     },
     /// 拆分过大的球
     Split {
@@ -147,9 +156,49 @@ fn main() -> anyhow::Result<()> {
             println!("[consolidate abstractions] max_balls={max_balls}");
             println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
         }
-        Commands::Merge { threshold, max_merges } => {
-            println!("[merge] threshold={threshold} max_merges={max_merges}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+        Commands::Merge {
+            threshold,
+            max_merges,
+            max_balls,
+            dry_run,
+        } => {
+            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
+                .snapshot())
+                .clone();
+            if let Some(t) = threshold {
+                config.merge.offline_threshold = t;
+            }
+            if let Some(n) = max_merges {
+                config.merge.offline_max_merges = n;
+            }
+            if let Some(n) = max_balls {
+                config.merge.offline_max_balls = n;
+            }
+            if dry_run {
+                config.merge.dry_run = true;
+            }
+            let (thr, cap, is_dry) = (
+                config.merge.offline_threshold,
+                config.merge.offline_max_merges,
+                config.merge.dry_run,
+            );
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let backend = rt
+                .block_on(dayu_core::load_embedding_backend(&config))
+                .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
+            let core = dayu_core::DayuCore::new(std::sync::Arc::new(config), backend)?;
+            let store = dayu_storage::TriviumStorage::new(
+                cli.store.to_str().ok_or_else(|| anyhow::anyhow!("非法存储路径"))?,
+            )?;
+            let report = rt
+                .block_on(core.merge_sweep(&store))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!(
+                "[merge] scanned={} clusters={} merged={} balls_removed={}                  (threshold={thr}, max_merges={cap}, dry_run={is_dry})",
+                report.scanned, report.clusters, report.merged, report.balls_removed
+            );
         }
         Commands::Split { size_threshold } => {
             println!("[split] size_threshold={size_threshold}");

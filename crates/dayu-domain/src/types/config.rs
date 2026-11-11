@@ -236,6 +236,11 @@ pub struct MergeConfig {
     pub offline_threshold: f64,
     /// 一轮最多扫描多少个球
     pub offline_max_balls: usize,
+    /// 离线合并时每个球取多少个近邻做并查集
+    ///
+    /// 太小会漏掉簇（球 A 与 B 相似、B 与 C 相似，但 A 与 C 不在彼此的 k 近邻里
+    /// 就断了）；太大则检索成本线性上涨。8 是 docs/13 §6 给出的起点。
+    pub offline_neighbor_k: usize,
     /// 一轮最多执行多少次合并
     pub offline_max_merges: usize,
     /// 是否处理归档球（默认否：归档球被唤醒后语义可能漂移）
@@ -254,6 +259,7 @@ impl Default for MergeConfig {
             offline_enabled: true,
             offline_threshold: 0.88,
             offline_max_balls: 2_000,
+            offline_neighbor_k: 8,
             offline_max_merges: 500,
             merge_archived: false,
             dry_run: false,

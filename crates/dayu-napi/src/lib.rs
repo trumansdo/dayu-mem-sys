@@ -167,6 +167,17 @@ pub struct ArchiveReportDto {
     pub woken: u32,
 }
 
+/// 离线合并结果 DTO
+#[napi(object)]
+#[derive(Clone)]
+pub struct MergeReportDto {
+    pub scanned: u32,
+    pub clusters: u32,
+    pub merged: u32,
+    pub balls_removed: u32,
+    pub dry_run: bool,
+}
+
 // ============================================================
 // 内部工具
 // ============================================================
@@ -674,6 +685,69 @@ pub async fn archive_sweep(
     Ok(ArchiveReportDto {
         archived: report.archived as u32,
         woken: report.woken as u32,
+    })
+}
+
+/// 离线合并扫描：定时任务与手动调用共用（`docs/13` §6）
+///
+/// 与 `archive_sweep` 对称。`qid` 省略时按 `merge-{日期}` 生成，
+/// 便于把一轮扫描的所有日志归组。
+#[napi]
+pub async fn merge_sweep(
+    threshold: Option<f64>,
+    max_balls: Option<u32>,
+    max_merges: Option<u32>,
+    dry_run: Option<bool>,
+    qid: Option<String>,
+) -> napi::Result<MergeReportDto> {
+    let st = state()?;
+    let qid = qid
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("merge-{}", chrono::Utc::now().format("%Y%m%d")));
+    let span = tracing::info_span!("merge_sweep", qid = %qid);
+
+    let tuned = threshold.is_some()
+        || max_balls.is_some()
+        || max_merges.is_some()
+        || dry_run.is_some();
+    let report = async {
+        if tuned {
+            let mut cfg = (**st.core.config()).clone();
+            if let Some(t) = threshold {
+                cfg.merge.offline_threshold = t;
+            }
+            if let Some(n) = max_balls {
+                cfg.merge.offline_max_balls = n as usize;
+            }
+            if let Some(n) = max_merges {
+                cfg.merge.offline_max_merges = n as usize;
+            }
+            if let Some(d) = dry_run {
+                cfg.merge.dry_run = d;
+            }
+            let scoped =
+                DayuCore::new(Arc::new(cfg), Arc::clone(st.core.embedding_backend()))
+                    .map_err(|e| Error::new(Status::GenericFailure, format!("[CORE_INIT] {e}")))?;
+            scoped
+                .merge_sweep(&st.storage)
+                .await
+                .map_err(|e| Error::new(Status::GenericFailure, format!("[MERGE] {e}")))
+        } else {
+            st.core
+                .merge_sweep(&st.storage)
+                .await
+                .map_err(|e| Error::new(Status::GenericFailure, format!("[MERGE] {e}")))
+        }
+    }
+    .instrument(span)
+    .await?;
+
+    Ok(MergeReportDto {
+        scanned: report.scanned as u32,
+        clusters: report.clusters as u32,
+        merged: report.merged as u32,
+        balls_removed: report.balls_removed as u32,
+        dry_run: report.dry_run,
     })
 }
 

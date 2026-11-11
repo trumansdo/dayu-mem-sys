@@ -994,6 +994,17 @@ impl DayuCore {
         })
     }
 
+    /// 离线合并扫描：把历史遗留的近似副本合成一个球（`docs/13` §6）
+    ///
+    /// 与 `archive_sweep` 对称：都是离线任务，都由 CLI / 定时器驱动。
+    /// 见 `merge::sweep` 的算法说明。
+    pub async fn merge_sweep(
+        &self,
+        storage: &dyn StorageBackend,
+    ) -> Result<merge::MergeReport, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await?)
+    }
+
     /// 归档扫描：把长期未注水且已衰减的活跃球移出主图
     pub async fn archive_sweep(
         &self,

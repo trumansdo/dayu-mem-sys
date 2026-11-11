@@ -316,6 +316,11 @@ fn validate_merge(m: &MergeConfig) -> Result<(), ConfigError> {
             "merge.offline_max_balls 必须 > 0".into(),
         ));
     }
+    if m.offline_neighbor_k == 0 {
+        return Err(ConfigError::Validation(
+            "merge.offline_neighbor_k 必须 > 0".into(),
+        ));
+    }
     if m.offline_max_merges == 0 {
         return Err(ConfigError::Validation(
             "merge.offline_max_merges 必须 > 0".into(),

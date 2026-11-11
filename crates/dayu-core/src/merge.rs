@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use dayu_domain::error::CoreError;
+use dayu_domain::error::{CoreError, StorageError};
 use dayu_domain::traits::StorageBackend;
 use dayu_domain::types::{
     Ball, BallId, BallStatus, Config, Content, Pipe, PipeSource, PipeStatus,
@@ -323,6 +323,173 @@ pub async fn absorb_content(
     tx.upsert_ball(&updated).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// 离线合并一轮的报告
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeReport {
+    /// 本轮扫描的球数
+    pub scanned: usize,
+    /// 找到的待合并簇数（连通分量 size ≥ 2）
+    pub clusters: usize,
+    /// 实际执行的合并次数
+    pub merged: usize,
+    /// 被合并掉的球总数
+    pub balls_removed: usize,
+    /// 是否试运行（`dry_run = true` 时只统计不落库）
+    pub dry_run: bool,
+}
+
+/// 并查集：用路径压缩 + 按秩合并，`O(α(n))`
+struct UnionFind {
+    parent: Vec<usize>,
+    rank: Vec<u8>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+            rank: vec![0; n],
+        }
+    }
+
+    fn find(&mut self, x: usize) -> usize {
+        let mut root = x;
+        while self.parent[root] != root {
+            root = self.parent[root];
+        }
+        // 路径压缩
+        let mut cur = x;
+        while self.parent[cur] != root {
+            let next = self.parent[cur];
+            self.parent[cur] = root;
+            cur = next;
+        }
+        root
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra == rb {
+            return;
+        }
+        match self.rank[ra].cmp(&self.rank[rb]) {
+            std::cmp::Ordering::Less => self.parent[ra] = rb,
+            std::cmp::Ordering::Greater => self.parent[rb] = ra,
+            std::cmp::Ordering::Equal => {
+                self.parent[rb] = ra;
+                self.rank[ra] += 1;
+            }
+        }
+    }
+}
+
+/// 离线合并一轮（`docs/13` §6）
+///
+/// 全库两两比较是 `O(n²)`，不可行。这里用 ANN 邻居建"余弦图"，取连通分量：
+/// 与处理顺序无关，结果可复现（贪心会依赖顺序）。
+///
+/// 单簇一个事务：两簇无关，跨簇原子性没有意义；单簇原子性保证不会出现半个合并。
+/// 任一簇失败只记日志，不影响其他簇。
+pub async fn sweep(
+    storage: &dyn StorageBackend,
+    config: &Config,
+    now: DateTime<Utc>,
+) -> Result<MergeReport, CoreError> {
+    let cfg = &config.merge;
+    let mut report = MergeReport {
+        dry_run: cfg.dry_run,
+        ..MergeReport::default()
+    };
+    if !cfg.offline_enabled {
+        return Ok(report);
+    }
+
+    let mut balls = storage.list_balls(Some(BallStatus::Active)).await?;
+    if cfg.merge_archived {
+        balls.extend(storage.list_balls(Some(BallStatus::Archived)).await?);
+    }
+    balls.truncate(cfg.offline_max_balls);
+    report.scanned = balls.len();
+    if balls.len() < 2 {
+        return Ok(report);
+    }
+
+    let index: HashMap<BallId, usize> = balls
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
+    let mut uf = UnionFind::new(balls.len());
+
+    // 每球取 k 个近邻；多取 1 个是因为最近的往往是它自己
+    let k = cfg.offline_neighbor_k.max(1) + 1;
+    for (i, ball) in balls.iter().enumerate() {
+        let hits = match storage.search_by_embedding(&ball.embedding, k).await {
+            Ok(hits) => hits,
+            // 维度不匹配（切过模型）：整轮放弃，否则每个球都报一次同样的错
+            Err(StorageError::DimensionMismatch { .. }) => {
+                tracing::warn!("离线合并跳过：库内向量维度与当前嵌入模型不一致");
+                return Ok(report);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        for (nid, sim) in hits {
+            if f64::from(sim) < cfg.offline_threshold {
+                continue;
+            }
+            if let Some(&j) = index.get(&nid)
+                && i != j
+            {
+                uf.union(i, j);
+            }
+        }
+    }
+
+    let mut clusters: HashMap<usize, Vec<Ball>> = HashMap::new();
+    for (i, ball) in balls.into_iter().enumerate() {
+        clusters.entry(uf.find(i)).or_default().push(ball);
+    }
+
+    let mut merges = 0;
+    for cluster in clusters.into_values() {
+        if cluster.len() < 2 {
+            continue;
+        }
+        report.clusters += 1;
+        if cfg.dry_run {
+            continue;
+        }
+        if merges >= cfg.offline_max_merges {
+            break;
+        }
+        match merge_cluster(storage, &cluster, config, now).await {
+            Ok(Some(outcome)) => {
+                merges += 1;
+                report.merged += 1;
+                report.balls_removed += outcome.merged_ids.len();
+                tracing::info!(
+                    keep = outcome.keep_id.0,
+                    removed = outcome.merged_ids.len(),
+                    size_before = outcome.size_before,
+                    size_after = outcome.size_after,
+                    "离线合并完成"
+                );
+            }
+            Ok(None) => {}
+            Err(e) => {
+                // 单簇失败不影响其他簇
+                tracing::warn!(
+                    ball_count = cluster.len(),
+                    error = %e,
+                    "离线合并单簇失败，跳过"
+                );
+            }
+        }
+    }
+
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -673,6 +840,94 @@ mod tests {
             std::sync::Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
         )
         .expect("构造测试 DayuCore 失败")
+    }
+
+    /// 三个球：A-B 与 B-C 余弦 0.95，A-C 只有 0.805。
+    /// 并查集应把它们连成一个簇——贪心按余弦降序也能连，但顺序一变结果就变。
+    fn transitive_cluster() -> Vec<Ball> {
+        vec![
+            dayu_testkit::sample_ball_with_content(1, 5.0, vec![1.0, 0.0], &["A"]),
+            dayu_testkit::sample_ball_with_content(2, 3.0, vec![0.95, 0.3122], &["B"]),
+            dayu_testkit::sample_ball_with_content(3, 2.0, vec![0.805, 0.593], &["C"]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn sweep_merges_transitive_cluster() {
+        let store = temp_store();
+        let config = Config::default();
+        seed(&store, transitive_cluster(), vec![]).await;
+
+        let report = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert_eq!(report.scanned, 3);
+        assert_eq!(report.clusters, 1, "传递相似应归为同一簇");
+        assert_eq!(report.merged, 1);
+        assert_eq!(report.balls_removed, 2);
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+
+        // 保留 size 最大的 A，三条内容都在
+        let ball = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        assert_eq!(ball.content_list.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn sweep_dry_run_only_counts() {
+        let store = temp_store();
+        let mut config = Config::default();
+        config.merge.dry_run = true;
+        seed(&store, transitive_cluster(), vec![]).await;
+
+        let report = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert!(report.dry_run);
+        assert_eq!(report.clusters, 1);
+        assert_eq!(report.merged, 0);
+        assert_eq!(report.balls_removed, 0);
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 3, "试运行不落库");
+    }
+
+    #[tokio::test]
+    async fn sweep_ignores_pairs_below_threshold() {
+        let store = temp_store();
+        let config = Config::default();
+        // A 与 C 余弦 0.805 < 0.88
+        seed(
+            &store,
+            vec![
+                dayu_testkit::sample_ball_with_content(1, 5.0, vec![1.0, 0.0], &["A"]),
+                dayu_testkit::sample_ball_with_content(2, 2.0, vec![0.805, 0.593], &["C"]),
+            ],
+            vec![],
+        )
+        .await;
+
+        let report = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert_eq!(report.clusters, 0);
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn sweep_respects_max_merges() {
+        let store = temp_store();
+        let mut config = Config::default();
+        config.merge.offline_max_merges = 1;
+
+        // 两个互不相干的簇：(1,2) 与 (3,4)
+        seed(
+            &store,
+            vec![
+                dayu_testkit::sample_ball_with_content(1, 5.0, vec![1.0, 0.0], &["A"]),
+                dayu_testkit::sample_ball_with_content(2, 3.0, vec![1.0, 0.0], &["B"]),
+                dayu_testkit::sample_ball_with_content(3, 5.0, vec![0.0, 1.0], &["C"]),
+                dayu_testkit::sample_ball_with_content(4, 3.0, vec![0.0, 1.0], &["D"]),
+            ],
+            vec![],
+        )
+        .await;
+
+        let report = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert_eq!(report.clusters, 2);
+        assert_eq!(report.merged, 1, "达到 offline_max_merges 后停止");
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 3);
     }
 
     fn sample_pipe(id: u64, a: u64, b: u64, w: f64) -> Pipe {
