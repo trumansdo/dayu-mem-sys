@@ -10,11 +10,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use dayu_core::DayuCore;
 use dayu_domain::traits::EmbeddingBackend;
-use dayu_domain::types::{BallId, Config};
+use dayu_domain::types::{BallId, Config, ConsolidationConfig};
 use dayu_storage::TriviumStorage;
 
 /// 单个 namespace 的运行时状态
@@ -62,6 +63,8 @@ pub struct Registry {
     link_weight: Option<f64>,
     namespaces: RwLock<HashMap<String, Arc<NamespaceState>>>,
     embed_cache: Mutex<HashMap<String, Arc<Vec<f32>>>>,
+    /// 最后一次收到请求的 Unix 秒。离线巩固靠它判断「现在有没有人在用」
+    last_request_at: AtomicI64,
 }
 
 impl Registry {
@@ -81,7 +84,38 @@ impl Registry {
             link_weight,
             namespaces: RwLock::new(HashMap::new()),
             embed_cache: Mutex::new(HashMap::new()),
+            last_request_at: AtomicI64::new(now_unix()),
         })
+    }
+
+    /// 记一次请求（离线巩固靠它判断空闲）
+    pub fn touch(&self) {
+        self.last_request_at.store(now_unix(), Ordering::Relaxed);
+    }
+
+    /// 距上次请求过了多少秒
+    pub fn idle_secs(&self) -> i64 {
+        now_unix() - self.last_request_at.load(Ordering::Relaxed)
+    }
+
+    /// 空闲是否达到阈值
+    pub fn is_idle(&self, threshold_secs: u64) -> bool {
+        self.idle_secs() >= threshold_secs as i64
+    }
+
+    pub fn consolidation_config(&self) -> &ConsolidationConfig {
+        &self.config.consolidation
+    }
+
+    /// 已打开的 namespace 名列表（巩固遍历用）
+    ///
+    /// 只返回已经 `state()` 过的——巩固不去主动创建 namespace，
+    /// 否则评测时会把上百个还没用到的库全部打开。
+    pub fn namespace_names(&self) -> Vec<String> {
+        self.namespaces
+            .read()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn dim(&self) -> usize {
@@ -224,6 +258,13 @@ fn remove_with_retry(path: &Path) -> anyhow::Result<()> {
 }
 
 /// namespace 只允许安全字符，防止 `../` 之类穿越到 store 目录外
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 fn sanitize(namespace: &str) -> String {
     namespace
         .chars()

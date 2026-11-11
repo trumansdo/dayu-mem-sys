@@ -4,7 +4,7 @@
 //! 所有系数、阈值、预算可配置。
 
 use arc_swap::ArcSwap;
-use dayu_domain::types::{Config, MergeConfig, SplitConfig};
+use dayu_domain::types::{Config, ConsolidationConfig, MergeConfig, SplitConfig};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -342,6 +342,31 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
     }
     validate_merge(&config.merge)?;
     validate_split(&config.split)?;
+    validate_consolidation(&config.consolidation)?;
+    Ok(())
+}
+
+/// 离线巩固调度校验
+fn validate_consolidation(c: &ConsolidationConfig) -> Result<(), ConfigError> {
+    // 间隔太短会让图在短时间内剧烈变形，观测上看不出是哪个参数造成的
+    if c.enabled && c.interval_secs < 60 {
+        return Err(ConfigError::Validation(format!(
+            "consolidation.interval_secs 必须 >= 60（当前 {}）：太频繁会让图剧烈变形",
+            c.interval_secs
+        )));
+    }
+    // 空闲阈值必须小于间隔，否则每轮都会因为「上一轮刚跑完」而被判为不空闲
+    if c.idle_secs >= c.interval_secs {
+        return Err(ConfigError::Validation(format!(
+            "consolidation.idle_secs ({}) 必须 < interval_secs ({})",
+            c.idle_secs, c.interval_secs
+        )));
+    }
+    if c.max_namespaces_per_round == 0 {
+        return Err(ConfigError::Validation(
+            "consolidation.max_namespaces_per_round 必须 > 0".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -599,6 +624,48 @@ dry_run = true
             mutate(&mut config);
             assert!(validate_config(&config).is_err());
         }
+    }
+
+    #[test]
+    fn consolidation_section_parses_from_toml() {
+        let toml = format!(
+            "{VALID_TOML}
+[consolidation]
+enabled = true
+interval_secs = 1800
+idle_secs = 120
+max_namespaces_per_round = 4
+"
+        );
+        let config: Config = toml::from_str(&toml).unwrap();
+        assert!(config.consolidation.enabled);
+        assert_eq!(config.consolidation.interval_secs, 1800);
+        assert_eq!(config.consolidation.idle_secs, 120);
+        assert_eq!(config.consolidation.max_namespaces_per_round, 4);
+    }
+
+    #[test]
+    fn consolidation_defaults_are_disabled() {
+        // 评测场景下 namespace 数 = 样本数，默认开着会把评测拖慢
+        assert!(!Config::default().consolidation.enabled);
+    }
+
+    #[test]
+    fn consolidation_idle_must_be_less_than_interval() {
+        let mut config = Config::default();
+        config.consolidation.enabled = true;
+        config.consolidation.interval_secs = 300;
+        config.consolidation.idle_secs = 300;
+        assert!(validate_config(&config).is_err(), "空闲阈值必须小于间隔");
+    }
+
+    #[test]
+    fn consolidation_interval_floor_is_60s() {
+        let mut config = Config::default();
+        config.consolidation.enabled = true;
+        config.consolidation.interval_secs = 10;
+        config.consolidation.idle_secs = 5;
+        assert!(validate_config(&config).is_err());
     }
 
     #[test]

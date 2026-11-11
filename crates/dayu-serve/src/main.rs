@@ -7,6 +7,7 @@
 //! harness 靠这一行拿到端口（`--listen 127.0.0.1:0` 由内核分配，避免端口冲突）。
 
 mod api;
+mod consolidate;
 mod state;
 
 use std::io::Write;
@@ -96,6 +97,9 @@ async fn main() -> anyhow::Result<()> {
         writeln!(out, "LISTENING {port}")?;
         out.flush()?;
     }
+
+    // 离线巩固的定时调度（`consolidation.enabled = false` 时直接返回 None）
+    let _consolidator = consolidate::spawn(Arc::clone(&reg));
 
     axum::serve(listener, api::router(reg))
         .with_graceful_shutdown(shutdown_signal())

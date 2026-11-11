@@ -228,6 +228,10 @@ pub struct Config {
     /// 球分裂（docs/01 条目 63）
     pub split: SplitConfig,
 
+    // --- 离线巩固调度 ---
+    /// 离线巩固的定时调度（`docs/03` §22、条目 165）
+    pub consolidation: ConsolidationConfig,
+
     /// 否定强度系数（条目 89/90）：`扣减量 = size × severity × 此值`
     ///
     /// 0.5 表示「一次完全否定砍掉一半强度」——不归零，因为单次否定可能是
@@ -444,6 +448,49 @@ impl Default for SplitConfig {
     }
 }
 
+/// 离线巩固的定时调度
+///
+/// 条目 165 说「离线巩固可 CLI 化」，这一节是**另一种部署形态**：
+/// 由 `dayu-serve` 常驻进程按间隔自己跑，不依赖任何 agent 客户端活着。
+///
+/// 默认 `enabled = false`：评测时 namespace 数 = 样本数（100–500），
+/// 一轮巩固遍历全部 namespace 会把评测拖慢；生产环境才打开。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ConsolidationConfig {
+    /// 是否启用定时巩固
+    pub enabled: bool,
+    /// 多久跑一轮（秒）
+    ///
+    /// 3600 是起点：巩固是离线增量过程，不需要频繁跑；太频繁会让
+    /// 「图在短时间内剧烈变形」，观测上看不出是哪个参数造成的。
+    pub interval_secs: u64,
+    /// 空闲多久才算「没人用」（秒）
+    ///
+    /// 巩固会写库、让 `graph_version` 跳变，正在进行的 recall 会因此重算。
+    /// 所以必须等一段时间没有请求再跑。
+    pub idle_secs: u64,
+    /// 一轮最多处理多少个 namespace
+    ///
+    /// 评测场景下 namespace 可能上百个，全跑一遍要很久。按数量截断，
+    /// 剩下的下一轮继续——巩固不是必须一次跑完。
+    pub max_namespaces_per_round: usize,
+    /// 试运行：只统计不落库
+    pub dry_run: bool,
+}
+
+impl Default for ConsolidationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_secs: 3600,
+            idle_secs: 300,
+            max_namespaces_per_round: 8,
+            dry_run: false,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -516,6 +563,7 @@ impl Default for Config {
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
             split: SplitConfig::default(),
+            consolidation: ConsolidationConfig::default(),
             negate_ratio: 0.5,
             implicit_contradiction_threshold: 0.3,
             implicit_correction_window_secs: 600,

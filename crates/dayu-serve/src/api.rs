@@ -58,6 +58,7 @@ async fn reset(
     State(reg): State<Arc<Registry>>,
     Json(req): Json<ResetReq>,
 ) -> Result<Json<OkResp>, ApiError> {
+    reg.touch();
     reg.reset(&req.namespace).map_err(internal)?;
     Ok(Json(OkResp { ok: true }))
 }
@@ -96,6 +97,7 @@ async fn store(
     State(reg): State<Arc<Registry>>,
     Json(req): Json<StoreReq>,
 ) -> Result<Json<StoreResp>, ApiError> {
+    reg.touch();
     let t = req.turn;
     let st = reg.state(&req.namespace).await.map_err(internal)?;
 
@@ -159,6 +161,7 @@ async fn store_batch(
     State(reg): State<Arc<Registry>>,
     Json(req): Json<StoreBatchReq>,
 ) -> Result<Json<StoreBatchResp>, ApiError> {
+    reg.touch();
     if req.turns.is_empty() {
         return Ok(Json(StoreBatchResp {
             memory_ids: Vec::new(),
@@ -252,6 +255,7 @@ async fn search(
     State(reg): State<Arc<Registry>>,
     Json(req): Json<SearchReq>,
 ) -> Result<Json<SearchResp>, ApiError> {
+    reg.touch();
     let st = reg.state(&req.namespace).await.map_err(internal)?;
     let qvec = reg.embed_cached(&req.query).await.map_err(internal)?;
 
