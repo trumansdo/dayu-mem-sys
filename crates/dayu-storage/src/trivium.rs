@@ -69,11 +69,36 @@ const DEFAULT_DIM: usize = 512;
 // ============================================================
 
 /// `Ball` → (vector, payload)；payload 里 `embedding` 置空，避免重复存储
+///
+/// 条目 84：`content_list` 的 `text` 在落盘前压缩（`content_codec`）。
+/// 压缩发生在**存储层**而不是 `Content` 结构里——上层拿到的永远是明文，
+/// 只有 payload 里的字节是压缩态。这样所有渲染/比较路径都不用关心编码。
 fn ball_to_payload(ball: &Ball) -> Result<(Vec<f32>, serde_json::Value), StorageError> {
     let mut v = serde_json::to_value(ball)
         .map_err(|e| StorageError::Serialization(e.to_string()))?;
     if let Some(obj) = v.as_object_mut() {
         obj.insert("embedding".into(), serde_json::json!([]));
+        // 逐条编码内容；`text` 换成 base64(压缩字节)，`encoding` 同步更新
+        if let Some(list) = obj.get_mut("content_list").and_then(|c| c.as_array_mut()) {
+            for content in list.iter_mut() {
+                let Some(text) = content.get("text").and_then(|t| t.as_str()) else {
+                    continue;
+                };
+                let encoded = crate::content_codec::encode(text);
+                let b64 = base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &encoded.bytes,
+                );
+                if let Some(c) = content.as_object_mut() {
+                    c.insert("text".into(), serde_json::json!(b64));
+                    c.insert(
+                        "encoding".into(),
+                        serde_json::to_value(encoded.encoding)
+                            .map_err(|e| StorageError::Serialization(e.to_string()))?,
+                    );
+                }
+            }
+        }
     }
     Ok((ball.embedding.clone(), v))
 }
@@ -82,6 +107,29 @@ fn ball_to_payload(ball: &Ball) -> Result<(Vec<f32>, serde_json::Value), Storage
 fn payload_to_ball(vector: Vec<f32>, mut payload: serde_json::Value) -> Option<Ball> {
     let obj = payload.as_object_mut()?;
     obj.insert("embedding".into(), serde_json::json!(vector));
+    // 条目 84：按编码标记解压。解不开时保留 base64 原文，不 panic
+    if let Some(list) = obj.get_mut("content_list").and_then(|c| c.as_array_mut()) {
+        for content in list.iter_mut() {
+            let Some(c) = content.as_object_mut() else {
+                continue;
+            };
+            let Some(b64) = c.get("text").and_then(|t| t.as_str()) else {
+                continue;
+            };
+            let Ok(bytes) = base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                b64,
+            ) else {
+                continue;
+            };
+            let encoding: ContentEncoding = c
+                .get("encoding")
+                .and_then(|e| serde_json::from_value(e.clone()).ok())
+                .unwrap_or(ContentEncoding::Raw);
+            let text = crate::content_codec::decode(&bytes, encoding);
+            c.insert("text".into(), serde_json::json!(text));
+        }
+    }
     serde_json::from_value(payload).ok()
 }
 

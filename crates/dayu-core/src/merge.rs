@@ -174,12 +174,42 @@ fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize) 
         }
     }
 
-    let max = keep.content_list_max.max(1);
-    let dropped = list.len().saturating_sub(max);
-    if dropped > 0 {
-        list.drain(0..dropped);
-    }
+    let dropped = demote_overflow(&mut list, keep.content_list_max);
     (list, added, dropped)
+}
+
+/// 条目 85：超上限时把最不常用的内容**淘汰进冷层**，而不是丢弃
+///
+/// 判据是「被注入次数」——它直接反映这条内容有没有用。并列时取更老的。
+/// 淘汰只是 `ContentStatus::Evicted`，内容仍在 `content_list` 里、可被审计与恢复。
+///
+/// 硬上限是 `content_list_max × 2`：到那时才物理移除最老的已淘汰内容，
+/// 否则列表会无限膨胀。两级上限让「不丢弃」和「不失控」同时成立。
+fn demote_overflow(list: &mut Vec<Content>, max: usize) -> usize {
+    let max = max.max(1);
+    let overflow = list.len().saturating_sub(max);
+    if overflow > 0 {
+        let mut idx: Vec<usize> = (0..list.len())
+            .filter(|i| list[*i].status == dayu_domain::types::ContentStatus::Active)
+            .collect();
+        idx.sort_by_key(|i| (list[*i].injected_count, *i));
+        for i in idx.into_iter().take(overflow) {
+            list[i].status = dayu_domain::types::ContentStatus::Evicted;
+        }
+    }
+
+    let hard_cap = max * 2;
+    if list.len() > hard_cap {
+        let need = list.len() - hard_cap;
+        let mut evicted: Vec<usize> = (0..list.len())
+            .filter(|i| list[*i].status == dayu_domain::types::ContentStatus::Evicted)
+            .collect();
+        evicted.sort_unstable();
+        for i in evicted.into_iter().take(need).rev() {
+            list.remove(i);
+        }
+    }
+    overflow
 }
 
 /// 无向边的规范端点对
@@ -496,11 +526,8 @@ pub async fn absorb_content(
     // R4：按文本去重；重复内容不重复存，但上面的 R2 已经算过这次强化
     if !updated.content_list.iter().any(|c| c.text == content.text) {
         updated.content_list.push(content);
-        let max = updated.content_list_max.max(1);
-        let overflow = updated.content_list.len().saturating_sub(max);
-        if overflow > 0 {
-            updated.content_list.drain(0..overflow);
-        }
+        // 条目 85：溢出不是「丢掉最老的」，而是「把最不常用的收进冷层」
+        demote_overflow(&mut updated.content_list, updated.content_list_max);
     }
 
     // 这次写入就是一次强化，衰减基准跟着刷新
@@ -827,9 +854,15 @@ mod tests {
         });
         let (list, _, dropped) = merge_contents(&keep, &[&d1, &d2]);
         assert_eq!(dropped, 1);
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].text, "B");
-        assert_eq!(list[1].text, "C");
+        // 条目 85：溢出不是丢弃，是把最不常用的收进冷层——内容还在，只是不再 Active
+        assert_eq!(list.len(), 3, "内容不物理移除");
+        let a = list.iter().find(|c| c.text == "A").expect("A 应仍在列表里");
+        assert_eq!(
+            a.status,
+            dayu_domain::types::ContentStatus::Evicted,
+            "A 注入次数最低，应被淘汰进冷层"
+        );
+        assert_eq!(list.iter().filter(|c| c.status == dayu_domain::types::ContentStatus::Active).count(), 2);
     }
 
     #[test]

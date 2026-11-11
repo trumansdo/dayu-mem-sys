@@ -3,6 +3,7 @@
 //! - `trivium` — TriviumStorage：TriviumDB 三模引擎（唯一实现）
 //! - `testing` — 测试辅助（feature = "test-support"）
 
+pub mod content_codec;
 pub mod trivium;
 
 #[cfg(feature = "test-support")]
