@@ -229,6 +229,13 @@ pub struct Config {
     /// 0.5 表示「一次完全否定砍掉一半强度」——不归零，因为单次否定可能是
     /// 情绪化或误触，球仍应可被强线索唤醒。
     pub negate_ratio: f64,
+    /// 隐式纠正矛盾阈值（条目 91）
+    ///
+    /// 注入过的记忆与用户后续输入的余弦低于此值 → 认为语义矛盾，
+    /// 标记 `contested` 等离线巩固确认。不扣强度、不删。
+    ///
+    /// 定得低是刻意的：单次矛盾可能只是「这次想换个话题」，不是「你记错了」。
+    pub implicit_contradiction_threshold: f64,
     /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
     pub judge_backend: BackendKind,
 
@@ -441,6 +448,7 @@ impl Default for Config {
             metrics_retention_days: 90,
             merge: MergeConfig::default(),
             negate_ratio: 0.5,
+            implicit_contradiction_threshold: 0.3,
             judge_backend: BackendKind::Rule,
             create: CreateConfig::default(),
         }

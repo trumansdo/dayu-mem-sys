@@ -416,6 +416,26 @@ impl DayuCore {
         Ok(correction::undo_correction(storage, log_id).await?)
     }
 
+    /// 条目 91：隐式纠正——注入过的记忆与用户后续输入语义矛盾时标记 `contested`
+    ///
+    /// 只标记、不删除、不扣强度。等离线巩固用更多上下文确认。
+    pub async fn detect_implicit_correction(
+        &self,
+        storage: &dyn StorageBackend,
+        injected: &[(BallId, Vec<f32>)],
+        user_embedding: &[f32],
+        user_text: &str,
+    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(correction::detect_implicit_correction(
+            self.config.as_ref(),
+            storage,
+            injected,
+            user_embedding,
+            user_text,
+        )
+        .await?)
+    }
+
     /// 全部纠正审计记录（条目 87：日志不删除，硬删后仍保留）
     pub async fn correction_logs(
         &self,

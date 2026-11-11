@@ -54,9 +54,9 @@
 - [x] 88 软删默认：状态置 archived，不物理删
 - [x] 89 强度守恒：内容移除时按贡献比例扣减 size
 - [x] 90 对称操作：正/负反馈统一走 `correct_memory`
-- [ ] 91 隐式纠正：注入后语义矛盾 → contested
+- [x] 91 隐式纠正：注入后语义矛盾 → contested
 - [x] 92 可逆性：`undo_correction(id)` 按日志回滚
-- [ ] 22 `contested` 状态转换补齐
+- [x] 22 `contested` 状态转换补齐
 
 ### P5 运维
 

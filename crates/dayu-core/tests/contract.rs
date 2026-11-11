@@ -320,3 +320,113 @@ async fn correcting_missing_target_still_audits() {
     assert_eq!(logs.len(), 1, "但意图必须留痕");
     assert!(logs[0].old_value.is_null());
 }
+
+/// 条目 91：语义矛盾只标记 contested，不扣强度、不删除
+#[tokio::test]
+async fn implicit_contradiction_marks_contested_only() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 7.0, [0.6, 0.6])], vec![]).await;
+
+    // 注入球嵌入 [0.6, 0.6]，用户后续输入与之正交 → 余弦 0 < 阈值 0.3
+    let marked = core
+        .detect_implicit_correction(
+            &store,
+            &[(BallId(1), vec![0.6, 0.6])],
+            &[0.6, -0.6],
+            "其实我喜欢简洁一点",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(marked, vec![BallId(1)]);
+    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert_eq!(after.status, BallStatus::Contested);
+    assert_eq!(after.ball_stored_size, 7.0, "隐式纠正不扣强度");
+    assert_eq!(after.ball_stability, 7.0, "隐式纠正不重置 S");
+
+    let logs = core.correction_logs(&store).await.unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].source, "user_implicit");
+    assert!(logs[0].reversible);
+}
+
+/// 条目 91：语义一致时不标记
+#[tokio::test]
+async fn consistent_input_marks_nothing() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 7.0, [0.6, 0.6])], vec![]).await;
+
+    let marked = core
+        .detect_implicit_correction(&store, &[(BallId(1), vec![0.6, 0.6])], &[0.6, 0.6], "对")
+        .await
+        .unwrap();
+
+    assert!(marked.is_empty());
+    assert_eq!(
+        store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+        BallStatus::Active
+    );
+}
+
+/// 条目 22：已 contested 的球不重复标记，且仍参与检索
+#[tokio::test]
+async fn contested_ball_is_not_remarked_but_still_searchable() {
+    let store = temp_store();
+    let core = core();
+    let mut b = ball(1, 7.0, [0.6, 0.6]);
+    b.status = BallStatus::Contested;
+    seed(&store, vec![b], vec![]).await;
+
+    let marked = core
+        .detect_implicit_correction(&store, &[(BallId(1), vec![0.6, 0.6])], &[0.6, -0.6], "矛盾")
+        .await
+        .unwrap();
+    assert!(marked.is_empty(), "已经争议的不重复标记");
+    assert_eq!(
+        core.correction_logs(&store).await.unwrap().len(),
+        0,
+        "不该写多余日志"
+    );
+
+    let hits = store.search_by_embedding(&[0.6, 0.6], 5).await.unwrap();
+    assert!(
+        hits.iter().any(|(id, _)| *id == BallId(1)),
+        "contested 球必须仍可被检索到——它只是有争议，不是不存在"
+    );
+}
+
+/// 条目 22/34：归档球仍可被强线索直接命中（唤醒路径），
+/// 但作为**中间节点**不参与扩散——否则「休眠」形同虚设
+#[tokio::test]
+async fn archived_ball_is_not_lit_as_intermediate() {
+    let store = temp_store();
+    let core = core();
+    let mut archived = ball(2, 7.0, [0.6, 0.6]);
+    archived.status = BallStatus::Archived;
+    seed(
+        &store,
+        vec![ball(1, 7.0, [0.6, 0.6]), archived],
+        vec![dayu_domain::types::Pipe {
+            id: dayu_domain::types::PipeId(0),
+            a: BallId(1),
+            b: BallId(2),
+            pipe_base_thickness: 1.0,
+            pipe_stability: 7.0,
+            last_blocked_at: None,
+            blocked_pass_count_stored: 0,
+            last_flowed: chrono::Utc::now(),
+            source: dayu_domain::types::PipeSource::Manual,
+            status: dayu_domain::types::PipeStatus::Active,
+        }],
+    )
+    .await;
+
+    let blocks = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+    let injected: Vec<BallId> = blocks.iter().flat_map(|b| b.ball_ids.clone()).collect();
+    assert!(
+        !injected.contains(&BallId(2)),
+        "归档球作为中间节点不该被点亮、更不该被注入"
+    );
+}

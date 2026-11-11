@@ -573,6 +573,15 @@ impl FlowEngine {
                 None => continue,
             };
 
+            // 条目 22/34：归档球休眠——深度 0（强线索直接命中）仍可被点亮并唤醒，
+            // 但作为**中间节点**不参与扩散，否则「休眠」形同虚设。
+            // `Contested` 不受限：它只是有争议，仍然参与联想。
+            if depth > 0
+                && !matches!(ball.status, BallStatus::Active | BallStatus::Contested)
+            {
+                continue;
+            }
+
             // 补充：只有与「当前输入」相关的球才释放水量（docs/03 §4.3）
             // 大小已含时间衰减，不再额外乘新鲜度
             let rel = relatedness(ball);

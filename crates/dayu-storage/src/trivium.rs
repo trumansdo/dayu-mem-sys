@@ -307,7 +307,12 @@ impl StorageBackend for TriviumStorage {
 
         let mut out = Vec::with_capacity(hits.len());
         for hit in hits {
-            // 排除已删除
+            // 只排除 Deleted（软删）。
+            //
+            // Archived 仍要出现在结果里：条目 34 的「强线索唤醒」依赖
+            // 「检索命中归档球 → 翻回 Active」这条路径。是否让它参与多跳扩散
+            // 由流动层决定（`FlowEngine` 只把 Active/Contested 当起始球），
+            // 存储层不该替上层做这个决定。
             let deleted = hit
                 .payload
                 .get("status")

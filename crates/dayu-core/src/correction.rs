@@ -227,6 +227,95 @@ pub async fn correct_memory(
     })
 }
 
+/// 条目 91：隐式纠正 —— 检测到矛盾只标记 `contested`，不删除、不扣强度
+///
+/// 单次矛盾可能误判：用户可能只是在开玩笑、可能表达有歧义、可能记忆本身
+/// 没错只是当前语境变了（「这次想详细听听」不否定「平时喜欢简洁」）。
+/// 所以这里只标记，等离线巩固用更多上下文确认。
+///
+/// `injected` 是本轮注入过的球与它们的嵌入。返回被标记的球 id。
+pub async fn detect_implicit_correction(
+    config: &Config,
+    storage: &dyn StorageBackend,
+    injected: &[(BallId, Vec<f32>)],
+    user_embedding: &[f32],
+    user_text: &str,
+) -> Result<Vec<BallId>, CoreError> {
+    if injected.is_empty() || user_embedding.is_empty() {
+        return Ok(Vec::new());
+    }
+    let threshold = config.implicit_contradiction_threshold;
+    let now = Utc::now();
+    let mut marked = Vec::new();
+    let mut tx = storage.begin_transaction().await?;
+
+    for (ball_id, emb) in injected {
+        // 维度不匹配（切过模型）：无法判断矛盾，保守地不标记
+        let Some(cos) = cosine(emb, user_embedding) else {
+            continue;
+        };
+        if cos >= threshold {
+            continue;
+        }
+        let Some(ball) = storage.get_ball(*ball_id).await? else {
+            continue;
+        };
+        // 已经争议或已归档的不重复标记
+        if ball.status != BallStatus::Active {
+            continue;
+        }
+
+        let mut updated = ball.clone();
+        updated.status = BallStatus::Contested;
+
+        let log = CorrectionLog {
+            id: uuid::Uuid::new_v4(),
+            target_type: "ball".into(),
+            target_id: ball_id.0.to_string(),
+            correction_type: CorrectionType::UpdateBall,
+            old_value: serde_json::to_value(&ball).unwrap_or(serde_json::Value::Null),
+            new_value: serde_json::json!({
+                "status": BallStatus::Contested.as_str(),
+                "contradicting_input": user_text,
+                "cosine": cos,
+            }),
+            source: "user_implicit".into(),
+            reason: format!("用户后续输入与注入记忆余弦 {cos:.3} 低于阈值 {threshold:.3}"),
+            timestamp: now,
+            reversible: true,
+        };
+
+        tx.append_correction_log(log).await?;
+        tx.upsert_ball(&updated).await?;
+        marked.push(*ball_id);
+    }
+
+    tx.commit().await?;
+    if !marked.is_empty() {
+        tracing::info!(
+            count = marked.len(),
+            threshold,
+            "隐式纠正：标记 contested，等离线巩固确认"
+        );
+    }
+    Ok(marked)
+}
+
+/// 余弦相似度；维度不一致或零向量返回 `None`
+fn cosine(a: &[f32], b: &[f32]) -> Option<f64> {
+    if a.len() != b.len() || a.is_empty() {
+        return None;
+    }
+    let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+    for (x, y) in a.iter().zip(b.iter()) {
+        dot += f64::from(*x) * f64::from(*y);
+        na += f64::from(*x) * f64::from(*x);
+        nb += f64::from(*y) * f64::from(*y);
+    }
+    let denom = na.sqrt() * nb.sqrt();
+    (denom > f64::EPSILON).then(|| dot / denom)
+}
+
 /// 条目 92：按日志回滚一次纠正
 ///
 /// 多次纠正同一球时按日志逆序回退，每次回退一步——所以要先撤最近的那条。
