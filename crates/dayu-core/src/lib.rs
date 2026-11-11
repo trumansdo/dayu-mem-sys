@@ -416,7 +416,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         op: correction::CorrectionOp,
     ) -> Result<correction::CorrectionOutcome, CoreError> {
-        Ok(correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit").await?)
+        correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit").await
     }
 
     /// 按日志回滚一次纠正（条目 92）
@@ -425,7 +425,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         log_id: uuid::Uuid,
     ) -> Result<correction::CorrectionOutcome, CoreError> {
-        Ok(correction::undo_correction(storage, log_id).await?)
+        correction::undo_correction(storage, log_id).await
     }
 
     /// 条目 63：球分裂——簇内内聚度不足时拆成多个球
@@ -437,13 +437,13 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         ball_id: BallId,
     ) -> Result<Option<split::SplitOutcome>, CoreError> {
-        Ok(split::split_ball(
+        split::split_ball(
             self.config.as_ref(),
             storage,
             self.embedding_backend.as_ref(),
             ball_id,
         )
-        .await?)
+        .await
     }
 
     /// 条目 63：离线分裂扫描
@@ -454,13 +454,13 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         dry_run: Option<bool>,
     ) -> Result<split::SplitReport, CoreError> {
-        Ok(split::sweep(
+        split::sweep(
             self.config.as_ref(),
             storage,
             self.embedding_backend.as_ref(),
             dry_run,
         )
-        .await?)
+        .await
     }
 
     /// 条目 91：隐式纠正——注入过的记忆与用户后续输入语义矛盾时标记 `contested`
@@ -473,14 +473,14 @@ impl DayuCore {
         user_embedding: &[f32],
         user_text: &str,
     ) -> Result<Vec<BallId>, CoreError> {
-        Ok(correction::detect_implicit_correction(
+        correction::detect_implicit_correction(
             self.config.as_ref(),
             storage,
             injected,
             user_embedding,
             user_text,
         )
-        .await?)
+        .await
     }
 
     /// 条目 85：内容列表空但冷层有内容的球，注入前按需回源
@@ -591,7 +591,11 @@ impl DayuCore {
     pub fn with_judge_from_config(mut self) -> Result<Self, CoreError> {
         match self.config.judge_backend {
             dayu_domain::types::BackendKind::Rule => {
-                self.judge_backend = Some(Arc::new(dayu_judge::RuleJudgeBackend::new()));
+                self.judge_backend = Some(Arc::new(
+                    dayu_judge::RuleJudgeBackend::with_belong_threshold(
+                        self.config.judge_belong_threshold,
+                    ),
+                ));
                 tracing::info!(backend = "rule", "judge backend loaded");
                 Ok(self)
             }
@@ -1379,7 +1383,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
     ) -> Result<merge::MergeReport, CoreError> {
-        Ok(merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await?)
+        merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await
     }
 
     /// 条目 35③：离线相似补边（孤岛补边 + 衰减管道加粗）
@@ -1390,7 +1394,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
     ) -> Result<merge::SimilaritySweepReport, CoreError> {
-        Ok(merge::similarity_sweep(self, storage).await?)
+        merge::similarity_sweep(self, storage).await
     }
 
     /// 归档扫描：把长期未注水且已衰减的活跃球移出主图

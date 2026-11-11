@@ -970,6 +970,8 @@ chars_per_token = 4
 pipe_thickness_ceiling = 1.0
 token_budget = 2048
 max_balls_per_inject = 5
+judge_backend = "Rule"
+judge_belong_threshold = 0.90
 render_clear_threshold = 0.7
 impression_threshold = 0.4
 "#

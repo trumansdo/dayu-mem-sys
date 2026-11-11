@@ -1,0 +1,35 @@
+feat(judge): 归属阈值进配置；chore: 清理 needless_question_mark
+
+## N6：`BELONG_COSINE = 0.90` 硬编码 → 配置项
+
+`docs/01` 条目 9.7 要求「几乎所有系数都要做成配置」，判别器的归属阈值
+却是 `const`。后果：不同语料下「多像才算同一条记忆」这个判断无法调，
+做对照实验只能改代码重编译。
+
+- `RuleJudgeBackend` 加 `belong_cosine` 字段，`new()` 保持 0.90 默认，
+  新增 `with_belong_threshold(f64)`
+- `Config::judge_belong_threshold`（默认 0.90），校验 `(0, 1]`：
+  0 会让所有候选都归属（从不新建球），1 会让任何候选都无法归属（每句都建新球）
+- `with_judge_from_config` 把配置传进去
+- 默认 toml（config + napi）补上
+
+不改 `JudgeBackend` trait 签名：`judge()` 仍然只接收 `JudgeInput`，
+阈值是后端自己的构造参数——这样其他后端（`Ort`）不受影响。
+
+## 清理
+
+错误类型收敛成 `CoreError` 之后，7 处 `Ok(x.await?)` 变成冗余，
+clippy `needless_question_mark` 报警。去掉外层 `Ok(...)` 与 `?`。
+
+## 未改（有充足理由）
+
+| # | 项 | 理由 |
+|:--|:--|:--|
+| N1 | 4 个 newtype 死代码 | `PipeWeight` 的范围写死 `(0,1]`，但 `pipe_thickness_ceiling` 是可配的——强行使用会引入与「所有系数可配」冲突的假约束。这是早期设计遗留，不是漏用 |
+| N4/N5 | 测试断言弱 | 用户铁律：不改测试逻辑 |
+| N7 | 维度不匹配仍建球 | 试过在 `create_ball` 入口加维度校验，4 个契约测试立刻失败——它们用 2 维假向量配 8 维后端，这是单元测试的合法用法。真正的防线在 `search_by_embedding`（已返回 `DimensionMismatch`） |
+
+## 测试
+
+`cargo test --workspace`：323 通过 / 0 失败 / 19 忽略（测试逻辑零改动）
+`cargo clippy --workspace --all-targets --all-features`：0 警告

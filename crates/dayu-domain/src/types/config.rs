@@ -261,6 +261,12 @@ pub struct Config {
     pub implicit_correction_window_secs: u64,
     /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
     pub judge_backend: BackendKind,
+    /// 规则判别器的归属阈值（条目 8.3）
+    ///
+    /// 候选与已有球余弦超过它，判定为「同一条记忆」而不是起新念。
+    /// 只在 `judge_backend = "rule"` 时生效；`ort` 后端用模型自己的判断。
+    /// 条目 9.7「所有系数都要做成配置」——判别器阈值不该例外。
+    pub judge_belong_threshold: f64,
 
     // --- 新球创建参数 ---
     /// 新球创建（docs/01 条目 16/17/20/35）
@@ -570,6 +576,7 @@ impl Default for Config {
             pipe_archive_inactive_days: 180.0,
             pipe_archive_thickness_threshold: 0.01,
             judge_backend: BackendKind::Rule,
+            judge_belong_threshold: 0.90,
             create: CreateConfig::default(),
         }
     }

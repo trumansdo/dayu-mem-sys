@@ -279,6 +279,14 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
             "max_balls_per_inject 必须 > 0".into(),
         ));
     }
+    // 条目 8.3：归属阈值必须是 (0, 1]。0 会让所有候选都归属（等于从不新建球），
+    // 1 会让任何候选都无法归属（等于每句都建新球），两端都是坏配置。
+    if !(config.judge_belong_threshold > 0.0 && config.judge_belong_threshold <= 1.0) {
+        return Err(ConfigError::Validation(format!(
+            "judge_belong_threshold 必须在 (0,1] 范围内，当前: {}",
+            config.judge_belong_threshold
+        )));
+    }
     if config.render_clear_threshold < 0.0 || config.render_clear_threshold > 1.0 {
         return Err(ConfigError::Validation(format!(
             "render_clear_threshold 必须在 [0,1] 范围内，当前: {}",
@@ -503,6 +511,8 @@ embedding_model_path = "models/infinilabs/pizza-embed-zh-small-v1/onnx/model.onn
 embedding_tokenizer_path = "models/infinilabs/pizza-embed-zh-small-v1/tokenizer.json"
 token_budget = 2048
 max_balls_per_inject = 10
+judge_backend = "Rule"
+judge_belong_threshold = 0.90
 render_clear_threshold = 0.7
 render_deep_impression_threshold = 0.6
 render_impression_threshold = 0.5
