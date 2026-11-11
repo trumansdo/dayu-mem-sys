@@ -4,6 +4,8 @@
 //! - 组装 StorageBackend + JudgeBackend + EmbeddingBackend + Config + LossModel
 //! - 暴露 recall / judge_turn / archive_turn / correct_memory / get_stats
 
+pub mod merge;
+
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
 use dayu_domain::error::*;
@@ -668,12 +670,88 @@ impl DayuCore {
         size: f64,
         source: TurnId,
     ) -> Result<BallId, Box<dyn std::error::Error + Send + Sync>> {
+        // 写入端兜底（docs/13 §6）：内容与已有球高度相似时并进去，不新建
+        if self.config.merge.write_enabled
+            && let Some(id) = self
+                .absorb_if_duplicate(storage, content, embedding, size, &source)
+                .await?
+        {
+            return Ok(id);
+        }
+
         let id = storage.allocate_ball_id().await?;
         let ball = build_ball(id, content, embedding, size, source, chrono::Utc::now());
         let mut tx = storage.begin_transaction().await?;
         tx.upsert_ball(&ball).await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// 写入端兜底：查最近邻，命中则把内容并进已有球
+    ///
+    /// 只在 `merge.write_enabled` 时被调用。返回 `Ok(Some(id))` 表示已合并进
+    /// 球 `id`，调用方不要再新建。
+    ///
+    /// 维度不匹配（切了嵌入模型）时**不阻断写入**——按未命中处理，正常建球。
+    /// 阻断写入比多几个重复球严重得多。
+    async fn absorb_if_duplicate(
+        &self,
+        storage: &dyn StorageBackend,
+        content: &str,
+        embedding: &[f32],
+        size: f64,
+        source: &TurnId,
+    ) -> Result<Option<BallId>, CoreError> {
+        if embedding.is_empty() {
+            return Ok(None);
+        }
+
+        let hits = match storage
+            .search_by_embedding(embedding, self.config.merge.write_top_k.max(1))
+            .await
+        {
+            Ok(hits) => hits,
+            Err(StorageError::DimensionMismatch { .. }) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+
+        let best = hits
+            .into_iter()
+            .filter(|(_, sim)| f64::from(*sim) >= self.config.merge.write_threshold)
+            .fold(None::<(BallId, f32)>, |acc, (id, sim)| match acc {
+                Some((_, s)) if s >= sim => acc,
+                _ => Some((id, sim)),
+            });
+
+        let Some((id, sim)) = best else {
+            return Ok(None);
+        };
+        let Some(ball) = storage.get_ball(id).await? else {
+            return Ok(None);
+        };
+        if ball.status != BallStatus::Active {
+            return Ok(None);
+        }
+
+        let item = Content {
+            id: ContentId(ball.content_list.len() as u64),
+            text: content.to_string(),
+            encoding: ContentEncoding::Raw,
+            source: source.clone(),
+            injected_count: 0,
+            status: ContentStatus::Active,
+        };
+        if !merge::absorb_content(storage, &ball, item, size, chrono::Utc::now()).await? {
+            return Ok(None);
+        }
+
+        tracing::debug!(
+            ball_id = id.0,
+            similarity = f64::from(sim),
+            threshold = self.config.merge.write_threshold,
+            "写入端兜底合并：内容并进已有球"
+        );
+        Ok(Some(id))
     }
 
     /// 批量建球 + 同会话相邻回合自动连管道（评测灌库）
@@ -1037,6 +1115,16 @@ mod tests {
     // ============================================================
 
     /// 确定性嵌入后端（同文本→同向量，不同文本→近似正交）
+    /// 方向互不相同的测试向量：第 `idx` 个基向量（余弦 = 0）
+    ///
+    /// 不能用 `vec![0.1; 512]` 之类的常量向量——它们彼此余弦为 1.0，
+    /// 会被写入端兜底合并成同一个球（`docs/13` §6）。
+    fn basis_embedding(idx: usize) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 512];
+        v[idx % 512] = 1.0;
+        v
+    }
+
     fn test_backend() -> Arc<dyn EmbeddingBackend> {
         Arc::new(dayu_embedding::TestEmbeddingBackend::new(512))
     }
@@ -1243,11 +1331,11 @@ mod tests {
         let store = temp_store();
 
         let a = core
-            .create_ball(&store, "第一件事", &vec![0.1; 512], 2.0)
+            .create_ball(&store, "第一件事", &basis_embedding(0), 2.0)
             .await
             .unwrap();
         let b = core
-            .create_ball(&store, "第二件事", &vec![0.2; 512], 99.0)
+            .create_ball(&store, "第二件事", &basis_embedding(1), 99.0)
             .await
             .unwrap();
         assert_ne!(a, b, "ID 必须递增分配");
@@ -1270,7 +1358,7 @@ mod tests {
         // 外部系统把「会话 + 回合」编码进 TurnId，需能原样读回（TriviumDB 重启后也在）
         let source = TurnId(r#"{"session_id":"s1","turn_idx":7}"#.to_string());
         let id = core
-            .create_ball_with_source(&store, "用户说要去成都", &vec![0.3; 512], 1.0, source.clone())
+            .create_ball_with_source(&store, "用户说要去成都", &basis_embedding(0), 1.0, source.clone())
             .await
             .unwrap();
 
@@ -1279,7 +1367,7 @@ mod tests {
 
         // create_ball 保持旧行为：来源为空串
         let plain = core
-            .create_ball(&store, "无关的一句话", &vec![0.4; 512], 1.0)
+            .create_ball(&store, "无关的一句话", &basis_embedding(1), 1.0)
             .await
             .unwrap();
         let plain_ball = store.get_ball(plain).await.unwrap().unwrap();
@@ -1342,7 +1430,7 @@ mod tests {
         let core = archive_test_core();
         let store = temp_store();
         let a = core
-            .create_ball(&store, "A", &vec![0.1; 512], 1.0)
+            .create_ball(&store, "A", &basis_embedding(0), 1.0)
             .await
             .unwrap();
 
@@ -1357,8 +1445,8 @@ mod tests {
     async fn link_balls_creates_pipe_with_clamped_weight() {
         let core = archive_test_core();
         let store = temp_store();
-        let a = core.create_ball(&store, "A", &vec![0.1; 512], 1.0).await.unwrap();
-        let b = core.create_ball(&store, "B", &vec![0.2; 512], 1.0).await.unwrap();
+        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
+        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
 
         let pid = core.link_balls(&store, b, a, 5.0).await.unwrap();
         let sub = store.load_subgraph(&[a], 1).await.unwrap();
@@ -1388,8 +1476,8 @@ mod tests {
     async fn stats_counts_active_and_archived() {
         let core = archive_test_core();
         let store = temp_store();
-        let a = core.create_ball(&store, "A", &vec![0.1; 512], 1.0).await.unwrap();
-        let b = core.create_ball(&store, "B", &vec![0.2; 512], 1.0).await.unwrap();
+        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
+        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
         core.set_ball_status(&store, b, BallStatus::Archived).await.unwrap();
 
         let stats = core.stats(&store).await.unwrap();

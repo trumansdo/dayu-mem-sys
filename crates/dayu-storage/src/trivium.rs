@@ -349,6 +349,8 @@ impl StorageBackend for TriviumStorage {
             dirty_balls: HashMap::new(),
             dirty_pipes: HashMap::new(),
             deleted_balls: Vec::new(),
+            next_ball_id: Arc::clone(&self.next_ball_id),
+            next_pipe_id: Arc::clone(&self.next_pipe_id),
         }))
     }
 }
@@ -363,6 +365,11 @@ struct TriviumTx {
     dirty_pipes: HashMap<PipeId, Pipe>,
     /// 待物理删除的球（`docs/13` R6），保序以便日志可读
     deleted_balls: Vec<BallId>,
+    /// 与存储共享的 ID 计数器。commit 时把计数器推到 `max(id) + 1`——
+    /// 否则任何带显式 ID 的写入（seed、导入、合并）之后 `allocate_*_id`
+    /// 都会发一个已被占用的 ID，直接覆盖别人的数据。
+    next_ball_id: Arc<AtomicU64>,
+    next_pipe_id: Arc<AtomicU64>,
 }
 
 #[async_trait::async_trait]
@@ -470,6 +477,15 @@ impl StorageTx for TriviumTx {
             .db
             .lock()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+
+        // 先把计数器推到所有已写入 ID 之上，再落盘。写在前面是为了让
+        // 「写入失败」也不会留下一个低于已用 ID 的计数器。
+        if let Some(max) = self.dirty_balls.keys().map(|id| id.0).max() {
+            self.next_ball_id.fetch_max(max + 1, Ordering::SeqCst);
+        }
+        if let Some(max) = self.dirty_pipes.keys().map(|id| id.0).max() {
+            self.next_pipe_id.fetch_max(max + 1, Ordering::SeqCst);
+        }
 
         for ball in self.dirty_balls.values() {
             let (vector, payload) = ball_to_payload(ball)?;

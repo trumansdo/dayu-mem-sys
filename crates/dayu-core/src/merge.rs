@@ -1,0 +1,693 @@
+//! 球合并（`docs/13-球合并机制.md`）
+//!
+//! 同一记忆被记成多个球时，把一簇近似球合成一个：内容与边并入保留球，
+//! 其余球物理删除。
+//!
+//! 规则编号对应文档：R1 保留哪个 / R2 size / R3 管道 / R4 内容 / R5 状态 / R6 删除。
+//!
+//! 这个模块只负责「给定一簇球，怎么合」。谁提供簇（写入端兜底还是离线扫描）
+//! 由调用方决定——两条路径共用同一套规则，只是候选集与阈值不同。
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+use dayu_domain::error::CoreError;
+use dayu_domain::traits::StorageBackend;
+use dayu_domain::types::{
+    Ball, BallId, BallStatus, Config, Content, Pipe, PipeSource, PipeStatus,
+};
+
+/// 一次合并的结果，用于观测与对照实验
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeOutcome {
+    /// 保留球
+    pub keep_id: BallId,
+    /// 被合并掉的球（已物理删除）
+    pub merged_ids: Vec<BallId>,
+    /// 保留球合并前的大小（已含衰减）
+    pub size_before: f64,
+    /// 保留球合并后的大小
+    pub size_after: f64,
+    /// 追加进 `content_list` 的变体条数
+    pub contents_added: usize,
+    /// 因超出 `content_list_max` 被丢弃的变体条数
+    pub contents_dropped: usize,
+    /// 新建的管道数
+    pub pipes_created: usize,
+    /// 复用并加粗的管道数（`w` 取较大者）
+    pub pipes_strengthened: usize,
+    /// 被丢弃的簇内边（合并后成为自环）
+    pub pipes_dropped: usize,
+}
+
+/// R2：多个副本合并后的大小
+///
+/// 现有强化公式（`dayu-flow/src/settle.rs`）在 `gamma = 1` 时剩余空间是
+/// **乘性衰减**：`(1 - s'/C) = (1 - s/C) × (1 - delta/C)`。所以 n 个副本合并的
+/// 解析解是剩余空间连乘：
+///
+/// ```text
+/// s_merged = C × (1 - Π(1 - s_i / C))
+/// ```
+///
+/// 性质：有界（≤ C）、单调（≥ max s_i）、可交换（与顺序无关）。
+/// `gamma ≠ 1` 时无闭式解，此式作为**保守近似**（gamma < 1 时实际增长更快，
+/// 连乘低估），与文档一致。
+///
+/// 为什么不是相加：`size` 是饱和量，相加后 clamp 会让 4 个 `size=5` 的球变成
+/// `size=10`（顶格），等于宣称"强化到极限"，实际只是"说了 4 次"。
+fn merged_size(balls: &[&Ball], now: DateTime<Utc>) -> f64 {
+    let ceiling = balls
+        .iter()
+        .map(|b| b.ball_size_ceiling)
+        .fold(0.0_f64, f64::max);
+    if ceiling <= 0.0 {
+        return 0.0;
+    }
+
+    let remaining: f64 = balls
+        .iter()
+        .map(|b| {
+            let s = b.size_effective(now);
+            (1.0 - s / ceiling).clamp(0.0, 1.0)
+        })
+        .product();
+
+    (ceiling * (1.0 - remaining)).clamp(0.0, ceiling)
+}
+
+/// R1：保留哪个球——`size_effective` 最大者；相同时取 id 小的（确定性）
+fn pick_keeper<'a>(balls: &[&'a Ball], now: DateTime<Utc>) -> &'a Ball {
+    balls
+        .iter()
+        .copied()
+        .reduce(|best, cur| {
+            let (bs, cs) = (best.size_effective(now), cur.size_effective(now));
+            match cs.partial_cmp(&bs) {
+                Some(std::cmp::Ordering::Greater) => cur,
+                Some(std::cmp::Ordering::Equal) if cur.id < best.id => cur,
+                _ => best,
+            }
+        })
+        .expect("pick_keeper 要求非空")
+}
+
+/// R4：把副本的内容并进保留球，按文本去重，超出上限按 FIFO 丢弃最旧的
+fn merge_contents(keep: &Ball, dupes: &[&Ball]) -> (Vec<Content>, usize, usize) {
+    let mut list: Vec<Content> = keep.content_list.clone();
+    let mut added = 0;
+
+    for dupe in dupes {
+        for content in &dupe.content_list {
+            if content.status != dayu_domain::types::ContentStatus::Active {
+                continue;
+            }
+            if list.iter().any(|c| c.text == content.text) {
+                continue;
+            }
+            list.push(content.clone());
+            added += 1;
+        }
+    }
+
+    let max = keep.content_list_max.max(1);
+    let dropped = list.len().saturating_sub(max);
+    if dropped > 0 {
+        list.drain(0..dropped);
+    }
+    (list, added, dropped)
+}
+
+/// 无向边的规范端点对
+type EdgeKey = (BallId, BallId);
+
+/// R3 的返回：`(权重表, 复用来源表, 被丢弃的簇内边数)`
+type MergedEdges<'a> = (HashMap<EdgeKey, f64>, HashMap<EdgeKey, &'a Pipe>, usize);
+
+/// R3：把簇内所有边映射到保留球上，按 `(min,max)` 合并，`w` 取最大值
+///
+/// 返回 `(端点对, 权重, 来源边)`。来源边用于复用已有 `PipeId` 与其他字段。
+fn merge_edges<'a>(
+    cluster: &HashSet<BallId>,
+    keep_id: BallId,
+    pipes: &'a [Pipe],
+) -> MergedEdges<'a> {
+    let mut weights: HashMap<EdgeKey, f64> = HashMap::new();
+    let mut sources: HashMap<EdgeKey, &'a Pipe> = HashMap::new();
+    let mut dropped = 0;
+
+    for pipe in pipes.iter().filter(|p| p.status == PipeStatus::Active) {
+        let a = if cluster.contains(&pipe.a) { keep_id } else { pipe.a };
+        let b = if cluster.contains(&pipe.b) { keep_id } else { pipe.b };
+
+        // 两端都在簇内 → 合并后成为自环，直接丢弃
+        if a == b {
+            dropped += 1;
+            continue;
+        }
+
+        let key = if a < b { (a, b) } else { (b, a) };
+
+        // 复用目标必须是**保留球原本就有的那条边**，否则 upsert 会新建一条
+        // 同端点的管道（旧 PipeId 成为悬挂记录）。只在两端都没被映射时认领。
+        let is_keepers_own = (pipe.a == keep_id && !cluster.contains(&pipe.b))
+            || (pipe.b == keep_id && !cluster.contains(&pipe.a));
+        if is_keepers_own {
+            sources.entry(key).or_insert(pipe);
+        }
+
+        let w = pipe.pipe_base_thickness;
+        weights
+            .entry(key)
+            .and_modify(|existing| *existing = existing.max(w))
+            .or_insert(w);
+    }
+
+    (weights, sources, dropped)
+}
+
+/// 合并一簇球
+///
+/// `balls` 是候选簇，函数内部只保留 `Active` 的；少于 2 个返回 `Ok(None)`。
+/// 调用方负责保证这些球两两之间的相似度已达到阈值——本函数不重复判定。
+///
+/// 全程一个事务：先写保留球与边，最后删从属球。先删会留下悬挂边。
+pub async fn merge_cluster(
+    storage: &dyn StorageBackend,
+    balls: &[Ball],
+    config: &Config,
+    now: DateTime<Utc>,
+) -> Result<Option<MergeOutcome>, CoreError> {
+    // R5：只合并 Active。Contested 被标过争议，不该被当作"已有记忆"吞掉新信息；
+    // Archived 唤醒后语义可能漂移。
+    let candidates: Vec<&Ball> = balls
+        .iter()
+        .filter(|b| b.status == BallStatus::Active)
+        .collect();
+    if candidates.len() < 2 {
+        return Ok(None);
+    }
+
+    // R1
+    let keep = pick_keeper(&candidates, now);
+    let dupes: Vec<&Ball> = candidates.iter().copied().filter(|b| b.id != keep.id).collect();
+    if dupes.is_empty() {
+        return Ok(None);
+    }
+
+    // R2
+    let size_before = keep.size_effective(now);
+    let size_after = merged_size(&candidates, now);
+
+    // R4
+    let (content_list, contents_added, contents_dropped) = merge_contents(keep, &dupes);
+
+    // R3：需要簇内球 1 跳内的所有边
+    let cluster: HashSet<BallId> = candidates.iter().map(|b| b.id).collect();
+    let ids: Vec<BallId> = cluster.iter().copied().collect();
+    let subgraph = storage.load_subgraph(&ids, 1).await?;
+    let (weights, sources, pipes_dropped) = merge_edges(&cluster, keep.id, &subgraph.pipes);
+
+    // 组装保留球
+    let mut keeper = keep.clone();
+    keeper.ball_stored_size = size_after;
+    keeper.content_list = content_list;
+    // 合并后这条记忆"被想起过"的次数是簇内之和：lit_count 决定归档判定，
+    // 只留保留球自己的会让一条被反复记录的记忆看起来很少被想起。
+    keeper.lit_count = candidates
+        .iter()
+        .map(|b| b.lit_count)
+        .fold(0_u64, |a, b| a.saturating_add(b));
+
+    let mut tx = storage.begin_transaction().await?;
+    tx.upsert_ball(&keeper).await?;
+
+    let mut pipes_created = 0;
+    let mut pipes_strengthened = 0;
+    for (key, weight) in &weights {
+        let (a, b) = *key;
+        let clamped = weight.clamp(0.0, config.pipe_thickness_ceiling);
+        match sources.get(key) {
+            // 复用已有管道：只把 w 抬到较大者，其余字段（稳定性、阻挡次数、
+            // 最后流动时间）保持原样——它们是那条边的历史，不该被合并抹掉
+            Some(src) => {
+                if clamped > src.pipe_base_thickness {
+                    let mut updated = (*src).clone();
+                    updated.a = a;
+                    updated.b = b;
+                    updated.pipe_base_thickness = clamped;
+                    tx.upsert_pipe(&updated).await?;
+                    pipes_strengthened += 1;
+                }
+            }
+            None => {
+                let pipe = Pipe {
+                    id: storage.allocate_pipe_id().await?,
+                    a,
+                    b,
+                    pipe_base_thickness: clamped,
+                    pipe_stability: 3.0,
+                    last_blocked_at: None,
+                    blocked_pass_count_stored: 0,
+                    last_flowed: now,
+                    source: PipeSource::OfflineSimilarity,
+                    status: PipeStatus::Active,
+                };
+                tx.upsert_pipe(&pipe).await?;
+                pipes_created += 1;
+            }
+        }
+    }
+
+    // R6：最后删。此时从属球的所有边已经映射到保留球上
+    let merged_ids: Vec<BallId> = dupes.iter().map(|b| b.id).collect();
+    for id in &merged_ids {
+        tx.delete_ball(*id).await?;
+    }
+
+    tx.commit().await?;
+
+    Ok(Some(MergeOutcome {
+        keep_id: keep.id,
+        merged_ids,
+        size_before,
+        size_after,
+        contents_added,
+        contents_dropped,
+        pipes_created,
+        pipes_strengthened,
+        pipes_dropped,
+    }))
+}
+
+/// 写入端兜底：把一条新内容并进已有球（`docs/13` §6）
+///
+/// 只做 R2（size 合并）与 R4（内容追加去重）——新内容本来就没有边可迁，
+/// 也不该删任何球。`size` 是"本该新建的那个球"的大小，作为虚拟副本参与 R2。
+///
+/// 返回 `Ok(false)` 表示目标球不是 `Active`，调用方应改为新建球。
+pub async fn absorb_content(
+    storage: &dyn StorageBackend,
+    target: &Ball,
+    content: Content,
+    size: f64,
+    now: DateTime<Utc>,
+) -> Result<bool, CoreError> {
+    if target.status != BallStatus::Active {
+        return Ok(false);
+    }
+
+    let mut updated = target.clone();
+
+    // R2：把本该新建的球当成一个副本
+    let virtual_new = Ball {
+        ball_stored_size: size.clamp(0.0, target.ball_size_ceiling),
+        ..target.clone()
+    };
+    updated.ball_stored_size = merged_size(&[target, &virtual_new], now);
+
+    // R4：按文本去重；重复内容不重复存，但上面的 R2 已经算过这次强化
+    if !updated.content_list.iter().any(|c| c.text == content.text) {
+        updated.content_list.push(content);
+        let max = updated.content_list_max.max(1);
+        let overflow = updated.content_list.len().saturating_sub(max);
+        if overflow > 0 {
+            updated.content_list.drain(0..overflow);
+        }
+    }
+
+    // 这次写入就是一次强化，衰减基准跟着刷新
+    updated.last_watered = now;
+
+    let mut tx = storage.begin_transaction().await?;
+    tx.upsert_ball(&updated).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dayu_domain::types::{ContentEncoding, ContentId, PipeId, TurnId};
+    use dayu_storage::testing::{seed, temp_store};
+
+    fn ball(id: u64, size: f64) -> Ball {
+        Ball {
+            id: BallId(id),
+            embedding: vec![0.1; 8],
+            ball_stored_size: size,
+            ball_size_ceiling: 10.0,
+            content_list: vec![],
+            content_list_max: 5,
+            last_watered: Utc::now(),
+            ball_stability: 7.0,
+            lit_count: 0,
+            status: BallStatus::Active,
+            domain: None,
+            created_at: Utc::now(),
+            schema_version: 1,
+        }
+    }
+
+    #[test]
+    fn merged_size_is_bounded_and_monotonic() {
+        let now = Utc::now();
+        let cases: Vec<Vec<f64>> = vec![
+            vec![5.0, 5.0],
+            vec![5.0, 5.0, 5.0, 5.0],
+            vec![1.0, 2.0, 3.0],
+            vec![10.0, 10.0],
+            vec![0.1, 9.9],
+        ];
+        for sizes in cases {
+            let balls: Vec<Ball> = sizes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ball(i as u64 + 1, *s))
+                .collect();
+            let refs: Vec<&Ball> = balls.iter().collect();
+            let merged = merged_size(&refs, now);
+            let max = sizes.iter().copied().fold(f64::MIN, f64::max);
+
+            assert!(merged <= 10.0 + 1e-9, "有界失败: {sizes:?} -> {merged}");
+            assert!(merged >= max - 1e-9, "单调失败: {sizes:?} -> {merged}");
+        }
+    }
+
+    #[test]
+    fn merged_size_uses_remaining_space_product_not_sum() {
+        let now = Utc::now();
+        let balls = [ball(1, 5.0), ball(2, 5.0)];
+        let refs: Vec<&Ball> = balls.iter().collect();
+        // C=10：10 × (1 - 0.5×0.5) = 7.5
+        assert!((merged_size(&refs, now) - 7.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn merged_size_is_order_independent() {
+        let now = Utc::now();
+        let a = [ball(1, 1.0), ball(2, 2.0), ball(3, 3.0)];
+        let b = [ball(3, 3.0), ball(1, 1.0), ball(2, 2.0)];
+        let ra: Vec<&Ball> = a.iter().collect();
+        let rb: Vec<&Ball> = b.iter().collect();
+        assert!((merged_size(&ra, now) - merged_size(&rb, now)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn keeper_is_largest_then_smallest_id() {
+        let now = Utc::now();
+        let balls = [ball(3, 2.0), ball(7, 8.0), ball(5, 8.0)];
+        let refs: Vec<&Ball> = balls.iter().collect();
+        // size 相同（8.0）时取 id 小的 5
+        assert_eq!(pick_keeper(&refs, now).id, BallId(5));
+    }
+
+    #[test]
+    fn contents_are_deduped_and_fifo_trimmed() {
+        let mut keep = ball(1, 1.0);
+        keep.content_list_max = 2;
+        keep.content_list.push(Content {
+            id: dayu_domain::types::ContentId(1),
+            text: "A".into(),
+            encoding: dayu_domain::types::ContentEncoding::Raw,
+            source: dayu_domain::types::TurnId("t1".into()),
+            injected_count: 0,
+            status: dayu_domain::types::ContentStatus::Active,
+        });
+
+        let mut d1 = ball(2, 1.0);
+        d1.content_list.push(Content {
+            id: dayu_domain::types::ContentId(2),
+            text: "A".into(), // 与保留球重复，应被去重
+            encoding: dayu_domain::types::ContentEncoding::Raw,
+            source: dayu_domain::types::TurnId("t2".into()),
+            injected_count: 0,
+            status: dayu_domain::types::ContentStatus::Active,
+        });
+        d1.content_list.push(Content {
+            id: dayu_domain::types::ContentId(3),
+            text: "B".into(),
+            encoding: dayu_domain::types::ContentEncoding::Raw,
+            source: dayu_domain::types::TurnId("t3".into()),
+            injected_count: 0,
+            status: dayu_domain::types::ContentStatus::Active,
+        });
+
+        let dupes = vec![&d1];
+        let (list, added, dropped) = merge_contents(&keep, &dupes);
+        assert_eq!(added, 1, "只有 B 是新的");
+        assert_eq!(list.len(), 2);
+        assert_eq!(dropped, 0);
+
+        // 再塞一条超过上限 → 最旧的 A 被丢
+        let mut d2 = ball(3, 1.0);
+        d2.content_list.push(Content {
+            id: dayu_domain::types::ContentId(4),
+            text: "C".into(),
+            encoding: dayu_domain::types::ContentEncoding::Raw,
+            source: dayu_domain::types::TurnId("t4".into()),
+            injected_count: 0,
+            status: dayu_domain::types::ContentStatus::Active,
+        });
+        let (list, _, dropped) = merge_contents(&keep, &[&d1, &d2]);
+        assert_eq!(dropped, 1);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].text, "B");
+        assert_eq!(list[1].text, "C");
+    }
+
+    #[test]
+    fn edges_map_onto_keeper_and_take_max() {
+        let keep = BallId(1);
+        let cluster: HashSet<BallId> = [BallId(1), BallId(2)].into_iter().collect();
+
+        let mut p_inner = sample_pipe(1, 1, 2, 0.9); // 簇内，应丢弃
+        p_inner.a = BallId(1);
+        p_inner.b = BallId(2);
+
+        let mut p_keep = sample_pipe(2, 1, 9, 0.3);
+        p_keep.a = BallId(1);
+        p_keep.b = BallId(9);
+
+        let mut p_dupe = sample_pipe(3, 2, 9, 0.8);
+        p_dupe.a = BallId(2);
+        p_dupe.b = BallId(9);
+
+        let pipes = vec![p_inner, p_keep, p_dupe];
+        let (weights, _sources, dropped) = merge_edges(&cluster, keep, &pipes);
+
+        assert_eq!(dropped, 1, "簇内边应丢弃");
+        assert_eq!(weights.len(), 1);
+        let key = if BallId(1) < BallId(9) {
+            (BallId(1), BallId(9))
+        } else {
+            (BallId(9), BallId(1))
+        };
+        assert!((weights[&key] - 0.8).abs() < 1e-9, "同一条边取较大 w");
+    }
+
+    fn with_content(id: u64, size: f64, texts: &[&str]) -> Ball {
+        let mut b = ball(id, size);
+        b.content_list = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| Content {
+                id: ContentId(id * 100 + i as u64),
+                text: (*t).to_string(),
+                encoding: ContentEncoding::Raw,
+                source: TurnId(format!("t{id}")),
+                injected_count: 0,
+                status: dayu_domain::types::ContentStatus::Active,
+            })
+            .collect();
+        b
+    }
+
+    #[tokio::test]
+    async fn merge_cluster_deletes_dupes_and_reconnects_edges() {
+        let store = temp_store();
+        let config = dayu_testkit::sample_config();
+        let now = Utc::now();
+
+        let a = with_content(1, 8.0, &["用户用 Rust 写服务"]);
+        let b = with_content(2, 4.0, &["用户喜欢 Rust"]);
+        let c = with_content(3, 1.0, &["用户用 Rust 写服务"]); // 与 a 内容重复
+        let n = ball(9, 1.0);
+
+        seed(
+            &store,
+            vec![a.clone(), b.clone(), c.clone(), n],
+            vec![
+                sample_pipe(1, 1, 2, 0.5), // 簇内 → 丢弃
+                sample_pipe(2, 1, 9, 0.3), // 保留球原有边
+                sample_pipe(3, 2, 9, 0.8), // 从属球的边，w 更大 → 抬到 0.8
+                sample_pipe(4, 3, 9, 0.6), // 从属球的边，w 更小 → 不降
+            ],
+        )
+        .await;
+
+        let outcome = merge_cluster(&store, &[a.clone(), b, c], &config, now)
+            .await
+            .unwrap()
+            .expect("3 个 Active 球应能合并");
+
+        assert_eq!(outcome.keep_id, BallId(1), "保留 size_effective 最大的球");
+        assert_eq!(outcome.merged_ids.len(), 2);
+        assert_eq!(outcome.pipes_dropped, 1, "簇内边 1-2 丢弃");
+        assert_eq!(outcome.pipes_strengthened, 1, "1-9 从 0.3 抬到 0.8");
+
+        // R6：从属球物理删除
+        assert!(store.get_ball(BallId(2)).await.unwrap().is_none());
+        assert!(store.get_ball(BallId(3)).await.unwrap().is_none());
+
+        // R2：size = 10 × (1 - 0.2×0.6×0.9)
+        let keeper = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        assert!(
+            (keeper.ball_stored_size - 8.92).abs() < 1e-6,
+            "合并后 size 应为 8.92，实际 {}",
+            keeper.ball_stored_size
+        );
+
+        // R4：内容去重后 2 条（"用户用 Rust 写服务" + "用户喜欢 Rust"）
+        assert_eq!(keeper.content_list.len(), 2);
+        assert_eq!(outcome.contents_added, 1);
+
+        // R3：保留球只剩一条到 9 的边，w = 0.8
+        let sub = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        let to_n: Vec<&Pipe> = sub
+            .pipes
+            .iter()
+            .filter(|p| p.a == BallId(1) && p.b == BallId(9) || p.a == BallId(9) && p.b == BallId(1))
+            .collect();
+        assert_eq!(to_n.len(), 1, "多条边映射到同一条边，应合并为一条");
+        assert!((to_n[0].pipe_base_thickness - 0.8).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn merge_cluster_skips_non_active_and_small_clusters() {
+        let store = temp_store();
+        let config = dayu_testkit::sample_config();
+        let now = Utc::now();
+
+        let mut archived = ball(2, 9.0);
+        archived.status = BallStatus::Archived;
+        seed(&store, vec![ball(1, 1.0), archived], vec![]).await;
+
+        assert!(
+            merge_cluster(&store, &[ball(1, 1.0)], &config, now)
+                .await
+                .unwrap()
+                .is_none(),
+            "单个球不合并"
+        );
+
+        let a = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let b = store.get_ball(BallId(2)).await.unwrap().unwrap();
+        assert!(
+            merge_cluster(&store, &[a, b], &config, now)
+                .await
+                .unwrap()
+                .is_none(),
+            "只剩 1 个 Active 球时不合并"
+        );
+        assert!(store.get_ball(BallId(2)).await.unwrap().is_some(), "Archived 球不能被吞");
+    }
+
+    #[tokio::test]
+    async fn write_path_absorbs_duplicate_instead_of_creating() {
+        let store = temp_store();
+        let core = dayu_core_test_core();
+        let emb = vec![0.6_f32; 8];
+
+        seed(
+            &store,
+            vec![dayu_testkit::sample_ball_with_content(
+                1,
+                8.0,
+                emb.clone(),
+                &["用户喜欢 Rust"],
+            )],
+            vec![],
+        )
+        .await;
+
+        let id = core
+            .create_ball(&store, "用户喜欢用 Rust 编程", &emb, 1.0)
+            .await
+            .unwrap();
+
+        assert_eq!(id, BallId(1), "余弦 1.0 应被兜底合并进已有球");
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+
+        let ball = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        assert_eq!(ball.content_list.len(), 2, "新内容追加进 content_list");
+        // R2：10 × (1 - 0.2 × 0.9) = 8.2
+        assert!(
+            (ball.ball_stored_size - 8.2).abs() < 1e-6,
+            "size 应为 8.2，实际 {}",
+            ball.ball_stored_size
+        );
+    }
+
+    #[tokio::test]
+    async fn write_path_creates_new_ball_when_dissimilar() {
+        let store = temp_store();
+        let core = dayu_core_test_core();
+        let mut a = vec![0.0_f32; 8];
+        a[0] = 1.0;
+        let mut b = vec![0.0_f32; 8];
+        b[1] = 1.0;
+
+        seed(
+            &store,
+            vec![dayu_testkit::sample_ball_with_content(1, 1.0, a.clone(), &["A"])],
+            vec![],
+        )
+        .await;
+
+        let id = core.create_ball(&store, "B", &b, 1.0).await.unwrap();
+        assert_ne!(id, BallId(1), "正交向量不应合并");
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn write_path_skips_non_active_ball() {
+        let store = temp_store();
+        let core = dayu_core_test_core();
+        let emb = vec![0.6_f32; 8];
+
+        let mut archived =
+            dayu_testkit::sample_ball_with_content(1, 8.0, emb.clone(), &["已归档"]);
+        archived.status = BallStatus::Archived;
+        seed(&store, vec![archived], vec![]).await;
+
+        let id = core.create_ball(&store, "新内容", &emb, 1.0).await.unwrap();
+        assert_ne!(id, BallId(1), "归档球不接收新内容");
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 2);
+    }
+
+    /// 测试用 DayuCore：默认配置 + mock 嵌入后端
+    fn dayu_core_test_core() -> crate::DayuCore {
+        crate::DayuCore::new(
+            std::sync::Arc::new(Config::default()),
+            std::sync::Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
+        )
+        .expect("构造测试 DayuCore 失败")
+    }
+
+    fn sample_pipe(id: u64, a: u64, b: u64, w: f64) -> Pipe {
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        Pipe {
+            id: PipeId(id),
+            a: BallId(lo),
+            b: BallId(hi),
+            pipe_base_thickness: w,
+            pipe_stability: 3.0,
+            last_blocked_at: None,
+            blocked_pass_count_stored: 0,
+            last_flowed: Utc::now(),
+            source: PipeSource::Manual,
+            status: PipeStatus::Active,
+        }
+    }
+}
