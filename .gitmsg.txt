@@ -1,52 +1,43 @@
-docs(01,02): 条目增加序号列；refactor(domain): 首轮审查修复 6 处
+refactor(storage,flow): 修复静默吞错与库代码 panic
 
-## 文档：只加序号，一字不改
+## 静默吞错（3 处）
 
-- `docs/01` 137 个条目行加 `| 序号 |` 列（1.1–10.28），表头与分隔行同步补列
-- `docs/02` 106 个条目标题加 `### 分类.序号 ` 前缀（1.1–9.9）
+`load_subgraph` / `list_balls` / `with_dim` 都用 `if let Ok(Some(x)) = db.get(id)`
+把三种情况混成一种：节点不存在、I/O 失败、payload 损坏。后果：
 
-校验方式：把新增的序号去掉后与 HEAD 逐行比对，157 + 106 处改动
-全部是「插入序号」，零异常。
+1. **`with_dim` 最严重** —— 扫描已有管道时读边失败，`max_pipe` 会偏小，
+   `next_pipe_id` 从 1 重新开始。新管道与已有管道撞号，同一条边被两个
+   `Pipe` 覆盖，粗细随机丢一半。这是数据损坏，不是性能问题。
+2. `load_subgraph` / `list_balls` —— 一次磁盘错误静默变成「这个球不存在」，
+   流动会当成孤岛，归档扫描会漏掉球。
 
-## 代码：dayu-domain 首轮审查
+现在三种情况分开处理：`Ok(None)` 跳过（正常）、`Err` 上报、payload 解析
+失败记 warn 后跳过。
 
-按 `docs/Rust最佳实践文档.md` 与 `docs/01`/`docs/02` 逐条比对。
+## 内部节点污染遍历
 
-1. **`math.rs` 余弦未夹值** —— `f32` 累加的舍入误差会让共线向量的余弦
-   略超 1（实测 1.0000001）。数学事实是值域闭合在 [-1,1]，实现就该兑现。
-   原先 proptest 用 `1e-6` 容差绕过了越界，这是「测试迁就实现」。
-   现在 clamp 到 [-1,1]，测试不动、照样通过。
+审计日志（`u64::MAX-1`）、注入快照（`u64::MAX-2`）、冷层（`u64::MAX/2 - ball_id`）
+和球存在同一张表里。`list_balls` / `load_subgraph` 遍历全库时会读到它们，
+payload 不是 `Ball`、解析必然失败——每次遍历刷一堆「payload 无法解析」警告，
+把真正的损坏信号淹没。
 
-2. **`BallStatus::Deleted` 注释写「软删除」** —— 与 `docs/01` 条目 100
-   冲突：deleted 是系统里**唯一不可逆**的状态（物理删除或加密归档），
-   软删是 `Archived`。注释误导会让后来者以为 Deleted 可恢复。
+加 `INTERNAL_NODE_FLOOR = u64::MAX/4` 与 `is_internal_node()`，两处遍历跳过。
 
-3. **`InjectionConfidence` 注释写死 0.7/0.6/0.5/0.3** —— 与 `docs/02`
-   条目 5.15 冲突：四档分界值**全部可配**。改成引用配置项名。
+## 库代码 panic（2 处）
 
-4. **`BallSize` 注释说范围 [0, size_max]** —— 实际只校验 `>= 0`。
-   上限由 `Ball::ball_size_ceiling` 在写入侧约束，是逐球的量，
-   不该焊进类型。
+`loss.rs` 的 `flow_loss` / `ConstantLossModel::loss` 用
+`.expect("... 由配置校验保证")`。但 `Config` 可以直接构造——测试、反序列化、
+FFI 传入都不走 `validate_config`。库代码 panic 会把「配置写错」变成「进程崩溃」。
 
-5. **`Content.text` 注释说「可能已压缩」** —— 实际永远明文：压缩在
-   存储层的 payload 序列化里做（条目 84），读出来已解压。这条注释会
-   让调用方误以为渲染前需要解码。
+新增 `LossRate::saturating(raw)`：夹到 `[0, 0.999)`，NaN 视为 0。
+`new()` 保留给需要显式拒绝的调用方，两者语义不同。
 
-6. **`Pipe` 结构体定义 `{    pub id:`** —— 格式。
+## 清理
 
-7. **默认 toml 缺两个渲染阈值** —— `docs/02` 说四个分界值全部进配置，
-   默认模板只写了 2 个。补 `render_deep_impression_threshold = 0.6`、
-   `render_impression_threshold = 0.5`。
-
-## 审查发现但本轮未改（记录）
-
-- `constrained.rs` 五个 newtype 里 `WaterAmount`/`Relevance`/`BallSize`/
-  `PipeWeight` 在业务代码中零使用，只有测试在用 —— 15 个测试在测死代码。
-  要真正用起来得把 `engine`/`settle` 的裸 `f64` 换成 newtype，改动面大，
-  留到后续轮次。
-- `error.rs` 的错误信息是英文，项目其余（注释、日志、渲染）都是中文。
+删掉 `consolidate.rs` 里为消除 unused import 而写的 `_assert_orderings()`
+占位函数——那是自己制造的垃圾。
 
 ## 测试
 
-`cargo test --workspace`：323 通过 / 0 失败 / 19 忽略
+`cargo test --workspace`：323 通过 / 0 失败 / 19 忽略（测试逻辑零改动）
 `cargo clippy --workspace --all-targets`：0 警告

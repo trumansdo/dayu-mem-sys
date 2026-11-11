@@ -121,6 +121,18 @@ impl LossRate {
         }
     }
 
+    /// 饱和构造：越界值夹到 `[0, 1)` 而不是报错
+    ///
+    /// 给「输入来自不可信配置」的路径用。`new` 保留给需要显式校验的调用方，
+    /// 两者语义不同：`new` 是「不合法就拒绝」，`saturating` 是「尽量给出可用值」。
+    /// NaN 视为 0——「没有损失信息」比「损失 99%」更安全。
+    pub fn saturating(raw: f64) -> Self {
+        if raw.is_nan() {
+            return Self(0.0);
+        }
+        Self(raw.clamp(0.0, 0.999))
+    }
+
     pub fn get(self) -> f64 {
         self.0
     }

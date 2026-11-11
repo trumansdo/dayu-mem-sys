@@ -38,7 +38,10 @@ pub struct ConstantLossModel;
 
 impl LossModel for ConstantLossModel {
     fn loss(&self, _w_eff: f64, cfg: &Config) -> LossRate {
-        LossRate::new(cfg.base_loss).expect("base_loss < 1.0 由配置校验保证")
+        // 饱和而非断言：`Config` 可以直接构造（测试、反序列化、FFI 传入），
+        // 不能假设调用方一定走过 `validate_config`。库代码 panic 会把
+        // 「配置写错」变成「进程崩溃」。
+        LossRate::saturating(cfg.base_loss)
     }
 }
 
@@ -48,7 +51,8 @@ impl LossModel for ConstantLossModel {
 /// 损失率有上限 loss_max，防止细管道把水全部吃掉。
 pub fn flow_loss(w_eff: f64, cfg: &Config) -> LossRate {
     let raw = cfg.base_loss * (1.0 + cfg.loss_pipe_factor * (1.0 - w_eff));
-    LossRate::new(raw.min(cfg.loss_max)).expect("loss_max < 1.0 由配置校验保证")
+    // 同上：`loss_max` 越界时饱和到 0.999，而不是 panic
+    LossRate::saturating(raw.min(cfg.loss_max))
 }
 
 // ============================================================

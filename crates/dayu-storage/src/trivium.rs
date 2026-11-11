@@ -67,6 +67,17 @@ fn cold_node(ball_id: BallId) -> NodeId {
     COLD_BASE - ball_id.0
 }
 
+/// 内部节点（审计日志 / 注入快照 / 冷层）的下界
+///
+/// 球的 NodeId = BallId + 1，实际用量远小于此。遍历全库时必须跳过内部节点：
+/// 它们的 payload 不是 `Ball`，解析必然失败——不跳过就是每次遍历都刷一堆
+/// 「payload 无法解析」的警告，把真正的损坏信号淹没。
+const INTERNAL_NODE_FLOOR: NodeId = u64::MAX / 4;
+
+fn is_internal_node(id: NodeId) -> bool {
+    id >= INTERNAL_NODE_FLOOR
+}
+
 /// 保留多少轮注入快照
 ///
 /// 隐式纠正只在「下一轮」有意义（用户对刚注入的记忆做出反应），
@@ -235,11 +246,14 @@ impl TriviumStorage {
         let max_node = ids.iter().copied().max().unwrap_or(0);
         let mut max_pipe = 0u64;
         for id in &ids {
-            if let Ok(edges) = db.get_edges(*id) {
-                for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
-                    if let Some(pid) = e.metadata.get("id").and_then(|v| v.as_u64()) {
-                        max_pipe = max_pipe.max(pid);
-                    }
+            // 读边失败必须向上报：吞掉的话 `max_pipe` 会偏小，`next_pipe_id`
+            // 从 1 重新开始，新管道会与已有管道撞号（同一条边被两个 Pipe 覆盖）。
+            let edges = db
+                .get_edges(*id)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_SCAN_EDGES] {e}")))?;
+            for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
+                if let Some(pid) = e.metadata.get("id").and_then(|v| v.as_u64()) {
+                    max_pipe = max_pipe.max(pid);
                 }
             }
         }
@@ -327,12 +341,19 @@ impl StorageBackend for TriviumStorage {
         }
 
         // 读球
+        //
+        // 三种情况必须区分：节点不存在（边指向已删球，正常跳过）、
+        // 读失败（I/O 错误，必须上报）、payload 损坏（记 warn 后跳过）。
+        // 原先三种都当「跳过」处理，一次磁盘错误会静默变成「这个球不存在」。
         let mut balls = Vec::with_capacity(visited.len());
-        for id in &visited {
-            if let Ok(Some(view)) = db.get(*id)
-                && let Some(ball) = payload_to_ball(view.vector, view.payload)
-            {
-                balls.push(ball);
+        for id in visited.iter().filter(|id| !is_internal_node(**id)) {
+            match db.get(*id) {
+                Ok(Some(view)) => match payload_to_ball(view.vector, view.payload) {
+                    Some(ball) => balls.push(ball),
+                    None => tracing::warn!(node_id = *id, "球 payload 无法解析，已跳过"),
+                },
+                Ok(None) => {}
+                Err(e) => return Err(StorageError::Io(format!("[TRIVIUM_GET] {e}"))),
             }
         }
 
@@ -436,12 +457,19 @@ impl StorageBackend for TriviumStorage {
             .all_node_ids()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_IDS] {e}")))?;
         let mut out = Vec::new();
-        for id in ids {
-            if let Ok(Some(view)) = db.get(id)
-                && let Some(ball) = payload_to_ball(view.vector, view.payload)
-                && status.is_none_or(|s| ball.status == s)
-            {
-                out.push(ball);
+        for id in ids.into_iter().filter(|id| !is_internal_node(*id)) {
+            // 同 `load_subgraph`：读失败上报，不存在与 payload 损坏才跳过
+            match db.get(id) {
+                Ok(Some(view)) => match payload_to_ball(view.vector, view.payload) {
+                    Some(ball) => {
+                        if status.is_none_or(|s| ball.status == s) {
+                            out.push(ball);
+                        }
+                    }
+                    None => tracing::warn!(node_id = id, "球 payload 无法解析，已跳过"),
+                },
+                Ok(None) => {}
+                Err(e) => return Err(StorageError::Io(format!("[TRIVIUM_GET] {e}"))),
             }
         }
         Ok(out)
