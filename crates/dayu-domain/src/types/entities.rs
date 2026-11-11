@@ -36,12 +36,40 @@ pub struct Ball {
 }
 
 impl Ball {
+    /// 距上次注水的天数
+    fn idle_days(&self, now: chrono::DateTime<chrono::Utc>) -> f64 {
+        (now - self.last_watered).num_seconds().max(0) as f64 / 86_400.0
+    }
+
+    /// 稳定性 S 的有效值（`docs/01` 条目 12）
+    ///
+    /// `S_effective = S_stored × exp(-Δt / S_decay)`
+    ///
+    /// S 与 size_stored 正交：size 回答「被强化了多少」，S 回答「衰减得有多慢」。
+    /// 但 S 本身也会退化——长期不活动的球，抗遗忘能力也会下降，
+    /// 否则一个 20 次强化的老球会永远「永生」，衰减机制对它失效。
+    ///
+    /// `s_decay_days <= 0` 表示不衰减（测试用）。
+    pub fn stability_effective(&self, now: chrono::DateTime<chrono::Utc>, s_decay_days: f64) -> f64 {
+        if s_decay_days <= 0.0 {
+            return self.ball_stability;
+        }
+        self.ball_stability * (-self.idle_days(now) / s_decay_days).exp()
+    }
+
     /// 有效大小 = 存储大小 × 时间衰减（docs/03 §2.3）
     ///
-    /// `exp(-Δt/S)`：S 越大衰减越慢。只算不写回——物化在结算时做。
-    pub fn size_effective(&self, now: chrono::DateTime<chrono::Utc>) -> f64 {
-        let days = (now - self.last_watered).num_seconds().max(0) as f64 / 86_400.0;
-        self.ball_stored_size * (-days / self.ball_stability.max(1e-6)).exp()
+    /// `exp(-Δt/S_effective)`：S 越大衰减越慢。只算不写回——物化在结算时做。
+    ///
+    /// 用 `S_effective` 而非 `S_stored`：S 自身也在退化（条目 12），
+    /// 所以长期不活动的球衰减得比「固定 S」更快。
+    pub fn size_effective(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        s_decay_days: f64,
+    ) -> f64 {
+        let s = self.stability_effective(now, s_decay_days).max(1e-6);
+        self.ball_stored_size * (-self.idle_days(now) / s).exp()
     }
 }
 
@@ -234,11 +262,42 @@ mod tests {
         }
     }
 
+    /// 条目 12：S 自身也随时间衰减，否则强化的老球会「永生」
+    #[test]
+    fn stability_effective_decays_with_idle_time() {
+        let now = Utc::now();
+        let mut b = make_ball(10.0, now - Duration::days(365));
+        b.ball_stability = 365.0;
+        let s = b.stability_effective(now, 365.0);
+        assert!(
+            (s - 365.0 * (-1.0f64).exp()).abs() < 1e-6,
+            "365 天 idle、S_decay=365 应衰减到 1/e，实际 {s}"
+        );
+        assert!(
+            (b.stability_effective(now, 0.0) - 365.0).abs() < 1e-9,
+            "S_decay=0 表示不衰减（测试用）"
+        );
+    }
+
+    /// 条目 12：size 衰减用 `S_effective`，所以 S 退化会让 size 衰减更快
+    #[test]
+    fn size_effective_uses_decayed_stability() {
+        let now = Utc::now();
+        let mut b = make_ball(10.0, now - Duration::days(365));
+        b.ball_stability = 365.0;
+        let with_decay = b.size_effective(now, 365.0);
+        let without = b.size_effective(now, 0.0);
+        assert!(
+            with_decay < without,
+            "S 衰减后 size 应更小：{with_decay} < {without}"
+        );
+    }
+
     #[test]
     fn fresh_ball_has_no_decay() {
         let now = Utc::now();
         let b = make_ball(5.0, now);
-        assert!((b.size_effective(now) - 5.0).abs() < 1e-9);
+        assert!((b.size_effective(now, 0.0) - 5.0).abs() < 1e-9);
     }
 
     #[test]
@@ -246,7 +305,7 @@ mod tests {
         let now = Utc::now();
         let b = make_ball(10.0, now - Duration::days(7));
         // Δt = S = 7 天 → 衰减到 1/e
-        assert!((b.size_effective(now) - 10.0 * (-1.0f64).exp()).abs() < 1e-6);
+        assert!((b.size_effective(now, 0.0) - 10.0 * (-1.0f64).exp()).abs() < 1e-6);
     }
 
     #[test]
@@ -311,7 +370,7 @@ mod tests {
             let mut b = make_ball(size, now);
             b.ball_stability = s;
             b.last_watered = now - Duration::seconds((days_ago * 86400.0) as i64);
-            let eff = b.size_effective(now);
+            let eff = b.size_effective(now, 0.0);
             prop_assert!(eff >= 0.0, "有效大小为负：{}", eff);
             prop_assert!(eff <= size + 1e-9, "衰减后反而变大：{} > {}", eff, size);
         }

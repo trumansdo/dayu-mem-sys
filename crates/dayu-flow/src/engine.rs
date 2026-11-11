@@ -582,7 +582,9 @@ impl FlowEngine {
                 // 线性乘积会把 0.31 的勉强相关球也放大成可观补充，
                 // 违背“补充是强相关才有的额外推力”这个语义。
                 let headroom = ((rel - theta) / (1.0 - theta).max(1e-9)).clamp(0.0, 1.0);
-                ball.size_effective(now) * headroom * self.config.supplement_ratio
+                ball.size_effective(now, self.config.ball_stability_decay_days)
+                    * headroom
+                    * self.config.supplement_ratio
             } else {
                 0.0
             };
@@ -2127,6 +2129,9 @@ mod tests {
         cfg.supplement_threshold = 0.0; // 只要相关就补充
         cfg.supplement_ratio = 1.0;
         cfg.max_supplement_ratio = 100.0; // 放开截断，专测衰减次数
+        // 本测试只验证「size 衰减不被重复乘」；关掉 S 自身的衰减（条目 12），
+        // 否则 exp(-Δt/S_effective) 会再叠一层，测不出原本的意图。
+        cfg.ball_stability_decay_days = 0.0;
         let engine = FlowEngine::new(Arc::new(cfg));
 
         let mut stale = sample_ball(2, 10.0, vec![1.0, 0.0]);

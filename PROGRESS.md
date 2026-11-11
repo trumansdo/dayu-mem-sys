@@ -39,9 +39,9 @@
 
 ### P2 球演化
 
-- [ ] 12 稳定性 S 衰减：`stability_decay_days`，读取时 `S_effective`，结算先衰减再增长
-- [ ] 15 饱和后行为：`last_watered` 刷新 / S 继续增长 / 管道变粗 / 内容可追加
-- [ ] 25 `lit_count`：流动点亮时 +1（封顶），不刷新 `last_watered`；删掉 merge.rs 的错误注释
+- [x] 12 稳定性 S 衰减：`stability_decay_days`，读取时 `S_effective`，结算先衰减再增长
+- [x] 15 饱和后行为：`last_watered` 刷新 / S 继续增长 / 管道变粗 / 内容可追加
+- [x] 25 `lit_count`：流动点亮时 +1（封顶），不刷新 `last_watered`；删掉 merge.rs 的错误注释
 
 ### P3 判别器扩展
 

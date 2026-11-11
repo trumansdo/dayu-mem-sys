@@ -56,7 +56,7 @@ pub struct MergeOutcome {
 ///
 /// 为什么不是相加：`size` 是饱和量，相加后 clamp 会让 4 个 `size=5` 的球变成
 /// `size=10`（顶格），等于宣称"强化到极限"，实际只是"说了 4 次"。
-fn merged_size(balls: &[&Ball], now: DateTime<Utc>) -> f64 {
+fn merged_size(balls: &[&Ball], now: DateTime<Utc>, s_decay: f64) -> f64 {
     let ceiling = balls
         .iter()
         .map(|b| b.ball_size_ceiling)
@@ -68,7 +68,7 @@ fn merged_size(balls: &[&Ball], now: DateTime<Utc>) -> f64 {
     let remaining: f64 = balls
         .iter()
         .map(|b| {
-            let s = b.size_effective(now);
+            let s = b.size_effective(now, s_decay);
             (1.0 - s / ceiling).clamp(0.0, 1.0)
         })
         .product();
@@ -138,12 +138,15 @@ fn blend_embedding(items: &[(&[f32], f64)]) -> Vec<f32> {
 }
 
 /// R1：保留哪个球——`size_effective` 最大者；相同时取 id 小的（确定性）
-fn pick_keeper<'a>(balls: &[&'a Ball], now: DateTime<Utc>) -> &'a Ball {
+fn pick_keeper<'a>(balls: &[&'a Ball], now: DateTime<Utc>, s_decay: f64) -> &'a Ball {
     balls
         .iter()
         .copied()
         .reduce(|best, cur| {
-            let (bs, cs) = (best.size_effective(now), cur.size_effective(now));
+            let (bs, cs) = (
+                best.size_effective(now, s_decay),
+                cur.size_effective(now, s_decay),
+            );
             match cs.partial_cmp(&bs) {
                 Some(std::cmp::Ordering::Greater) => cur,
                 Some(std::cmp::Ordering::Equal) if cur.id < best.id => cur,
@@ -239,6 +242,8 @@ pub async fn merge_cluster(
     config: &Config,
     now: DateTime<Utc>,
 ) -> Result<Option<MergeOutcome>, CoreError> {
+    let s_decay = config.ball_stability_decay_days;
+
     // R5：只合并 Active。Contested 被标过争议，不该被当作"已有记忆"吞掉新信息；
     // Archived 唤醒后语义可能漂移。
     let candidates: Vec<&Ball> = balls
@@ -250,15 +255,15 @@ pub async fn merge_cluster(
     }
 
     // R1
-    let keep = pick_keeper(&candidates, now);
+    let keep = pick_keeper(&candidates, now, s_decay);
     let dupes: Vec<&Ball> = candidates.iter().copied().filter(|b| b.id != keep.id).collect();
     if dupes.is_empty() {
         return Ok(None);
     }
 
     // R2
-    let size_before = keep.size_effective(now);
-    let size_after = merged_size(&candidates, now);
+    let size_before = keep.size_effective(now, s_decay);
+    let size_after = merged_size(&candidates, now, s_decay);
 
     // R4
     let (content_list, contents_added, contents_dropped) = merge_contents(keep, &dupes);
@@ -277,7 +282,7 @@ pub async fn merge_cluster(
     keeper.embedding = blend_embedding(
         &candidates
             .iter()
-            .map(|b| (b.embedding.as_slice(), b.size_effective(now)))
+            .map(|b| (b.embedding.as_slice(), b.size_effective(now, s_decay)))
             .collect::<Vec<_>>(),
     );
     // 合并后这条记忆"被想起过"的次数是簇内之和：lit_count 决定归档判定，
@@ -457,6 +462,9 @@ pub async fn similarity_sweep(
     Ok(report)
 }
 
+// 参数都是「这次追加」的独立事实（内容/向量/强化量/两个时间常数/时刻），
+// 打包成结构体反而让调用方多一层解构，读起来更绕。
+#[allow(clippy::too_many_arguments)]
 pub async fn absorb_content(
     storage: &dyn StorageBackend,
     target: &Ball,
@@ -464,6 +472,7 @@ pub async fn absorb_content(
     new_embedding: &[f32],
     size: f64,
     beta: f64,
+    s_decay: f64,
     now: DateTime<Utc>,
 ) -> Result<bool, CoreError> {
     if target.status != BallStatus::Active {
@@ -482,7 +491,7 @@ pub async fn absorb_content(
         ball_stored_size: size.clamp(0.0, target.ball_size_ceiling),
         ..target.clone()
     };
-    updated.ball_stored_size = merged_size(&[target, &virtual_new], now);
+    updated.ball_stored_size = merged_size(&[target, &virtual_new], now, s_decay);
 
     // R4：按文本去重；重复内容不重复存，但上面的 R2 已经算过这次强化
     if !updated.content_list.iter().any(|c| c.text == content.text) {
@@ -733,7 +742,7 @@ mod tests {
                 .map(|(i, s)| ball(i as u64 + 1, *s))
                 .collect();
             let refs: Vec<&Ball> = balls.iter().collect();
-            let merged = merged_size(&refs, now);
+            let merged = merged_size(&refs, now, 0.0);
             let max = sizes.iter().copied().fold(f64::MIN, f64::max);
 
             assert!(merged <= 10.0 + 1e-9, "有界失败: {sizes:?} -> {merged}");
@@ -747,7 +756,7 @@ mod tests {
         let balls = [ball(1, 5.0), ball(2, 5.0)];
         let refs: Vec<&Ball> = balls.iter().collect();
         // C=10：10 × (1 - 0.5×0.5) = 7.5
-        assert!((merged_size(&refs, now) - 7.5).abs() < 1e-9);
+        assert!((merged_size(&refs, now, 0.0) - 7.5).abs() < 1e-9);
     }
 
     #[test]
@@ -757,7 +766,7 @@ mod tests {
         let b = [ball(3, 3.0), ball(1, 1.0), ball(2, 2.0)];
         let ra: Vec<&Ball> = a.iter().collect();
         let rb: Vec<&Ball> = b.iter().collect();
-        assert!((merged_size(&ra, now) - merged_size(&rb, now)).abs() < 1e-12);
+        assert!((merged_size(&ra, now, 0.0) - merged_size(&rb, now, 0.0)).abs() < 1e-12);
     }
 
     #[test]
@@ -766,7 +775,7 @@ mod tests {
         let balls = [ball(3, 2.0), ball(7, 8.0), ball(5, 8.0)];
         let refs: Vec<&Ball> = balls.iter().collect();
         // size 相同（8.0）时取 id 小的 5
-        assert_eq!(pick_keeper(&refs, now).id, BallId(5));
+        assert_eq!(pick_keeper(&refs, now, 0.0).id, BallId(5));
     }
 
     #[test]
@@ -1227,7 +1236,7 @@ mod tests {
                 .map(|(i, s)| ball(i as u64 + 1, *s))
                 .collect();
             let refs: Vec<&Ball> = balls.iter().collect();
-            let merged = merged_size(&refs, now);
+            let merged = merged_size(&refs, now, 0.0);
 
             let max = sizes.iter().copied().fold(f64::MIN, f64::max);
             prop_assert!(merged.is_finite(), "合并结果必须是有限值: {merged}");
@@ -1262,7 +1271,7 @@ mod tests {
 
             let ra: Vec<&Ball> = forward.iter().collect();
             let rb: Vec<&Ball> = shuffled.iter().collect();
-            let (a, b) = (merged_size(&ra, now), merged_size(&rb, now));
+            let (a, b) = (merged_size(&ra, now, 0.0), merged_size(&rb, now, 0.0));
             prop_assert!((a - b).abs() < 1e-9, "顺序无关失败: {a} vs {b}, sizes={sizes:?}");
         }
 

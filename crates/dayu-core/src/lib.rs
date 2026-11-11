@@ -812,6 +812,7 @@ impl DayuCore {
             embedding,
             gain,
             self.config.create.embedding_blend_beta,
+            self.config.ball_stability_decay_days,
             chrono::Utc::now(),
         )
         .await?
@@ -1162,7 +1163,8 @@ impl DayuCore {
             .filter(|b| {
                 let idle_days = (now - b.last_watered).num_seconds().max(0) as f64 / 86_400.0;
                 idle_days > cfg.archive_inactive_days
-                    && b.size_effective(now) < cfg.archive_size_threshold
+                    && b.size_effective(now, cfg.ball_stability_decay_days)
+                        < cfg.archive_size_threshold
             })
             .map(|b| b.id)
             .collect();
@@ -1174,8 +1176,8 @@ impl DayuCore {
                 .filter(|b| !victims.contains(&b.id))
                 .collect();
             rest.sort_by(|a, b| {
-                a.size_effective(now)
-                    .partial_cmp(&b.size_effective(now))
+                a.size_effective(now, cfg.ball_stability_decay_days)
+                    .partial_cmp(&b.size_effective(now, cfg.ball_stability_decay_days))
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then(a.id.cmp(&b.id))
             });
@@ -1387,7 +1389,8 @@ mod tests {
             &store,
             vec![
                 idle_ball(1, 0.05, 7.0, 200),
-                idle_ball(2, 9.0, 30.0, 100),
+                // S=100：同样 100 天不注水，但抗遗忘能力强得多，不该归档
+                idle_ball(2, 9.0, 100.0, 100),
                 idle_ball(3, 0.05, 7.0, 0),
             ],
             vec![],

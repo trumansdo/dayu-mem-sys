@@ -78,6 +78,18 @@ pub struct Config {
     ///
     /// k 越大增长越慢。没有真实数据时取保守值 1.0。
     pub ball_stability_k: f64,
+    /// 稳定度自身衰减时间常数（天）：`S_effective = S_stored × exp(-Δt / 此值)`
+    ///
+    /// 条目 12：S 与 size_stored 正交，但 S 也会退化——长期不活动的球，
+    /// 抗遗忘能力也下降，否则 20 次强化的老球会「永生」。
+    /// 建议 180–365 天，比 `blocked_decay` 慢得多：记忆本身淡化比
+    /// 「差点通过的痕迹淡化」慢。`<= 0` 表示不衰减（测试用）。
+    pub ball_stability_decay_days: f64,
+    /// 点亮次数上限（条目 25）
+    ///
+    /// `lit_count` 只是「被水流到达过多少次」的轻量计数，用于舌尖效应折扣。
+    /// 封顶避免长期运行后数值无意义地膨胀——超过上限后折扣已经饱和。
+    pub lit_count_cap: usize,
     /// token 估算：每多少个非中文字符计 1 token
     pub chars_per_token: usize,
     /// Token 粗估系数：`est_tokens = ball_stored_size × tokens_per_size`（docs/03 §7.3）
@@ -375,6 +387,8 @@ impl Default for Config {
             blocked_decay: 7.0,
             ball_stability_max: 30.0,
             ball_stability_k: 1.0,
+            ball_stability_decay_days: 365.0,
+            lit_count_cap: 1000,
             chars_per_token: 4,
             tokens_per_size: 20.0,
             pipe_thickness_ceiling: 1.0,

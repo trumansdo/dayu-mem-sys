@@ -82,12 +82,21 @@ pub trait StorageTx: Send + Sync {
     /// 写入值为 `size_effective(now) + delta`，并刷新 `last_watered = now`。
     /// 不做物化的话，一个衰减到接近零的球被强化后，`size` 会从历史峰值继续累加，
     /// 等于“衰减从未发生”——违反 docs/07 第五层「衰减必须物化」。
+    /// `s_decay_days` 用于物化前的 `size_effective` 计算（条目 12：
+    /// S 自身也在退化，衰减要用 `S_effective` 而非 `S_stored`）。
     async fn increment_ball_size(
         &mut self,
         id: BallId,
         delta: f64,
         now: chrono::DateTime<chrono::Utc>,
+        s_decay_days: f64,
     ) -> Result<(), StorageError>;
+
+    /// 点亮计数 +1（封顶），**不刷新 `last_watered`、不改 size 与 S**（条目 25）
+    ///
+    /// 与 `increment_ball_size` 分开：被水流到达 ≠ 被强化。只被点亮没被强化的球
+    /// （相关性没过阈值）如果也刷新 `last_watered`，会「永葆青春」，衰减机制失效。
+    async fn increment_lit_count(&mut self, id: BallId, cap: usize) -> Result<(), StorageError>;
 
     /// 更新球的稳定度 S（衰减时间常数，天）
     ///

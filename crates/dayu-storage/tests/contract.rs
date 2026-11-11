@@ -153,7 +153,7 @@ async fn increment_ball_size_materializes_decay() {
 
     let now = chrono::Utc::now();
     let mut tx = store.begin_transaction().await.unwrap();
-    tx.increment_ball_size(BallId(1), 1.0, now).await.unwrap();
+    tx.increment_ball_size(BallId(1), 1.0, now, 0.0).await.unwrap();
     tx.commit().await.unwrap();
 
     let after = store.get_ball(BallId(1)).await.unwrap().unwrap();

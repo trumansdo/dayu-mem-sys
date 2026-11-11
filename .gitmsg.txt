@@ -1,41 +1,60 @@
-feat(create): 共激活建边 + 离线相似补边（条目 35②③）
+feat(stability): S 随时间衰减 + 饱和后 S 仍增长 + 点亮计数解耦（条目 12/15/25）
 
-条目 35 四条创建来源，此前只有 `NewBall`（上一提交）和 `Manual`（已有）。
-补上剩下两条。
+P2 三项，都是「球的生命周期」上的事。前两项互相咬合，一起改。
 
-## 35② 共激活建边（默认关闭）
+## 条目 12：S 自身也衰减
 
-同一次激活里，两个球**都产生补充**且**都进了注入 Top-K**，说明它们确实
-一起被想起了——在它们之间建一条极细的管道（`co_activation_initial`，0.1）。
+原来 `size_effective` 用 `S_stored` 算 `exp(-Δt/S)`，S 一旦涨上去就永远不降
+——一个注水 20 次的老球会「永生」，衰减机制对它完全失效。
 
-单次共现不足以建立强关联，所以初始权重极低、需要多次共激活才能变粗。
-`enable_co_activation_pipe = false` 默认关闭：会增加图密度，MVP 先不开。
+改为 `S_effective = S_stored × exp(-Δt / ball_stability_decay_days)`（默认 365 天），
+size 衰减用 `S_effective`：`exp(-Δt/S_effective)`。
 
-实现上把注入块的计算提前到开事务之前——共激活建边需要知道「谁进了 Top-K」，
-而它必须和强化同事务写入。注入块是纯计算（只依赖 max_relevance 与 sub），
-提前算不改变语义。
+结算时先衰减再增长，并**物化写回**（即使增长后仍低于 S_stored）——
+不物化的话 S_stored 停在历史峰值，「记忆淡化」对 S 还是失效。
 
-## 35③ 离线相似补边
+`ball_stability_decay_days <= 0` 表示不衰减，测试用。
 
-新球接图只在创建那一刻做一次。之后球会演化（追加内容 → 嵌入 EMA 漂移），
-早期是孤岛的球可能已经和某个球高度相似，但没有任何机制回头补这条边。
+## 条目 15：饱和后只有 size 停止增长
 
-- **补边**：余弦 > `offline_pipe_threshold`(0.7) 且无管道 → `w = 余弦 × 0.3`
-- **加粗**：已有管道但 `effective_thickness < offline_pipe_min`(0.05)
-  且余弦 > 0.8 → 抬到 `余弦 × 0.3`
+`delta` 原来统一乘 `room^gamma`（剩余空间比例），饱和时 room=0 → delta=0
+→ **S 也不增长**。到顶的球从此「停止变牢固」，一旦衰减下来再也回不去。
 
-加粗比补边更保守（0.8 vs 0.7）：已有管道说明当初判定过有关联，只是久不
-流动衰减了，这时才允许「续上」。
+拆成两个量：
+- `size_delta = raw_delta × room^gamma`（size 用）
+- `raw_delta`（S 增长用，也用于阈值判定）
 
-`DayuCore::similarity_sweep` 与 `merge_sweep` 是两条独立离线任务：
-合并减少球数，补边增加边数，都受 `offline_max_balls` 限制单轮量。
+球饱和 ≠ 强化次数饱和。`last_watered` 照常刷新、管道照常变粗、内容可追加
+——这些本来就是独立路径。
+
+## 条目 25：点亮计数与衰减时钟解耦
+
+`lit_count` 原来在 `increment_ball_size` 里 +1，意味着只有**被强化**的球才计数。
+条目 25 要的是「被水流到达过多少次」，包括没被强化的。
+
+- 新增 `StorageTx::increment_lit_count(id, cap)`：只动 lit_count，
+  不碰 `last_watered` / size / S
+- `increment_ball_size` 里的 +1 去掉
+- `settle` 对所有 `lit_balls` 统一计数（强化球也走这条，不重复）
+- `lit_count_cap` 默认 1000，避免长期运行后数值无意义膨胀
+
+如果点亮就刷新 `last_watered`，经常被路过但从未被真正激活的球会「永葆青春」，
+衰减机制失效——这正是条目 25 要防的。
 
 ## 测试
 
 | 测试 | 断言 |
 |:--|:--|
-| `co_activation_links_injected_and_supplemented_balls` | 两个球都补充且都注入 → 一条边，w=0.1，来源 CoActivation |
-| `similarity_sweep_links_orphans_once` | 余弦 0.92 的孤岛补一条边 w≈0.276；第二轮 created=0、thickened=0 |
+| `stability_effective_decays_with_idle_time` | 365 天 idle、S_decay=365 → 衰减到 1/e |
+| `size_effective_uses_decayed_stability` | S 衰减后 size 更小 |
+| `settle_decays_stability_before_growth` | 衰减物化写回，增长发生在衰减值之上 |
+| `saturated_ball_still_evolves_other_state` | size 不超上限，但 S 继续增长、管道继续变粗 |
+| `lit_count_does_not_touch_decay_clock` | 只被到达的球 lit_count+1，last_watered/size/S 全不变 |
 
-`cargo test --workspace --all-features`：258 通过 / 0 失败
+## 顺带
+
+`archive_sweep_archives_only_idle_and_decayed` 的强壮球 S 从 30 提到 100——
+S 衰减生效后，S=30 的球 100 天不注水确实该归档，测试前提变了。
+
+`cargo test --workspace --all-features`：263 通过 / 0 失败
 clippy 0 警告

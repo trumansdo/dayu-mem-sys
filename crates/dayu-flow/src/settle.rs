@@ -170,6 +170,8 @@ impl SettleEngine {
         let co_activated_pipes = self
             .link_co_activated(storage, &mut *tx, lit_balls, &injection_blocks, sub)
             .await?;
+        // 条目 25：所有被点亮的球计一次「被到达」，包括没被强化的
+        self.record_lit_counts(&mut *tx, lit_balls).await?;
         tx.commit().await?;
 
         let total_tokens: usize = injection_blocks.iter().map(|b| b.token_count).sum();
@@ -351,6 +353,24 @@ impl SettleEngine {
         }
     }
 
+    /// 条目 25：点亮计数 —— 所有被到达的球 +1（封顶），不刷新 `last_watered`
+    ///
+    /// 放在强化之后：被强化的球已经在 `increment_ball_size` 里改过 size，
+    /// 这里只补计数，读的是本事务里的最新状态。
+    async fn record_lit_counts(
+        &self,
+        tx: &mut dyn StorageTx,
+        lit_balls: &[LitBall],
+    ) -> Result<usize, SettleError> {
+        let cap = self.config.lit_count_cap;
+        let mut counted = 0;
+        for lit in lit_balls {
+            tx.increment_lit_count(lit.ball_id, cap).await?;
+            counted += 1;
+        }
+        Ok(counted)
+    }
+
     /// 条目 35②：共激活建边（默认关闭）
     ///
     /// 同一次激活里，两个球**都产生补充**且**都进了注入 Top-K**，说明它们
@@ -440,7 +460,7 @@ impl SettleEngine {
             // 若把资格也交给 `sim × 折扣`，深度 4/5 的球在
             // `strengthen_eligibility_threshold(0.7) > min_discount(0.5)` 时永远过不了线。
             let tier = self.tier_of(semantic_sim);
-            let delta = match tier {
+            let raw_delta = match tier {
                 BallTier::Strengthened => {
                     self.config.base_reinforcement
                         * r.path_relevance
@@ -456,16 +476,21 @@ impl SettleEngine {
 
             // 饱和增长：越接近上限，同样多的水留下的痕迹越少（docs/03 §2.4）。
             // 用“剩余空间比例^gamma”缩放，gamma=1 为线性递减，gamma→0 退化为无饱和。
-            let delta = match ball_map.get(&lit.ball_id) {
+            // 注意：**只有 size 乘 room**。条目 15——球饱和不等于强化次数饱和，
+            // S 仍要按原始强化量增长，否则到顶的球会「停止变牢固」，
+            // 之后一旦衰减下来就再也回不去。
+            let size_delta = match ball_map.get(&lit.ball_id) {
                 Some(ball) => {
                     let room =
-                        (1.0 - ball.size_effective(now) / ball.ball_size_ceiling.max(1e-9)).max(0.0);
-                    delta * room.powf(gamma)
+                        (1.0 - ball.size_effective(now, self.config.ball_stability_decay_days)
+                            / ball.ball_size_ceiling.max(1e-9))
+                        .max(0.0);
+                    raw_delta * room.powf(gamma)
                 }
-                None => delta,
+                None => raw_delta,
             };
 
-            if delta >= self.config.min_reinforcement_threshold {
+            if raw_delta >= self.config.min_reinforcement_threshold {
                 if tracing::enabled!(tracing::Level::DEBUG) {
                     tracing::debug!(
                         ball_id = lit.ball_id.0,
@@ -473,11 +498,18 @@ impl SettleEngine {
                         semantic_sim,
                         path_relevance = r.path_relevance,
                         depth = lit.depth,
-                        delta,
+                        delta = size_delta,
+                        raw_delta,
                         "球结算"
                     );
                 }
-                tx.increment_ball_size(lit.ball_id, delta, now).await?;
+                tx.increment_ball_size(
+                    lit.ball_id,
+                    size_delta,
+                    now,
+                    self.config.ball_stability_decay_days,
+                )
+                .await?;
                 // 稳定度增长：只有**真正被想起**（强化球）才让记忆更牢固。
                 // 印象球 / 路过球拿最低强化值，但不动 S——否则“没想起来”也会留下痕迹。
                 // 饱和增长 + delta 驱动，已隐含“间隔效应”——连续强化时 delta 递减，
@@ -485,10 +517,14 @@ impl SettleEngine {
                 if matches!(tier, BallTier::Strengthened)
                     && let Some(ball) = ball_map.get(&lit.ball_id)
                 {
-                    let new_s = grow_stability(ball.ball_stability, delta, &self.config);
-                    if new_s > ball.ball_stability {
-                        tx.update_ball_stability(lit.ball_id, new_s).await?;
-                    }
+                    // 条目 12：先按 idle 时间衰减 S，再增长——否则长期不活动的球
+                    // 用历史峰值 S 继续增长，「记忆淡化」对 S 完全失效。
+                    let s_now = ball.stability_effective(now, self.config.ball_stability_decay_days);
+                    // 用 raw_delta：饱和后 size 停涨，但强化次数仍在累积（条目 15）
+                    let new_s = grow_stability(s_now, raw_delta, &self.config);
+                    // 无条件写回：衰减必须物化，否则 S_stored 永远停在历史峰值，
+                    // 「记忆淡化」对 S 失效。长时间 idle 时 new_s < S_stored 是正确的。
+                    tx.update_ball_stability(lit.ball_id, new_s).await?;
                 }
                 match tier {
                     BallTier::Strengthened => strengthened += 1,
@@ -499,7 +535,7 @@ impl SettleEngine {
                 tracing::debug!(
                     ball_id = lit.ball_id.0,
                     tier = tier.as_str(),
-                    delta,
+                    raw_delta,
                     threshold = self.config.min_reinforcement_threshold,
                     "增量低于阈值，跳过强化"
                 );
@@ -604,7 +640,9 @@ impl SettleEngine {
                 let size_ratio = ball_map
                     .get(&id)
                     .map(|ball| {
-                        (ball.size_effective(now) / ball.ball_size_ceiling.max(1e-9)).clamp(0.0, 1.0)
+                        (ball.size_effective(now, self.config.ball_stability_decay_days)
+                            / ball.ball_size_ceiling.max(1e-9))
+                        .clamp(0.0, 1.0)
                     })
                     .unwrap_or(0.0);
                 let score = sim.max(0.0).powf(a) * size_ratio.powf(b);
@@ -774,6 +812,149 @@ mod tests {
     use proptest::prelude::*;
     use dayu_storage::testing::{seed, temp_store};
     use dayu_testkit::*;
+
+    /// 条目 15：饱和后**只有 size 停止增长**，其余状态照常演化
+    #[tokio::test]
+    async fn saturated_ball_still_evolves_other_state() {
+        let store = temp_store();
+        let unit = vec![1.0f32; 512];
+        let mut full = sample_ball(0, 10.0, unit.clone());
+        full.ball_stored_size = full.ball_size_ceiling; // 已到顶
+        // 刚注过水：保证 size_effective 仍在顶，测的是「饱和后不再增长」而不是衰减
+        full.last_watered = chrono::Utc::now();
+        let s_before = full.ball_stability;
+        let watered_before = full.last_watered;
+
+        seed(
+            &store,
+            vec![full, sample_ball(1, 1.0, unit.clone())],
+            vec![sample_pipe(0, 0, 1, 0.5)],
+        )
+        .await;
+
+        let engine = SettleEngine::new(sample_config());
+        let sub = store
+            .load_subgraph(&[BallId(0), BallId(1)], 1)
+            .await
+            .unwrap();
+        let lit = vec![
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 0.5,
+                supplement: 0.2,
+                depth: 1,
+                via_pipe: Some(PipeId(0)),
+            },
+        ];
+        engine
+            .settle(&store, &lit, &sub, &[&unit], &[])
+            .await
+            .unwrap();
+
+        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        assert_eq!(
+            after.ball_stored_size, after.ball_size_ceiling,
+            "饱和后 size 不该超过上限"
+        );
+        assert!(
+            after.last_watered >= watered_before,
+            "「我刚想起过它」必须记录，否则会被误判为久未注水而归档"
+        );
+        assert!(
+            after.ball_stability > s_before,
+            "强化次数仍在累积，S 应继续增长：{s_before} → {}",
+            after.ball_stability
+        );
+
+        let pipes = store.list_pipes().await.unwrap();
+        assert!(
+            pipes[0].pipe_base_thickness > 0.5,
+            "球饱和不等于关联饱和，管道照常变粗"
+        );
+    }
+
+    /// 条目 25：点亮只计次数——不刷新 `last_watered`、不改 size 与 S
+    #[tokio::test]
+    async fn lit_count_does_not_touch_decay_clock() {
+        let store = temp_store();
+        // 维度与 query 不匹配 → 相关性无法计算 → 跳过强化，只留下「被到达」的痕迹
+        let mut far = sample_ball(0, 5.0, vec![0.0f32; 512]);
+        let watered_at = chrono::Utc::now() - chrono::Duration::days(30);
+        far.last_watered = watered_at;
+        let size_before = far.ball_stored_size;
+        let s_before = far.ball_stability;
+        seed(&store, vec![far], vec![]).await;
+
+        let engine = SettleEngine::new(sample_config());
+        let sub = store.load_subgraph(&[BallId(0)], 0).await.unwrap();
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 0.1,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
+        let query = vec![1.0f32; 3];
+        engine
+            .settle(&store, &lit, &sub, &[&query], &[])
+            .await
+            .unwrap();
+
+        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        assert_eq!(after.lit_count, 1, "被点亮就要计数");
+        assert_eq!(
+            after.last_watered, watered_at,
+            "被路过不等于被强化，衰减计时不能刷新"
+        );
+        assert_eq!(after.ball_stored_size, size_before, "未达标球不该变大");
+        assert_eq!(after.ball_stability, s_before, "未达标球 S 不该变");
+    }
+
+    /// 条目 12：结算时先按 idle 衰减 S，再在衰减值上增长，并物化写回
+    #[tokio::test]
+    async fn settle_decays_stability_before_growth() {
+        let store = temp_store();
+        let unit = vec![1.0f32; 512];
+        let mut b = sample_ball(0, 5.0, unit.clone());
+        // S_max 默认 30，用 30 才能看出「衰减后仍在 S_max 之下增长」
+        b.ball_stability = 30.0;
+        b.last_watered = chrono::Utc::now() - chrono::Duration::days(365);
+        seed(&store, vec![b], vec![]).await;
+
+        let engine = SettleEngine::new(sample_config());
+        let sub = store.load_subgraph(&[BallId(0)], 0).await.unwrap();
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 1.0,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
+        engine
+            .settle(&store, &lit, &sub, &[&unit], &[])
+            .await
+            .unwrap();
+
+        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        let decayed = 30.0 * (-1.0f64).exp(); // ≈ 11.04
+        assert!(
+            after.ball_stability < 30.0,
+            "衰减必须物化写回，实际 {}",
+            after.ball_stability
+        );
+        assert!(
+            after.ball_stability > decayed,
+            "增长必须发生在衰减值之上：{} 应 > {decayed:.1}",
+            after.ball_stability
+        );
+    }
 
     /// 条目 35②：共激活建边 —— 都产生补充且都进注入 Top-K 才建边
     #[tokio::test]

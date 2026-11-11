@@ -414,6 +414,7 @@ impl StorageTx for TriviumTx {
         id: BallId,
         delta: f64,
         now: chrono::DateTime<chrono::Utc>,
+        s_decay_days: f64,
     ) -> Result<(), StorageError> {
         let ball = self
             .dirty_balls
@@ -429,13 +430,33 @@ impl StorageTx for TriviumTx {
             .ok_or(StorageError::BallNotFound(id))?;
 
         // 物化：先按衰减折到“现在”，再加增量
-        let effective = ball.size_effective(now);
+        let effective = ball.size_effective(now, s_decay_days);
         let mut updated = ball;
         updated.ball_stored_size = (effective + delta).clamp(0.0, updated.ball_size_ceiling);
         updated.last_watered = now;
-        // 被注水即计一次点亮：`lit_count` 是「这条记忆被想起过多少次」，
-        // 稳定性增长与归档判定都依赖它，漏记会让 S 永远停在初始值。
-        updated.lit_count = updated.lit_count.saturating_add(1);
+        self.dirty_balls.insert(id, updated);
+        Ok(())
+    }
+
+    async fn increment_lit_count(&mut self, id: BallId, cap: usize) -> Result<(), StorageError> {
+        // 先看本事务已改过的球，再回落到库——避免覆盖本事务里的其它修改
+        let ball = self
+            .dirty_balls
+            .get(&id)
+            .cloned()
+            .or_else(|| {
+                self.db
+                    .lock()
+                    .ok()
+                    .and_then(|db| db.get(to_node(id)).ok().flatten())
+                    .and_then(|v| payload_to_ball(v.vector, v.payload))
+            })
+            .ok_or(StorageError::BallNotFound(id))?;
+
+        let mut updated = ball;
+        // 只动 lit_count：不碰 last_watered / size / S。
+        // 条目 25——被路过不等于被强化，刷新 last_watered 会让衰减机制失效。
+        updated.lit_count = updated.lit_count.saturating_add(1).min(cap.max(1) as u64);
         self.dirty_balls.insert(id, updated);
         Ok(())
     }
@@ -745,7 +766,7 @@ mod tests {
         tx.commit().await.unwrap();
 
         let mut tx = store.begin_transaction().await.unwrap();
-        tx.increment_ball_size(BallId(1), 2.0, chrono::Utc::now())
+        tx.increment_ball_size(BallId(1), 2.0, chrono::Utc::now(), 0.0)
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -764,7 +785,7 @@ mod tests {
         tx.commit().await.unwrap();
 
         let mut tx = store.begin_transaction().await.unwrap();
-        tx.increment_ball_size(BallId(1), 10.0, chrono::Utc::now())
+        tx.increment_ball_size(BallId(1), 10.0, chrono::Utc::now(), 0.0)
             .await
             .unwrap();
         tx.commit().await.unwrap();

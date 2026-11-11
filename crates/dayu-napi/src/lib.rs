@@ -212,7 +212,7 @@ fn to_ball_dto(b: &Ball) -> BallDto {
     BallDto {
         id: b.id.0 as u32,
         size: b.ball_stored_size,
-        size_effective: b.size_effective(now),
+        size_effective: b.size_effective(now, 365.0),
         stability: b.ball_stability,
         status: b.status.as_str().to_string(),
         text,
