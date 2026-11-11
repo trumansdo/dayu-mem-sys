@@ -460,7 +460,9 @@ cargo clippy --workspace --all-targets    0 警告
 reembed 8（ID 保留、dry_run、已正确维度跳过、管道两端存活才复制、
 deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
-### 18.6 已知未做
+### 18.6 待处理清单
 
-- `reembed` 的进度输出：几万球时只有最后一行汇总，看不到中间进度
-- 冷层容量上限（`cold_content_max_gb`）：阶段 16 遗留，与本次无关
+| # | 项 | 说明 | 状态 |
+|:--|:--|:--|:--|
+| P-1 | `reembed` 进度条 | 几万球时只有最后一行汇总，看不到中间进度。方案：`indicatif`（新增依赖）或每 1000 球打一行日志（无依赖）。后者够用，优先 | ⬜ 待做 |
+| P-2 | 冷层容量上限 `cold_content_max_gb` | 阶段 16 遗留，与本次无关 | ⬜ 待做 |
