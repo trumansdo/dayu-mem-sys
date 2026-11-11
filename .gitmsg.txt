@@ -1,0 +1,68 @@
+feat(storage): 库元数据 + 嵌入模型指纹，堵住「同维度不同模型」的静默错误
+
+## 问题
+
+TriviumDB 的维度是库文件级的（`Database::open(path, dim)` 时确定），
+所以 512 → 1024 会报 `DimensionMismatch`。但有一类它拦不住：
+
+    pizza-embed-zh-small  → 512 维
+    bge-small-zh-v1.5     → 512 维
+
+维度一样、向量空间毫无关系。混用算出的余弦「看起来正常、语义全错」，
+而且没有任何报错。归一化方式同理：同一模型 L2 归一化前后是两个空间。
+
+## 元数据
+
+库旁边存 `{db}.meta.json`：
+
+    { schema, model_id, dim, normalized, fingerprint, created_at }
+    fingerprint = sha256(model_id|dim|normalized)
+
+三条设计约束：
+
+1. **不进文件名**：切模型要改名会让配置/CLI/测试全跟着变；模型文件被
+   悄悄替换时文件名还写着旧指纹，比不写更误导。
+2. **不自动推断**：算模型文件哈希会因量化版本（fp32/fp16/int8）和重新
+   下载误报，且要读 GB 级文件。model_id 必须显式配置——猜错比不猜更糟。
+3. **与库同目录**：库与 meta 是一个存储单元，复制/移动/打包必须一起走。
+
+## B 方案：有数据无 meta 必须显式认领
+
+最初对 `Missing` 是宽容的（直接补写当前配置的指纹）。这有个致命后果：
+一个用 pizza 建的库被复制到别处丢了 meta，用 bge-small 打开时维度都是
+512、校验通过、meta 被补写成 bge 的指纹，之后所有检索都是错的且查不出
+原因。
+
+改成两档：
+
+- 空库无 meta → 首次创建，写 meta（无污染风险）
+- 有数据无 meta → 拒绝，提示 `dayu meta adopt --model-id <id>`
+
+人必须声明「我知道这个库是哪个模型建的」，这是唯一可靠的信号。
+
+## 删除旧库
+
+`reembed` 迁移成功后删掉旧库全部文件（用户明确要求不保留）。删除放在
+校验通过之后——不可逆操作必须是最后一步。`remove_store` 只删已知后缀
+（`.vec` / `.wal` / `.pld.*` / `.gver` / `.meta.json` / `.flush_ok` /
+`.lock`），不做通配，避免误伤 `.bak` 和同名兄弟库。
+
+## 统一入口
+
+`dayu_core::store::open_store` 是唯一应该用来开库的地方，CLI 三个 sweep
+命令、serve 的 namespace 打开、napi 的 init 全部改走它。绕过它就绕过
+指纹校验。
+
+## 顺带
+
+- `MetaError` 用具名类型而非 String——String 不实现 std::error::Error，
+  CLI 的 `?` 转不了 anyhow
+- `meta_path` 用 `PathBuf::set_file_name` 而非字符串拼接，处理尾斜杠和
+  Windows 反斜杠
+- Config 新增 `embedding_model_id`（空 = 不启用校验）与 `embedding_normalized`
+
+## 数字
+
+349 通过 / 0 失败 / 19 忽略，clippy 0 警告。
+新增测试 12 个：meta 8 + store 5（含 sha256 标准向量、路径边界、
+同维度换模型被拒、空库自动写、有数据拒绝）。

@@ -149,6 +149,21 @@ pub struct Config {
     /// - `None`（默认）：以模型实际输出维度为准，不校验（推荐）
     /// - `Some(n)`：锁定维度，后端不匹配时报错
     pub embedding_dim: Option<usize>,
+    /// 嵌入模型的规范化标识（`docs/02` 条目 6.8）
+    ///
+    /// 用于给库文件写「这个库的向量是谁算的」的指纹。**必须显式配置，
+    /// 程序不推断**——算模型文件哈希会因量化版本、重新下载而误报。
+    ///
+    /// 空字符串 = 不启用指纹校验（测试、纯向量库场景）。生产环境应填
+    /// 完整标识，如 `infinilabs/pizza-embed-zh-small-v1`。
+    ///
+    /// 为什么需要它：`pizza-embed-zh-small` 与 `bge-small-zh-v1.5` 都是
+    /// 512 维，维度校验拦不住，混用算出的余弦「看起来正常、语义全错」。
+    pub embedding_model_id: String,
+    /// 嵌入输出是否做了 L2 归一化
+    ///
+    /// 同一模型归一化前后是两个不同的向量空间，所以它也是指纹的一部分。
+    pub embedding_normalized: bool,
     /// 嵌入模型路径（ONNX 文件，`onnx` 后端用）
     pub embedding_model_path: String,
     /// 嵌入分词器路径（tokenizer.json，`onnx` 后端用）
@@ -543,6 +558,8 @@ impl Default for Config {
             injection_mode: InjectionMode::Token,
             embedding_backend: "onnx".to_string(),
             embedding_dim: None,
+            embedding_model_id: String::new(),
+            embedding_normalized: true,
             embedding_model_path: String::new(),
             embedding_tokenizer_path: String::new(),
             embedding_api_base: String::new(),

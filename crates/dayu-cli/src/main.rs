@@ -145,14 +145,44 @@ enum Commands {
     /// # 输出
     ///
     /// `total / skipped / reembedded / failed`
+    /// 库元数据操作（嵌入模型指纹）
+    Meta {
+        #[command(subcommand)]
+        action: MetaAction,
+    },
     Reembed {
-        /// 只统计不写回
+        /// 只统计不写回（新库不会被创建）
         #[arg(long)]
         dry_run: bool,
-        /// 每次处理最大球数（0 = 不限）
+        /// 最多迁移多少个球（0 = 不限）
         #[arg(long, default_value = "0")]
         max_balls: usize,
+        /// 新库路径。省略时生成 `{store}.reembed-{时间戳}`
+        #[arg(long)]
+        to: Option<String>,
     },
+}
+
+/// 库元数据子命令
+#[derive(Subcommand)]
+enum MetaAction {
+    /// 为一个有数据但没有元数据的库认领模型
+    ///
+    /// 只有在**确认这个库是哪个模型建的**之后才该用。用错模型会让之后
+    /// 所有检索静默出错——这也是为什么程序不自动认领。
+    Adopt {
+        /// 模型标识，如 `infinilabs/pizza-embed-zh-small-v1`
+        #[arg(long)]
+        model_id: String,
+        /// 覆盖维度（默认从库里探测）
+        #[arg(long)]
+        dim: Option<usize>,
+        /// 声明这个模型没有做 L2 归一化
+        #[arg(long)]
+        no_normalize: bool,
+    },
+    /// 查看库的元数据
+    Show,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -208,10 +238,15 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let core = dayu_core::DayuCore::new(std::sync::Arc::new(config), backend)?;
-            let store = dayu_storage::TriviumStorage::new(
-                cli.store.to_str().ok_or_else(|| anyhow::anyhow!("非法存储路径"))?,
-            )?;
+            let store_path = cli
+                .store
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
+            let config = std::sync::Arc::new(config);
+            // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
+            // 用后端实际维度，而不是配置里的期望值
+            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.merge_sweep(&store))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -264,10 +299,15 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let core = dayu_core::DayuCore::new(std::sync::Arc::new(config), backend)?;
-            let store = dayu_storage::TriviumStorage::new(
-                cli.store.to_str().ok_or_else(|| anyhow::anyhow!("非法存储路径"))?,
-            )?;
+            let store_path = cli
+                .store
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
+            let config = std::sync::Arc::new(config);
+            // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
+            // 用后端实际维度，而不是配置里的期望值
+            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.split_sweep(&store, None))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -294,10 +334,15 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let core = dayu_core::DayuCore::new(std::sync::Arc::new(config), backend)?;
-            let store = dayu_storage::TriviumStorage::new(
-                cli.store.to_str().ok_or_else(|| anyhow::anyhow!("非法存储路径"))?,
-            )?;
+            let store_path = cli
+                .store
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
+            let config = std::sync::Arc::new(config);
+            // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
+            // 用后端实际维度，而不是配置里的期望值
+            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let core = dayu_core::DayuCore::new(config, backend)?;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
@@ -331,16 +376,154 @@ fn main() -> anyhow::Result<()> {
             };
             println!("{out}");
         }
-        Commands::Reembed { dry_run, max_balls } => {
-            // TODO(reembed)：方案见上方 Commands::Reembed 文档注释
-            //   1. config → OrtEmbeddingBackend::load（维度自动检测）
-            //   2. TriviumStorage::open(store) → 遍历 Active 球（max_balls 限流，0 = 不限）
-            //   3. ball.embedding.len() == backend.dimension() → skipped
-            //   4. 否则 content_list 顺序拼接文本 → embed → 替换 embedding
-            //   5. dry_run 时只累加计数；否则单事务批量 upsert_ball 提交
-            //   6. 输出 total / skipped / reembedded / failed
-            println!("[reembed] dry_run={dry_run} max_balls={max_balls}");
-            println!("状态：骨架就位，等待 TriviumDB 存储接入后实现");
+        Commands::Meta { action } => {
+            let path = cli
+                .store
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?
+                .to_string();
+            match action {
+                MetaAction::Show => match dayu_storage::meta::read_meta(&path)? {
+                    Some(meta) => {
+                        println!("{}", serde_json::to_string_pretty(&meta)?);
+                    }
+                    None => println!("[meta] {path} 没有元数据文件"),
+                },
+                MetaAction::Adopt {
+                    model_id,
+                    dim,
+                    no_normalize,
+                } => {
+                    if dayu_storage::meta::read_meta(&path)?.is_some() {
+                        anyhow::bail!("{path} 已有元数据，若要换模型请用 reembed");
+                    }
+                    let dim = match dim {
+                        Some(d) => d,
+                        None => dayu_storage::TriviumStorage::probe_dimension(&path)?
+                            .ok_or_else(|| anyhow::anyhow!("库不存在：{path}"))?,
+                    };
+                    let meta = dayu_storage::meta::StoreMeta::new(model_id, dim, !no_normalize);
+                    dayu_storage::meta::write_meta(&path, &meta)?;
+                    println!(
+                        "[meta] 已认领：{}（{} 维，normalized={}）",
+                        meta.model_id, meta.dim, meta.normalized
+                    );
+                    println!("[meta] 指纹：{}", meta.fingerprint);
+                }
+            }
+        }
+        Commands::Reembed {
+            dry_run,
+            max_balls,
+            to,
+        } => {
+            let config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
+                .snapshot())
+                .clone();
+            let old_path = cli
+                .store
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?
+                .to_string();
+
+            // 条目 6.8：先探测旧库维度。TriviumDB 的维度不可变，用错维度打不开。
+            let old_dim = dayu_storage::TriviumStorage::probe_dimension(&old_path)?
+                .ok_or_else(|| anyhow::anyhow!("旧库不存在：{old_path}"))?;
+
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let backend = rt
+                .block_on(dayu_core::load_embedding_backend(&config))
+                .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
+            let new_dim = dayu_domain::traits::EmbeddingBackend::dimension(backend.as_ref());
+
+            println!("[reembed] old={old_path} dim={old_dim} → new_dim={new_dim}");
+            if old_dim == new_dim {
+                println!("[reembed] 维度一致，无需迁移。");
+                return Ok(());
+            }
+
+            let new_path = to.unwrap_or_else(|| {
+                format!(
+                    "{old_path}.reembed-{}",
+                    chrono::Utc::now().format("%Y%m%dT%H%M%S")
+                )
+            });
+            if new_path == old_path {
+                anyhow::bail!("新库路径不能与旧库相同");
+            }
+            if std::path::Path::new(&new_path).exists() {
+                anyhow::bail!("新库路径已存在，请先清理：{new_path}");
+            }
+
+            let old = dayu_storage::TriviumStorage::with_dim(&old_path, old_dim)?;
+            // 新库直接写上新模型的元数据：迁移本身就是「换模型」，
+            // 新库的指纹必须是新的，否则下次打开又要迁移一次
+            let new_meta = dayu_core::store::expected_meta(&config, new_dim);
+            let new = dayu_storage::TriviumStorage::open_checked(
+                &new_path,
+                new_dim,
+                new_meta.as_ref(),
+            )?;
+
+            let report = rt
+                .block_on(dayu_core::reembed::reembed_all(
+                    &old,
+                    &new,
+                    backend.as_ref(),
+                    dry_run,
+                    max_balls,
+                ))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+            println!(
+                "[reembed] total={} skipped={} reembedded={} failed={}",
+                report.total, report.skipped, report.reembedded, report.failed
+            );
+            println!(
+                "[reembed] pipes copied={} dropped={}  logs={}",
+                report.pipes_copied, report.pipes_dropped, report.logs_copied
+            );
+
+            if dry_run {
+                println!("[reembed] dry_run：未写入任何数据");
+                return Ok(());
+            }
+
+            // 迁移完立刻自检：逐球比对保留字段
+            let check = rt
+                .block_on(dayu_core::reembed::verify(&old, &new))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            if check.is_ok() {
+                println!(
+                    "[reembed] 校验通过：{} 球 / {} 管道，逐球字段一致",
+                    check.new_balls, check.new_pipes
+                );
+                // 校验通过才删旧库：删除不可逆，必须放在最后一步
+                drop(old);
+                drop(new);
+                let removed = dayu_storage::meta::remove_store(&old_path)?;
+                println!("[reembed] 已删除旧库 {} 个文件：", removed.len());
+                for p in &removed {
+                    println!("  - {}", p.display());
+                }
+                println!("[reembed] 新库：{new_path}");
+                println!("[reembed] 请把配置里的存储路径改为新库");
+            } else {
+                println!(
+                    "[reembed] 校验不通过：旧 {} 球 / 新 {} 球，旧 {} 管 / 新 {} 管，不一致 {} 处",
+                    check.old_balls,
+                    check.new_balls,
+                    check.old_pipes,
+                    check.new_pipes,
+                    check.mismatches.len()
+                );
+                for (id, why) in check.mismatches.iter().take(10) {
+                    println!("  - {:?}: {why}", id);
+                }
+                anyhow::bail!("迁移结果未通过校验，旧库未改动");
+            }
         }
     };
     Ok(())

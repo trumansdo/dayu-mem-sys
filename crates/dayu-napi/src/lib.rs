@@ -307,8 +307,8 @@ pub fn init(config_toml: String, db_path: Option<String>) -> napi::Result<()> {
 
     // 存储维度跟随后端实际维度：模型 512 就开 512 的库，
     // 库已存在且维度不同时由 TriviumDB 拒绝打开（防止混用两套向量）。
-    let dim = dcore.embedding_dimension();
-    let storage = TriviumStorage::with_dim(&path, dim)
+    // 统一入口：校验嵌入模型指纹（同维度不同模型会被拒绝）
+    let storage = dayu_core::store::open_store(&path, dcore.config(), dcore.embedding_backend())
         .map_err(|e| Error::new(Status::GenericFailure, format!("[STORAGE_OPEN] {e}")))?;
 
     let mut guard = CORE

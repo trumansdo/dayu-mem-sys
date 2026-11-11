@@ -228,13 +228,62 @@ pub struct TriviumStorage {
 }
 
 impl TriviumStorage {
-    /// 用默认维度（384）打开数据库
+    /// 用默认维度打开数据库
     pub fn new(path: &str) -> Result<Self, StorageError> {
         Self::with_dim(path, DEFAULT_DIM)
     }
 
+    /// 探测已有数据库的向量维度
+    ///
+    /// 换嵌入模型时（`docs/02` 条目 6.8「换嵌入模型需要显式迁移」）必须先知道
+    /// 旧库是多少维，否则 `with_dim` 直接用新维度打开会失败。
+    ///
+    /// 返回：
+    /// - `Ok(None)`：路径上还没有数据库（首次创建）
+    /// - `Ok(Some(d))`：已有库的维度
+    ///
+    /// 实现方式是「用默认维度试开，失败时读 `DimensionMismatch.expected`」——
+    /// TriviumDB 的主库没有可读的 manifest（只有 immutable artifact 有），
+    /// 而错误类型恰好带着库的真实维度。这个错误在 `open` 阶段产生，
+    /// 不会创建或修改任何文件。
+    pub fn probe_dimension(path: &str) -> Result<Option<usize>, StorageError> {
+        if !std::path::Path::new(path).exists() {
+            return Ok(None);
+        }
+        match Database::<f32>::open(path, DEFAULT_DIM) {
+            Ok(db) => {
+                let dim = db.dim();
+                // 显式 drop 释放文件锁：调用方通常紧接着要用真实维度重新打开
+                drop(db);
+                Ok(Some(dim))
+            }
+            Err(triviumdb::TriviumError::DimensionMismatch { expected, .. }) => Ok(Some(expected)),
+            Err(e) => Err(StorageError::Io(format!("[TRIVIUM_PROBE] {e}"))),
+        }
+    }
+
     /// 用指定维度打开数据库（维度一旦创建不可更改）
+    ///
+    /// 不校验嵌入模型指纹。要校验请用 [`Self::open_checked`]。
     pub fn with_dim(path: &str, dim: usize) -> Result<Self, StorageError> {
+        Self::open_checked(path, dim, None)
+    }
+
+    /// 打开数据库并校验嵌入模型指纹（`docs/02` 条目 6.8）
+    ///
+    /// `expected = None` 时跳过校验（测试、只读工具、`probe_dimension` 用）。
+    ///
+    /// 三档行为：
+    /// - **无 meta**（旧库）：按维度校验，通过则补写 meta——迁移期宽容，
+    ///   否则所有已有库都要手工加 meta 才能启动
+    /// - **指纹一致**：正常打开
+    /// - **指纹不符**：拒绝。维度可能相同（pizza 512 vs bge-small 512），
+    ///   这种混用算出的余弦「看起来正常、语义全错」，必须拦在打开阶段
+    pub fn open_checked(
+        path: &str,
+        dim: usize,
+        expected: Option<&crate::meta::StoreMeta>,
+    ) -> Result<Self, StorageError> {
         let db = Database::<f32>::open(path, dim)
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_OPEN] {e}")))?;
 
@@ -242,6 +291,16 @@ impl TriviumStorage {
         let ids = db
             .all_node_ids()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_SCAN] {e}")))?;
+
+        // 元数据校验放在扫描之后：需要知道「库里有没有数据」才能区分
+        // 「首次创建」与「来源不明的旧库」
+        if let Some(meta) = expected
+            && let Err(e) = Self::check_meta_or_fail(path, dim, meta, !ids.is_empty())
+        {
+            // 显式 drop 释放文件锁，否则调用方拿不到这个库
+            drop(db);
+            return Err(e);
+        }
         // NodeId = BallId + 1，故下一个 BallId = max NodeId
         let max_node = ids.iter().copied().max().unwrap_or(0);
         let mut max_pipe = 0u64;
@@ -266,6 +325,42 @@ impl TriviumStorage {
             graph_version: Arc::new(AtomicU64::new(load_graph_version(path))),
             version_path: Arc::new(std::path::PathBuf::from(format!("{path}.gver"))),
         })
+    }
+
+    /// 指纹校验 + 旧库补写
+    ///
+    /// 维度不一致优先报维度错：那个错误信息更具体（告诉调用方实际多少维），
+    /// 而且 `probe_dimension` 就是靠它工作的。
+    fn check_meta_or_fail(
+        path: &str,
+        _dim: usize,
+        expected: &crate::meta::StoreMeta,
+        has_data: bool,
+    ) -> Result<(), StorageError> {
+        use crate::meta::{self, MetaCheck};
+
+        match meta::check_meta(path, expected, has_data)
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))?
+        {
+            MetaCheck::Match => Ok(()),
+            // 空库：首次创建，写 meta 没有污染风险
+            MetaCheck::Missing => {
+                meta::write_meta(path, expected)
+                    .map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))?;
+                tracing::info!(path, model = %expected.model_id, "新库已写入嵌入模型元数据");
+                Ok(())
+            }
+            // 有数据但没 meta：来源不明。静默接管会让「用别的模型建的库」
+            // 被当前模型认领，之后所有检索都是错的且查不出原因。
+            MetaCheck::MissingButNotEmpty => Err(StorageError::Io(format!(
+                "[TRIVIUM_META] 库里有数据但没有元数据，无法确认它是哪个嵌入模型建的：                 {path}
+                 确认是同一模型后执行：dayu meta adopt --store {path} --model-id <模型标识>
+                 换了模型请迁移：dayu reembed --store {path} --to <新库路径>"
+            ))),
+            MetaCheck::Mismatch { stored, current } => Err(StorageError::Io(format!(
+                "[TRIVIUM_META] 嵌入模型不匹配：库里是 {stored}，当前配置是 {current}。                 换模型必须迁移：dayu reembed --store {path} --to <新库路径>"
+            ))),
+        }
     }
 
     /// 向量维度

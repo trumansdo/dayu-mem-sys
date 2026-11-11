@@ -5,7 +5,9 @@
 //! - 暴露 recall / judge_turn / archive_turn / correct_memory / get_stats
 
 pub mod correction;
-pub mod split;
+pub mod reembed;
+pub mod split;
+pub mod store;
 mod merge;
 
 use dayu_domain::traits::*;
