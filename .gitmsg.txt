@@ -1,58 +1,18 @@
-feat(serve): dayu-serve 内置离线巩固定时调度
+docs(progress): 按实测重写进度与已知限制
 
-条目 165 说「离线巩固可 CLI 化」，这一版补上另一种部署形态：
-常驻进程自己按间隔跑，不依赖任何 agent 客户端活着。
+PROGRESS.md 停在 2026-11-07，三条「已知限制」全部过时：
 
-## 为什么不是「挂在 pi-agent / dsh 里」
+- 说 TriviumDB 是 JSON 文件过渡实现 → 早已换成真实 triviumdb
+- 说 ONNX 判别器 9 个编译错误 → 早已修好
+- 测试数 118 → 现在 342 个可枚举用例 / 323 实跑通过
 
-- 两个客户端同时开着时，谁跑？都跑就是双写
-- 用户关掉编辑器 = 巩固停止，记忆无限积压
-- 「离线巩固」这个说法本身就假定「有一个时刻没有用户在用」
+## 改动
 
-## 顺序固定，不能换
-
-```
-merge → split → similarity → archive
-```
-
-- merge 在前：合并会造出「内容混在一起」的球，正好是 split 要处理的
-- split 在 merge 后：先拆再合等于白拆
-- similarity 在 split 后：分裂出的新球是孤岛，需要补边
-- archive 最后：前面几步会改变 last_watered / size，归档判据要用最终值
-
-## 只在空闲时跑
-
-巩固会写库、让 `graph_version` 跳变，正在进行的 recall 结算会检测到并重算。
-所以 `Registry` 记 `last_request_at`（四个业务 handler 打点，health 不算——
-探针不是「有人用」），任务醒来先看 `idle_secs`。
-
-## 配置
-
-```toml
-[consolidation]
-enabled = false          # 默认关：评测时 namespace 数 = 样本数，遍历会把评测拖慢
-interval_secs = 3600
-idle_secs = 300          # 必须 < interval_secs
-max_namespaces_per_round = 8
-dry_run = false
-```
-
-校验：`interval_secs >= 60`（太频繁会让图剧烈变形）、`idle_secs < interval_secs`
-（否则每轮都因为「上一轮刚跑完」被判为不空闲）。
-
-## 一个刻意的限制
-
-`namespace_names()` 只返回**已经打开过**的 namespace。巩固不去主动创建——
-评测时有上百个还没用到的库，主动打开会让内存和文件锁全部占满。
-
-## 测试
-
-- `run_round_visits_open_namespaces`（两个 namespace 都处理、四步都不报错）
-- `run_round_truncates_to_limit`（上限 2 时处理 2 个、跳过 1 个）
-- `spawn_returns_none_when_disabled`
-- `touch_resets_idle`
-- `consolidation_section_parses_from_toml` / `consolidation_defaults_are_disabled`
-- `consolidation_idle_must_be_less_than_interval` / `consolidation_interval_floor_is_60s`
-
-cargo test --workspace --all-features：26 个 target 全绿
-cargo clippy --workspace --all-targets --all-features：0 警告
+- 头部：阶段 13 → 条目表 P0–P7 全绿 + §22 五项已接入
+- 新增 P8（测试分层补齐）/ P9（§22 收口）两节任务清单
+- 总体进度表补阶段 14/15/16 + 球合并 + 分裂配置化 + 巩固调度
+- 测试覆盖改成实测数字 + 五层分解表
+- **已知限制全部重写**：三条真实的（公开基准 A/B 做不了、巩固无增量游标、
+  rmw-utf8 两类有损）+ 两条待补的（内容级嵌入不落盘、冷层无容量上限）
+  + 一张「设计上刻意的取舍」表（不是缺陷，防止下次又被当成 bug 报）
+- 执行日志补 11-08 到 11-11 的 8 条

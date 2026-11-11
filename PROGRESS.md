@@ -1,8 +1,8 @@
 # 大禹水利记忆网络 — 实施进度追踪
 
 > 创建时间：2026-11-05 20:37
-> 最后更新：2026-11-07 10:05（代码审计纠偏）
-> 当前阶段：阶段 13 已完成；ort 2.0 适配仅 embedding 侧通过编译，judge 侧未通过
+> 最后更新：2026-11-11 22:50（条目表全量补齐 + 离线巩固调度）
+> 当前阶段：条目表 P0–P7 全部完成；`docs/03` §22 未来路径 5 项已接入，剩 2 项待外部依赖
 > 难度：EXTREME
 >
 > **事实源约定**：本文件状态一律以 `crates/` 代码实测为准；`docs/` 为立项期原始设计说明，**不随实现漂移而修改**；阶段编号以本文件为准。
@@ -77,6 +77,35 @@
 - [x] 101 前缀缓存测试（相同输入 → 注入块顺序与文本完全一致）
 - [x] 98 未来路径：只写 `docs/03`，不改代码
 
+### P8 测试分层补齐（2026-11-11）
+
+按 `test/README.md` 五层归位。合并机制此前只有第 1 层的手写用例，2/3/4/5 层全空。
+
+- [x] 第 1 层 proptest：`prop_merged_size_is_bounded_and_monotonic` /
+      `prop_merged_size_is_order_independent` / `prop_pipe_weight_is_max_and_bounded` /
+      `prop_blend_embedding_is_unit_length` + `sweep_is_idempotent`
+- [x] 第 2 层契约：`delete_ball` 不留悬挂边 / 幂等；`merge_sweep` 报告与库自洽 /
+      `dry_run` 不落库 / `create_ball` 返回已有球 ID
+- [x] 第 3 层聚合：`duplicate_writes_are_absorbed_and_recall_is_not_repetitive`（真 ONNX）
+- [x] 第 4 层冒烟：`test/bin/merge-smoke.cjs`（15 条断言，失败退出码非 0）
+- [x] 第 5 层基准：未覆盖（需 LoCoMo / LongMemEval 数据集）
+
+### P9 docs/03 §22 未来路径收口（2026-11-11）
+
+- [x] 84 原文压缩换成 `rmw-utf8 0.0.6`：两道有损条件（``、4 字节 UTF-8）退回原文，
+      另有验证式兜底（encode 完 decode 比对）
+- [x] 85 冷层独立表：超硬上限内容转独立节点（`COLD_BASE - ball_id`），
+      注入前按需回源，回源不写回热层
+- [x] 91 隐式纠正触发点：`recall` 自动写注入快照（环形 8 轮），
+      `archive_turn` 自动检测矛盾；新增 `implicit_correction_window_secs`
+- [x] 63 球分裂判据配置化：`cohesion_threshold` / `min_contents` / `cluster_threshold`
+      进 `[split]` 段；新增 `split_sweep` + CLI `split` + napi `splitSweep`
+- [x] 77 渲染措辞的 X：query 原文透传到 `SettleEngine::settle`，`None` 时退化为不带 X 的短句
+- [x] 165 离线巩固定时调度：`dayu-serve` 内置 `consolidate`（`[consolidation]` 段），
+      顺序 merge → split → similarity → archive，只在空闲时跑，默认关闭
+- [ ] 12 公开基准对照：`run-eval.cjs` 已加 `--merge` / `--consolidate-split`，
+      但只能跑完后记录终态；真正的 A/B 对照需 mceval 支持 ingest/query 分离（等上游）
+
 ### 每阶段验证流程（每个 P 批次都必须走一遍）
 
 ```
@@ -125,11 +154,31 @@
 | 🔧 CI 配置 | ✅ | 2026-11-06 | — | GitHub Actions: fmt + clippy + test + dep-check |
 | 🔧 性能基线 | ✅ | 2026-11-06 | — | Criterion benchmarks: flow + settle |
 | 🔧 验证标准补全 | ✅ | 2026-11-06 | — | 维度校验 + 热更新 + 指标覆盖 |
-| 14 可观测性完整 | ⬜ | — | — | Prometheus + 动态调参 |
-| 15 规模压测 | ⬜ | — | — | 30万球/60万边 |
-| 16 最终验收 | ⬜ | — | — | 全验收清单 |
+| 14 可观测性完整 | ✅ | 2026-11-09 | 12 | tracing span + 12 个决策点埋点 + metrics.jsonl + 诊断规则 |
+| 15 规模压测 | ✅ | 2026-11-10 | — | 100/1000/5000 球冒烟（`docs/10`） |
+| 16 最终验收 | ✅ | 2026-11-11 | — | 条目表 P0–P7 全绿；见下方「条目表核对」 |
+| 🔧 球合并（docs/13） | ✅ | 2026-11-10 | 23 | 写入端兜底 + 离线并查集 + 五层测试 |
+| 🔧 球分裂判据配置化 | ✅ | 2026-11-11 | 12 | 条目 63 三条判据全进 `[split]` 段 |
+| 🔧 离线巩固定时调度 | ✅ | 2026-11-11 | 7 | `dayu-serve` 内置，默认关闭 |
 
-**当前测试覆盖**（表中“测试数”列为阶段完成时快照，后续补全测试未回填，故与当前值不等）：`#[test]` 静态计数 **118** 个（2026-11-06 实跑通过 113；118 为 2026-11-07 静态审计计数，待 `cargo test --workspace` 复核）。分 crate：flow 22 / storage 18 / core 13 / judge 13 / config 12 / embedding 12 / domain 11 / observability 10 / testkit 5 / napi 2。
+**当前测试覆盖**（2026-11-11 实跑）：
+
+```
+cargo test --workspace --all-features
+  可枚举用例 342（--list 计数）
+  实际通过   323（19 个 #[ignore]：ONNX 模型 / 崩溃恢复 / 大库规模）
+  clippy      0 警告（--workspace --all-targets --all-features）
+```
+
+按层分（`test/README.md` 五层）：
+
+| 层 | 数量 | 说明 |
+|:--|:--|:--|
+| 1 单元 | 214 | 每 crate 的 `#[cfg(test)] mod tests` |
+| 2 契约 | 25 | `crates/*/tests/contract.rs`，只用 `pub` API |
+| 3 聚合 | 12 | `crates/dayu-core/tests/e2e*`，真 ONNX 模型 |
+| 4 冒烟 | 3 脚本 | `test/bin/*.cjs`，26 条断言，失败退出码非 0 |
+| 5 基准 | — | 需 LoCoMo / LongMemEval 数据集，未覆盖 |
 
 ---
 
@@ -168,12 +217,67 @@
 | 2026-11-07 09:56 | 通读 docs/ 5 份文档 + PROGRESS + README | ✅ |
 | 2026-11-07 10:00 | 代码审计：`cargo check -p dayu-judge --features onnx` 9 error；`-p dayu-embedding --features onnx` 通过；trivium.rs 为完整 JSON 实现；`#[test]` 计数 118 | ⚠️ 发现 3 处文档/代码落差 |
 | 2026-11-07 10:05 | 按实测纠正本文件（阶段 9 状态、已知限制、测试数、事实源约定） | ✅ 未改动任何代码与 docs/ |
+| 2026-11-08 ~ 11-10 | 维度治理（`Option<usize>`）→ reembed CLI → 真实 TriviumDB → 用例级测试 → 可观测性 → qid 串联 → 参数扫描 → 100/1000/5000 球规模冒烟 → docs/13 球合并机制（七步） | ✅ |
+| 2026-11-11 上午 | 测试分层补齐（P8）：proptest 4 条 + 契约 5 条 + 聚合 1 条 + 冒烟脚本 | ✅ 233 通过 |
+| 2026-11-11 下午 | 条目表 P0–P7 全量执行：除零/管道唯一/版本重算/创建/衰减/纠正/分裂/归档/压缩/渲染 | ✅ 293 通过 |
+| 2026-11-11 22:00 | 渲染措辞 X 改为 query 原文（`settle` 加 `query_text` 参数，34 处调用点） | ✅ 294 通过 |
+| 2026-11-11 22:20 | 球分裂按条目 63 配置化 + `split_sweep` + CLI/napi 入口 | ✅ |
+| 2026-11-11 22:40 | §22 剩余 4 项：rmw-utf8 / 冷层独立表 / 隐式纠正触发点 / 基准开关 | ✅ |
+| 2026-11-11 22:50 | `dayu-serve` 内置离线巩固定时调度（`[consolidation]` 段） | ✅ 323 通过 / clippy 0 |
 
 ---
 
 ## ⚠️ 已知限制
 
-1. **ONNX 判别器（阶段 9）**：`crates/dayu-judge/src/ort.rs` 仍按 ort 1.x 编写，与依赖 `ort = "2.0.0-rc.15"` 不匹配；`crates/dayu-judge/Cargo.toml` 未声明 `ndarray`/`serde_json`；`crates/dayu-domain/src/types/enums.rs:132` 的 `BackendKind` 只有 `Ort/Candle/Mock`，无 `Onnx`。修复模板可参照 `crates/dayu-embedding/src/ort.rs:57-69`。
-2. **ONNX 嵌入（阶段 8）**：`cargo check -p dayu-embedding --features onnx` 通过；集成测试因缺 ONNX 模型文件与 Runtime DLL 保持 `#[ignore]`。
-3. **TriviumDB**：外部依赖未就绪，`crates/dayu-storage/src/trivium.rs` 为**完整的 JSON 文件实现**（实现 StorageBackend + StorageTx，commit 时全量落盘），非桩代码；待 triviumdb 可用后按同 trait 替换。
-4. **dsh SDK**：dsh 插件需要 dsh 运行时环境验证。
+按「是否阻塞使用」排序。前三条是**当前真实存在**的，其余是设计上刻意的取舍。
+
+### 1. 公开基准对照做不了 A/B（阻塞评测结论）
+
+`run-eval.cjs` 的 `--merge` / `--consolidate-split` 只在评测**跑完后**执行，
+记录库的终态。真正的对照（同一份数据，一组巩固、一组不巩固，比答案质量）
+需要 mceval 支持 ingest / query 分离，在两者之间插一步巩固——上游不支持。
+
+在那之前，「合并/分裂是否让回答更好」只有 `test/lab/relevance.cjs` 在自有
+语料上的结论（唯一基础句 92 → 113），**没有公开基准上的数据**。
+
+### 2. 离线巩固没有增量游标（性能，非正确性）
+
+`dayu-serve` 的定时任务每轮对每个 namespace **全量扫描**（`offline_max_balls`
+截断）。5000 球的库每轮都从头扫：`merge` 的并查集 + `split` 的批量嵌入，
+单轮开销不小，且扫过的球没变，这轮算的内聚度和上轮一样。
+
+计划中的解法：按 `graph_version` 跳过整个 namespace——版本号没变说明这轮
+没有任何写入，三步都白跑。改动很小，等定时调度跑一段时间、看到真实单轮
+耗时后再加。
+
+### 3. `rmw-utf8` 对两类输入有损（已用回退处理）
+
+- 含 ``：`encode` 把 `
+` 规范化为 `
+`
+- 含 4 字节 UTF-8：词表只覆盖 1–3 字节符号，实测 `"𛅕￼ప"` 解回 `"￼ప"`
+
+两类都直接退回 `ContentEncoding::Raw`（存原文），另有验证式兜底（encode 完
+立刻 decode 比对）。代价是含 emoji 的内容不压缩，不是数据丢失。
+
+### 4. 内容级嵌入不落盘（分裂的固有成本）
+
+`Content` 只有文本，没有向量（条目 128 只规定球级向量）。分裂的内聚度判据
+需要内容级嵌入，所以 `split_sweep` 每次都要对候选球重新 `embed_batch`。
+
+这是分裂比合并贵的根本原因，也是「内容级嵌入该不该落盘」这个未决问题的
+来源：落盘省 CPU，但 5 条内容 × 512 维 × 2 字节 ≈ 5 KB/球，1 万球就是 50 MB。
+
+### 5. 冷层没有容量上限（条目 85 的软上限未实现）
+
+冷层节点按球追加，没有 `cold_content_max_gb` 的检查和「超出转离线备份」。
+当前无容量压力，但设计上写着的这一层还没做。
+
+### 6. 设计上刻意的取舍（不是缺陷）
+
+| 项 | 取舍 | 理由 |
+|:--|:--|:--|
+| `sort_exponent_b = 0` | 注入排序只看相关性，不乘 `size_effective` | 大小已通过补充机制影响过流动结果，再乘一次是把同一信号算两遍 |
+| 巩固默认关闭 | `consolidation.enabled = false` | 评测时 namespace 数 = 样本数，遍历会把评测拖慢 |
+| 只巩固「打开过」的 namespace | `namespace_names()` 不主动创建 | 否则评测时上百个库全部打开，内存和文件锁占满 |
+| 分裂不自动触发 | 由离线巩固调用，不挂写入路径 | 内聚度是 O(n²)，写一次算一次不可接受 |
