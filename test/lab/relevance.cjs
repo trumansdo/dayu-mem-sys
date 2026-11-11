@@ -31,6 +31,10 @@ const TOP = +arg('top', 5);
 // 注入条数上限：默认放开（测召回/点亮质量）。设为 N 则测「只注入 N 条」时的实际质量。
 const INJECT = +arg('inject', 5000);
 const EMBED_CHUNK = +arg('chunk', 64);
+// 灌入后先跑一轮离线合并，测「合并对召回的影响」。
+// 只比 meanCos / cos@K —— precision@20 依赖「全库真值集」，合并后集合变了，
+// 与未合并的跑不可比。
+const MERGE = process.argv.includes('--merge');
 
 (async () => {
   const ds = datasetLib.load(DATASET);
@@ -39,7 +43,7 @@ const EMBED_CHUNK = +arg('chunk', 64);
   // 「一次运行 = 一个自描述目录」就失效了
   const run = paths.newRun(
     'relevance',
-    `${PROFILE}-${BALLS}b-b${BUDGET}-t${TOP}-i${INJECT}`,
+    `${PROFILE}-${BALLS}b-b${BUDGET}-t${TOP}-i${INJECT}${MERGE ? '-merged' : ''}`,
   );
 
   // 放宽注入预算：让尽可能多的点亮球都渲染出来，测的是「召回」而不是「预算截断」
@@ -62,6 +66,17 @@ const EMBED_CHUNK = +arg('chunk', 64);
     { identity, dataset: ds, chunk: EMBED_CHUNK },
   );
   const { ids } = await harness.seedGraph(api, mems, emb.vectors, datasetLib.edges(ds, BALLS));
+
+  let mergeReport = null;
+  if (MERGE) {
+    mergeReport = await api.mergeSweep(null, null, null, null, null);
+    console.log(
+      `
+[merge] 扫描=${mergeReport.scanned} 簇=${mergeReport.clusters} ` +
+        `合并=${mergeReport.merged} 删除=${mergeReport.ballsRemoved} ` +
+        `最大簇=${mergeReport.maxClusterSize}`,
+    );
+  }
 
   const idToIdx = new Map(ids.map((id, i) => [id, i]));
   const queryVecs = await harness.embed(
@@ -133,6 +148,7 @@ const EMBED_CHUNK = +arg('chunk', 64);
   ];
 
   const summary = {
+    merge: mergeReport,
     dataset: ds.id,
     datasetSourceHash: ds.sourceHash.slice(0, 8),
     balls: BALLS,
