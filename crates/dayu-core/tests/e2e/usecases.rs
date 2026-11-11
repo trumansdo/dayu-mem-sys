@@ -21,7 +21,7 @@
 #![cfg(feature = "onnx")]
 
 use dayu_core::DayuCore;
-use dayu_domain::traits::EmbeddingBackend;
+use dayu_domain::traits::{EmbeddingBackend, StorageBackend};
 use dayu_domain::types::*;
 use dayu_storage::testing::temp_store;
 use std::sync::{Arc, LazyLock};
@@ -218,4 +218,63 @@ async fn archive_sweep_removes_weak_inactive_balls() {
 
     let report = archive_core.archive_sweep(&store).await.unwrap();
     assert!(report.archived > 0, "应归档至少一个球，实际归档: {}", report.archived);
+}
+
+// ============================================================
+// 写入端兜底合并（docs/13 §6）
+//
+// 这条链路只能在这里测：单元测试用假向量，构造不出「同义改写的真实余弦」；
+// 而合并阈值 0.90 是拿真模型的实测分布定的，假向量上验证不了它是否合适。
+// ============================================================
+
+#[tokio::test]
+async fn duplicate_writes_are_absorbed_and_recall_is_not_repetitive() {
+    let core = core();
+    let store = temp_store();
+
+    // 同一件事的三种说法：加口语前缀的完全副本，实测余弦 0.94~0.98
+    let variants = [
+        "把项目里的 unwrap 全换成了 expect，加了上下文信息，排查 panic 快多了",
+        "记一下：把项目里的 unwrap 全换成了 expect，加了上下文信息，排查 panic 快多了",
+        "我跟你讲，把项目里的 unwrap 全换成了 expect，加了上下文信息，排查 panic 快多了",
+    ];
+
+    let mut ids = Vec::new();
+    for text in variants {
+        let emb = core.embedding_backend().embed(text).await.unwrap();
+        ids.push(core.create_ball(&store, text, &emb, 1.0).await.unwrap());
+    }
+
+    // 三次写入应该都落到同一个球上
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        1,
+        "同义改写应被兜底合并成一个球，实际 id: {ids:?}"
+    );
+    assert_eq!(store.list_balls(None).await.unwrap().len(), 1, "库里只该有一个球");
+
+    let ball = store.get_ball(ids[0]).await.unwrap().unwrap();
+    assert_eq!(ball.content_list.len(), 3, "三条表述都要留在 content_list 里");
+    assert!(ball.ball_stored_size > 1.0, "三次写入应累计强化，实际 {}", ball.ball_stored_size);
+
+    // 召回时同一个球不能被注入两次——这正是合并要解决的问题：
+    // 不合并的话三条副本各自成球，注入预算会被同一件事占满
+    let query = core
+        .embedding_backend()
+        .embed("排查 panic 有什么技巧")
+        .await
+        .unwrap();
+    let blocks = core.recall(&store, &query, 1.0).await.unwrap();
+    let injected: Vec<BallId> = blocks.iter().flat_map(|b| b.ball_ids.iter().copied()).collect();
+    let unique: std::collections::HashSet<BallId> = injected.iter().copied().collect();
+
+    assert_eq!(
+        unique.len(),
+        injected.len(),
+        "同一个球不该被注入两次，实际: {injected:?}"
+    );
+    assert!(
+        unique.len() <= 1,
+        "库里只有一个球，注入的球 id 最多一个，实际: {injected:?}"
+    );
 }

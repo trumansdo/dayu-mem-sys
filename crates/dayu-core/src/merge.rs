@@ -571,6 +571,7 @@ pub async fn sweep(
 mod tests {
     use super::*;
     use dayu_domain::types::{ContentEncoding, ContentId, PipeId, TurnId};
+    use proptest::prelude::*;
     use dayu_storage::testing::{seed, temp_store};
 
     fn ball(id: u64, size: f64) -> Ball {
@@ -1038,6 +1039,133 @@ mod tests {
         let out = blend_embedding(&[(&a, 1.0)]);
         assert!((out[0] - 0.6).abs() < 1e-6);
         assert!((out[1] - 0.8).abs() < 1e-6);
+    }
+
+    // ============================================================
+    // 第一层：物理不变量（docs/07 §1）
+    //
+    // 手写用例只能证明「这几组输入没问题」，证明不了「任意输入都没问题」。
+    // 合并是对任意 size 组合做的代数运算，正是属性测试该管的地方。
+    // ============================================================
+
+    proptest! {
+        /// 不变量 1 + 2：任意 size 组合，合并结果有界且不削弱记忆
+        #[test]
+        fn prop_merged_size_is_bounded_and_monotonic(
+            sizes in prop::collection::vec(0.0f64..=10.0, 2..=20)
+        ) {
+            let now = Utc::now();
+            let balls: Vec<Ball> = sizes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ball(i as u64 + 1, *s))
+                .collect();
+            let refs: Vec<&Ball> = balls.iter().collect();
+            let merged = merged_size(&refs, now);
+
+            let max = sizes.iter().copied().fold(f64::MIN, f64::max);
+            prop_assert!(merged.is_finite(), "合并结果必须是有限值: {merged}");
+            prop_assert!(merged <= 10.0 + 1e-9, "有界失败: {sizes:?} -> {merged}");
+            prop_assert!(merged >= max - 1e-9, "单调失败: {sizes:?} -> {merged}");
+            prop_assert!(merged >= 0.0, "非负失败: {sizes:?} -> {merged}");
+        }
+
+        /// 不变量 7：任意 size 组合 + 任意顺序，结果相同（可交换）
+        #[test]
+        fn prop_merged_size_is_order_independent(
+            sizes in prop::collection::vec(0.0f64..=10.0, 2..=20),
+            seed in any::<u64>(),
+        ) {
+            let now = Utc::now();
+            let forward: Vec<Ball> = sizes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ball(i as u64 + 1, *s))
+                .collect();
+
+            // 确定性洗牌（seed 驱动），避免引入 rand 依赖
+            let mut order: Vec<usize> = (0..forward.len()).collect();
+            let mut x = seed | 1;
+            for i in (1..order.len()).rev() {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                order.swap(i, (x as usize) % (i + 1));
+            }
+            let shuffled: Vec<Ball> = order.iter().map(|&i| forward[i].clone()).collect();
+
+            let ra: Vec<&Ball> = forward.iter().collect();
+            let rb: Vec<&Ball> = shuffled.iter().collect();
+            let (a, b) = (merged_size(&ra, now), merged_size(&rb, now));
+            prop_assert!((a - b).abs() < 1e-9, "顺序无关失败: {a} vs {b}, sizes={sizes:?}");
+        }
+
+        /// 不变量 3：任意 w 组合，同一条边取最大值且不越界
+        #[test]
+        fn prop_pipe_weight_is_max_and_bounded(
+            ws in prop::collection::vec(0.0f64..=2.0, 2..=10)
+        ) {
+            let keep = BallId(1);
+            // 簇 = {1, 2, …, ws.len()+1}，第 i 条边从簇内球 i+2 连到同一个外部球 99
+            let cluster: HashSet<BallId> = std::iter::once(keep)
+                .chain((2..=(ws.len() as u64 + 1)).map(BallId))
+                .collect();
+            let pipes: Vec<Pipe> = ws
+                .iter()
+                .enumerate()
+                .map(|(i, w)| sample_pipe(i as u64 + 1, i as u64 + 2, 99, *w))
+                .collect();
+
+            let (weights, _sources, _dropped) = merge_edges(&cluster, keep, &pipes);
+            let key = (BallId(1), BallId(99));
+            let got = weights[&key];
+            let want = ws.iter().copied().fold(f64::MIN, f64::max);
+
+            prop_assert!((got - want).abs() < 1e-9, "应取最大值: {got} vs {want}, ws={ws:?}");
+            prop_assert!(got >= 0.0, "粗细不能为负: {got}");
+            prop_assert!(weights.len() == 1, "所有边应合并成一条");
+        }
+
+        /// 语义中心：任意向量组合，结果必须是单位向量（或维度不一致时原样返回）
+        #[test]
+        fn prop_blend_embedding_is_unit_length(
+            vecs in prop::collection::vec(prop::collection::vec(-1.0f32..=1.0, 4..=4), 1..=8),
+            weights in prop::collection::vec(0.0f64..=10.0, 1..=8),
+        ) {
+            let n = vecs.len().min(weights.len());
+            let items: Vec<(&[f32], f64)> = (0..n)
+                .map(|i| (vecs[i].as_slice(), weights[i]))
+                .collect();
+            let out = blend_embedding(&items);
+
+            prop_assert_eq!(out.len(), 4);
+            let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt();
+            // 全零向量没有方向，归一化被跳过，模长为 0 是合法的
+            let all_zero = vecs[..n].iter().all(|v| v.iter().all(|x| *x == 0.0));
+            if !all_zero {
+                prop_assert!((norm - 1.0).abs() < 1e-5, "必须归一化: norm={norm}");
+            }
+        }
+    }
+
+    /// 不变量 6：幂等——同一批球再跑一次不产生新合并
+    ///
+    /// 这条同时验证「球真的被删了」和「边没留残骸」：如果删得不干净，
+    /// 第二轮还会找到同一个簇。
+    #[tokio::test]
+    async fn sweep_is_idempotent() {
+        let store = temp_store();
+        let config = Config::default();
+        seed(&store, transitive_cluster(), vec![]).await;
+
+        let first = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert_eq!(first.merged, 1);
+
+        let second = sweep(&store, &config, Utc::now()).await.unwrap();
+        assert_eq!(second.clusters, 0, "第一轮已合并干净，第二轮不该再有簇");
+        assert_eq!(second.merged, 0);
+        assert_eq!(second.balls_removed, 0);
+        assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
     }
 
     fn sample_pipe(id: u64, a: u64, b: u64, w: f64) -> Pipe {

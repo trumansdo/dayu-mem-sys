@@ -33,3 +33,5 @@ dayu-storage = { path = "../dayu-storage", features = ["test-support"] }
 dayu-embedding = { path = "../dayu-embedding", features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 dayu-testkit = { path = "../dayu-testkit" }
+# docs/07 第一层：物理不变量必须用属性测试，手写用例证明不了「任意输入」
+proptest = "1.12.0"

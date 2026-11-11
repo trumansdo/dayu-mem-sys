@@ -69,14 +69,14 @@ test/
 ## 测试分层
 
 从「离代码多近」到「离真实使用多近」，五层各管一件事，**不重复断言同一个东西**。
-合计 214 个可枚举用例（`cargo test --all-features -- --list`），其中 19 个带 `#[ignore]`（需真模型或远程服务），默认 `cargo test --workspace` 跑 195 个全绿。
+合计 252 个可枚举用例（`cargo test --all-features -- --list`），其中 19 个带 `#[ignore]`（需真模型或远程服务），默认 `cargo test --workspace` 跑 233 个全绿。
 
 | 层 | 位置 | 用什么跑 | 关注点 | 数量 |
 |:--|:--|:--|:--|--:|
-| 1 单元 | `crates/*/src/**/*.rs` 的 `mod tests` | `cargo test` | 单个函数/分支，可访问私有 | 185 |
-| 2 单模块契约 | `crates/*/tests/contract.rs` | `cargo test` | 只能用 `pub` API，断对外承诺 | 18 |
-| 3 聚合用例 | `crates/dayu-core/tests/{e2e/,http_e2e.rs}` | `cargo test --features onnx` / `--features http` | 跨 crate 串起来的一条完整链路 | 11（6 用例 + 5 HTTP） |
-| 4 冒烟 | `test/bin/*.cjs` | `node` | 真实 napi + 真实嵌入，有断言可 CI | 2 脚本 / 11 断言 |
+| 1 单元 | `crates/*/src/**/*.rs` 的 `mod tests` | `cargo test` | 单个函数/分支，可访问私有 | 214 |
+| 2 单模块契约 | `crates/*/tests/contract.rs` | `cargo test` | 只能用 `pub` API，断对外承诺 | 23 |
+| 3 聚合用例 | `crates/dayu-core/tests/{e2e/,http_e2e.rs}` | `cargo test --features onnx` / `--features http` | 跨 crate 串起来的一条完整链路 | 12（7 用例 + 5 HTTP） |
+| 4 冒烟 | `test/bin/*.cjs` | `node` | 真实 napi + 真实嵌入，有断言可 CI | 3 脚本 / 26 断言 |
 | 5 基准 | `test/memory-eval/` | `node test/memory-eval/run-eval.cjs` | 公开数据集上的检索质量 | 1 |
 
 ### 为什么 1 和 2 要分开

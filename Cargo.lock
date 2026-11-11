@@ -694,6 +694,7 @@ dependencies = [
  "dayu-observability",
  "dayu-storage",
  "dayu-testkit",
+ "proptest",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

@@ -267,3 +267,65 @@ async fn active_ball_count_ignores_archived() {
 
     assert_eq!(store.active_ball_count().await.unwrap(), 3);
 }
+
+// ============================================================
+// 物理删除（docs/13 R6）
+//
+// 合并的最后一一步靠它。上层能依赖的承诺只有两条：球没了、它的边也没了。
+// 如果这里留悬挂边，合并后图里就有指向不存在球的管道，流动会读到 None。
+// ============================================================
+
+#[tokio::test]
+async fn delete_ball_removes_ball_and_its_edges() {
+    let store = new_store(8);
+    // 1—2—3 链，外加 4 孤立
+    let pipes = vec![
+        dayu_testkit::sample_pipe(1, 1, 2, 0.5),
+        dayu_testkit::sample_pipe(2, 2, 3, 0.5),
+    ];
+    seed(
+        &store,
+        (1..=4).map(|i| ball(i, 1.0, 8)).collect(),
+        pipes,
+    )
+    .await;
+
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.delete_ball(BallId(2)).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(store.get_ball(BallId(2)).await.unwrap().is_none(), "球必须被物理删除");
+    assert!(store.get_ball(BallId(1)).await.unwrap().is_some(), "邻居不能被误删");
+
+    // 子图里不能再有指向 2 的边——否则流动会走到不存在的球
+    let sub = store.load_subgraph(&[BallId(1), BallId(3)], 1).await.unwrap();
+    assert!(
+        sub.pipes.iter().all(|p| p.a != BallId(2) && p.b != BallId(2)),
+        "删除后不该留下指向它的管道: {:?}",
+        sub.pipes.iter().map(|p| (p.a.0, p.b.0)).collect::<Vec<_>>()
+    );
+    assert_eq!(sub.pipes.len(), 0, "1—2—3 链在 2 被删后不该还剩边");
+}
+
+#[tokio::test]
+async fn delete_ball_is_idempotent_and_rollback_safe() {
+    let store = new_store(8);
+    seed(&store, vec![ball(1, 1.0, 8)], vec![]).await;
+
+    // 事务回滚 → 球必须还在
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.delete_ball(BallId(1)).await.unwrap();
+    drop(tx);
+    assert!(store.get_ball(BallId(1)).await.unwrap().is_some(), "未提交的删除不该生效");
+
+    // 已提交后再删一次：不存在的球不该报错（幂等）
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.delete_ball(BallId(1)).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(store.get_ball(BallId(1)).await.unwrap().is_none());
+
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.delete_ball(BallId(1)).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(store.get_ball(BallId(1)).await.unwrap().is_none(), "重复删除应幂等");
+}

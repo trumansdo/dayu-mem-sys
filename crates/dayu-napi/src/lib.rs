@@ -131,6 +131,8 @@ pub struct BallDto {
     pub stability: f64,
     pub status: String,
     pub text: String,
+    /// 这个球积累了多少条表述（`docs/13` R4：合并会往同一个球里追加内容）
+    pub content_count: u32,
     pub lit_count: f64,
     pub last_watered: String,
 }
@@ -214,6 +216,11 @@ fn to_ball_dto(b: &Ball) -> BallDto {
         stability: b.ball_stability,
         status: b.status.as_str().to_string(),
         text,
+        content_count: b
+            .content_list
+            .iter()
+            .filter(|c| c.status == ContentStatus::Active)
+            .count() as u32,
         lit_count: b.lit_count as f64,
         last_watered: b.last_watered.to_rfc3339(),
     }
