@@ -294,14 +294,14 @@ cargo test --workspace --all-features
 
 | # | 任务 | 产出 | 状态 |
 |:--|:--|:--|:--|
-| T1 | `docs/01`、`docs/02` 增加序号列/编号，**其余内容一字不改** | 两文档 diff 只有序号 | ⏳ |
-| T2 | 测试代码审查：五层是否归位、断言是否指向行为、有无「实现改了就跟着改」的伪测试 | 审查报告（只读） | ⏳ |
-| T3.1 | `dayu-domain` 审查（零依赖，一切的地基） | 修复 + 报告 | ⏳ |
-| T3.2 | `dayu-config` / `dayu-storage` / `dayu-observability`（只依赖 domain） | 修复 + 报告 | ⏳ |
-| T3.3 | `dayu-flow` / `dayu-judge` / `dayu-embedding` | 修复 + 报告 | ⏳ |
+| T1 | `docs/01`、`docs/02` 增加序号列/编号，**其余内容一字不改** | 两文档 diff 只有序号 | ✅ `c56dca0` |
+| T2 | 测试代码审查：五层是否归位、断言是否指向行为、有无「实现改了就跟着改」的伪测试 | 审查报告（只读） | ✅ 见 17.3 |
+| T3.1 | `dayu-domain` 审查（零依赖，一切的地基） | 修复 + 报告 | ✅ `c56dca0` |
+| T3.2 | `dayu-config` / `dayu-storage` / `dayu-observability`（只依赖 domain） | 修复 + 报告 | 🟡 storage 完成 `ecbaa71`；config/observability 待做 |
+| T3.3 | `dayu-flow` / `dayu-judge` / `dayu-embedding` | 修复 + 报告 | 🟡 flow/loss 完成 `ecbaa71` |
 | T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | ⏳ |
-| T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | ⏳ |
-| T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | ⏳ |
+| T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | 🟡 consolidate 清理完成 `ecbaa71` |
+| T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | 🟡 323 通过 / clippy 0；真模型 e2e 待跑 |
 
 ### 17.1 审查维度
 
@@ -321,3 +321,43 @@ cargo test --workspace --all-features
 ### 17.2 已知待办（本轮之前挂着的）
 
 - 离线巩固增量游标：按 `graph_version` 跳过未变更 namespace（m09707 已批准，未做）
+
+### 17.3 审查记录（进行中）
+
+**已修**
+
+| # | 位置 | 问题 |
+|:--|:--|:--|
+| D1 | `dayu-domain/src/math.rs:20` | 余弦未夹值：`f32` 舍入让共线向量略超 1（实测 1.0000001）。proptest 用 `1e-6` 容差绕过 = 测试迁就实现。已 `clamp(-1,1)` |
+| D2 | `types/enums.rs` | `BallStatus::Deleted` 注释写「软删除」，与条目 100 冲突（deleted 是唯一不可逆状态） |
+| D3 | `types/enums.rs` | `InjectionConfidence` 注释写死 0.7/0.6/0.5/0.3，与条目 5.15「四档全部可配」冲突 |
+| D4 | `types/constrained.rs` | `BallSize` 注释说范围 `[0, size_max]`，实际只校验 `>= 0` |
+| D5 | `types/entities.rs` | `Content.text` 注释「可能已压缩」，实际永远明文（压缩在存储层 payload） |
+| D6 | `types/entities.rs` | `Pipe` 结构体定义格式 `{    pub id:` |
+| D7 | `dayu-config/src/lib.rs:506` | 默认 toml 缺 `render_deep_impression_threshold` / `render_impression_threshold` |
+| D8 | `dayu-storage/src/trivium.rs:236` | **`with_dim` 扫描边吞错** → `max_pipe` 偏小 → `next_pipe_id` 从 1 重来 → 新管道与已有撞号。数据损坏级 |
+| D9 | `dayu-storage/src/trivium.rs:328` | `load_subgraph` 把「节点不存在 / I/O 失败 / payload 损坏」混成一种 |
+| D10 | `dayu-storage/src/trivium.rs:437` | `list_balls` 同上 |
+| D11 | `dayu-storage/src/trivium.rs` | 内部节点（日志/快照/冷层）污染全库遍历，每次刷 warn |
+| D12 | `dayu-flow/src/loss.rs:41,51` | 库代码 `.expect()` panic，`Config` 可绕过校验直接构造 |
+| D13 | `dayu-serve/src/consolidate.rs` | `_assert_orderings()` 占位垃圾 |
+
+**已记录未改**
+
+| # | 位置 | 问题 | 为何不改 |
+|:--|:--|:--|:--|
+| N1 | `types/constrained.rs` | 5 个 newtype 里 4 个（`WaterAmount`/`Relevance`/`BallSize`/`PipeWeight`）业务代码零使用，15 个测试在测死代码 | 要用起来需把 `engine`/`settle` 的裸 `f64` 换成 newtype，改动面大且会触碰测试断言 |
+| N2 | `error.rs` | 错误信息英文，项目其余全中文 | 纯风格，改动会触碰 `format!("{e}")` 的断言 |
+| N3 | `dayu-cli/src/main.rs:335` | `diagnostics` 输出硬编码 `"status": "skeleton_ready"`，不是真实指标 | 属于功能未实现，不是审查范围 |
+| N4 | `dayu-storage/src/trivium.rs:928` | `delete_ball_is_idempotent` 只靠 `.unwrap()` 隐式断言，没验证「删完真的没了」 | 用户明确禁止改测试逻辑 |
+| N5 | `dayu-config/src/lib.rs` 多个 `is_err()` 测试 | 只断言「拒绝了」，没断言「因为哪个字段拒绝」 | 同上 |
+
+### 17.4 测试代码审查结论（T2）
+
+| 检查项 | 结果 |
+|:--|:--|
+| 空/恒真断言 | 0 处 |
+| 无任何断言的测试函数 | 1 处（N4） |
+| `#[ignore]` 无原因 | 0 处（http_e2e 与 ort 都写了模块级说明） |
+| 五层归位 | 单元 214 / 契约 23 / 聚合 12 / 冒烟 3 脚本 / 基准未覆盖 |
+| 测试逻辑改动 | **0 处**（用户铁律） |
