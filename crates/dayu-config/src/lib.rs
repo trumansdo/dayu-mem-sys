@@ -504,6 +504,8 @@ embedding_tokenizer_path = "models/infinilabs/pizza-embed-zh-small-v1/tokenizer.
 token_budget = 2048
 max_balls_per_inject = 10
 render_clear_threshold = 0.7
+render_deep_impression_threshold = 0.6
+render_impression_threshold = 0.5
 impression_threshold = 0.3
 "#;
 

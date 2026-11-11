@@ -6,6 +6,10 @@
 ///
 /// 维度不一致时返回 `None`：不同维度（乃至不同模型）的向量空间不可比，
 /// 禁止用 `zip` 静默截断到较短一方产生假分数。调用方应跳过该向量并告警。
+///
+/// 返回值夹到 `[-1, 1]`：`f32` 累加的舍入误差会让共线向量的余弦略超 1
+/// （实测 `1.0000001`），而调用方拿它做阈值比较与归一化时，越界值会
+/// 放大成越界结果。数学事实是值域闭合在 `[-1, 1]`，实现就该兑现它。
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> Option<f32> {
     if a.len() != b.len() || a.is_empty() {
         return None;
@@ -16,7 +20,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> Option<f32> {
     if norm_a <= f32::EPSILON || norm_b <= f32::EPSILON {
         Some(0.0)
     } else {
-        Some(dot / (norm_a * norm_b))
+        Some((dot / (norm_a * norm_b)).clamp(-1.0, 1.0))
     }
 }
 

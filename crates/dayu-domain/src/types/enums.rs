@@ -14,7 +14,10 @@ pub enum BallStatus {
     Contested,
     /// 已归档，不参与常规流动，强线索可临时唤醒
     Archived,
-    /// 软删除
+    /// 已删除：系统里唯一不可逆的状态（`docs/01` 条目 100）
+    ///
+    /// 只由用户显式「永远忘掉」并二次确认触发，执行物理删除或加密归档。
+    /// 注意不是软删除——软删是 `Archived`（可被强线索唤醒）。
     Deleted,
 }
 
@@ -100,15 +103,20 @@ pub enum CorrectionType {
 }
 
 /// 注入置信度
+///
+/// 四档的**分界值全部可配**（`docs/02` 条目 5.15）：
+/// `render_clear_threshold`（默认 0.7）、`render_deep_impression_threshold`（0.6）、
+/// `render_impression_threshold`（0.5）、`impression_threshold`（0.3）。
+/// 低于 `impression_threshold` 的球不注入——「想不起具体内容」对回答没有价值。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum InjectionConfidence {
-    /// 清晰记忆（sim ≥ 0.7）
+    /// 清晰档：内容明确、可放心引用
     Clear,
-    /// 有比较深的印象（0.6 ≤ sim < 0.7）
+    /// 印象档·深：大致方向对
     DeepImpression,
-    /// 有印象（0.5 ≤ sim < 0.6）
+    /// 印象档·中
     Impression,
-    /// 有模糊的印象（0.3 ≤ sim < 0.5）
+    /// 印象档·浅
     FaintImpression,
 }
 

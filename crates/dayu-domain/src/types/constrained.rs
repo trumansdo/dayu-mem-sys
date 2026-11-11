@@ -79,7 +79,11 @@ impl fmt::Display for Relevance {
     }
 }
 
-/// 球大小，范围 [0, size_max]
+/// 球大小，范围 `[0, +∞)`
+///
+/// 上限由 `Ball::ball_size_ceiling` 在写入侧约束（条目 7），不在这里校验：
+/// 上限是逐球的（当前虽全局统一），把全局常量焊进类型会阻碍未来按球类型
+/// 设不同上限。这里只拒绝负数。
 #[derive(Clone, Copy, Debug)]
 pub struct BallSize(f64);
 

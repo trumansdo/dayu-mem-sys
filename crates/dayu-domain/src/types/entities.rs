@@ -106,7 +106,11 @@ fn default_pipe_stability() -> f64 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Content {
     pub id: ContentId,
-    /// 文本内容（可能已压缩）
+    /// 文本内容（**永远明文**）
+    ///
+    /// 压缩在存储层的 payload 序列化里做（条目 84），不在这里：
+    /// `Content` 会被渲染、比较、合并、纠正，每条路径都要求拿到明文。
+    /// 存进去的 `encoding` 只是持久化标记，读出来已解压。
     pub text: String,
     /// 编码方式
     pub encoding: ContentEncoding,
@@ -120,7 +124,8 @@ pub struct Content {
 
 /// 管道（无向边）
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Pipe {    pub id: PipeId,
+pub struct Pipe {
+    pub id: PipeId,
     /// 端点 A（min(a,b) 语义）
     pub a: BallId,
     /// 端点 B（max(a,b) 语义）
