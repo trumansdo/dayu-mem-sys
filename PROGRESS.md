@@ -297,9 +297,9 @@ cargo test --workspace --all-features
 | T1 | `docs/01`、`docs/02` 增加序号列/编号，**其余内容一字不改** | 两文档 diff 只有序号 | ✅ `c56dca0` |
 | T2 | 测试代码审查：五层是否归位、断言是否指向行为、有无「实现改了就跟着改」的伪测试 | 审查报告（只读） | ✅ 见 17.3 |
 | T3.1 | `dayu-domain` 审查（零依赖，一切的地基） | 修复 + 报告 | ✅ `c56dca0` |
-| T3.2 | `dayu-config` / `dayu-storage` / `dayu-observability`（只依赖 domain） | 修复 + 报告 | 🟡 storage 完成 `ecbaa71`；config/observability 待做 |
-| T3.3 | `dayu-flow` / `dayu-judge` / `dayu-embedding` | 修复 + 报告 | 🟡 flow/loss 完成 `ecbaa71` |
-| T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | ⏳ |
+| T3.2 | `dayu-config` / `dayu-storage` / `dayu-observability`（只依赖 domain） | 修复 + 报告 | ✅ `ecbaa71` / `7e5db06` |
+| T3.3 | `dayu-flow` / `dayu-judge` / `dayu-embedding` | 修复 + 报告 | ✅ `ecbaa71` / `7e5db06` |
+| T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | 🟡 已审 merge/split/correction/lib 主干；N6-N8 记录待决策 |
 | T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | 🟡 consolidate 清理完成 `ecbaa71` |
 | T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | 🟡 323 通过 / clippy 0；真模型 e2e 待跑 |
 
@@ -341,6 +341,9 @@ cargo test --workspace --all-features
 | D11 | `dayu-storage/src/trivium.rs` | 内部节点（日志/快照/冷层）污染全库遍历，每次刷 warn |
 | D12 | `dayu-flow/src/loss.rs:41,51` | 库代码 `.expect()` panic，`Config` 可绕过校验直接构造 |
 | D13 | `dayu-serve/src/consolidate.rs` | `_assert_orderings()` 占位垃圾 |
+| D14 | `dayu-embedding/src/ort.rs:75` | **动态轴 `-1 as usize` = `usize::MAX`**；拿不到形状时猜 768。维度是启动期硬校验的依据，猜错会让「模型形状读不出」误报成「维度不匹配」 |
+| D15 | `dayu-observability/src/logging.rs:60` | `log_level` 写错时静默降级为 info，用户以为生效了 |
+| D16 | `dayu-observability/src/diagnostics.rs:54` | 建议文本引用已改名的 `strengthen_threshold` |
 
 **已记录未改**
 
@@ -351,6 +354,9 @@ cargo test --workspace --all-features
 | N3 | `dayu-cli/src/main.rs:335` | `diagnostics` 输出硬编码 `"status": "skeleton_ready"`，不是真实指标 | 属于功能未实现，不是审查范围 |
 | N4 | `dayu-storage/src/trivium.rs:928` | `delete_ball_is_idempotent` 只靠 `.unwrap()` 隐式断言，没验证「删完真的没了」 | 用户明确禁止改测试逻辑 |
 | N5 | `dayu-config/src/lib.rs` 多个 `is_err()` 测试 | 只断言「拒绝了」，没断言「因为哪个字段拒绝」 | 同上 |
+| N6 | `dayu-judge/src/rule.rs:17` | `BELONG_COSINE = 0.90` 硬编码，未进配置。`JudgeInput` 没有阈值字段，`judge()` 也拿不到 `Config` | 要配置化得改 `JudgeBackend` trait 签名，牵动所有后端与测试 |
+| N7 | `dayu-core/src/lib.rs:977` | `create_ball` 在维度不匹配时按「无邻居」继续建球，建出的球此后永远检索不到 | 这是「允许切模型」决策的遗留张力，需先定 re-embed 策略 |
+| N8 | `dayu-core/src/lib.rs` 全部公开方法 | 返回 `Box<dyn Error + Send + Sync>` 而非 `CoreError` | 改动会触碰所有调用点与测试的 `?` 推导 |
 
 ### 17.4 测试代码审查结论（T2）
 
