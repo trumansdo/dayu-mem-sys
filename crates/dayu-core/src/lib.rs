@@ -741,7 +741,8 @@ impl DayuCore {
             injected_count: 0,
             status: ContentStatus::Active,
         };
-        if !merge::absorb_content(storage, &ball, item, size, chrono::Utc::now()).await? {
+        if !merge::absorb_content(storage, &ball, item, embedding, size, chrono::Utc::now()).await?
+        {
             return Ok(None);
         }
 

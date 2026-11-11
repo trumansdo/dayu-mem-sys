@@ -76,6 +76,46 @@ fn merged_size(balls: &[&Ball], now: DateTime<Utc>) -> f64 {
     (ceiling * (1.0 - remaining)).clamp(0.0, ceiling)
 }
 
+/// 语义中心：把多条内容的嵌入按强度加权平均后 L2 归一化
+///
+/// 权重用 `size_effective`——被强化得多的那条表述更接近这条记忆的核心语义。
+/// 合并后不重算，保留球就只是"其中一个副本的视角"，而它从此代表整簇记忆。
+///
+/// 归一化是必须的：下游一律用余弦，非单位向量会让 `cos` 与 `sim` 失配。
+/// 维度不一致（切过嵌入模型的历史球）时不混合，直接用第一条的向量——
+/// 混维度没有意义，强行截断/补零只会得到噪声。
+fn blend_embedding(items: &[(&[f32], f64)]) -> Vec<f32> {
+    let Some((first, _)) = items.first() else {
+        return Vec::new();
+    };
+    let dim = first.len();
+    if dim == 0 || items.iter().any(|(v, _)| v.len() != dim) {
+        return first.to_vec();
+    }
+
+    let weights: Vec<f64> = items.iter().map(|(_, w)| w.max(1e-9)).collect();
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return first.to_vec();
+    }
+
+    let mut out = vec![0.0_f32; dim];
+    for ((vec, _), w) in items.iter().zip(&weights) {
+        let k = (w / total) as f32;
+        for (o, v) in out.iter_mut().zip(vec.iter()) {
+            *o += v * k;
+        }
+    }
+
+    let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-12 {
+        for x in &mut out {
+            *x /= norm;
+        }
+    }
+    out
+}
+
 /// R1：保留哪个球——`size_effective` 最大者；相同时取 id 小的（确定性）
 fn pick_keeper<'a>(balls: &[&'a Ball], now: DateTime<Utc>) -> &'a Ball {
     balls
@@ -212,6 +252,13 @@ pub async fn merge_cluster(
     let mut keeper = keep.clone();
     keeper.ball_stored_size = size_after;
     keeper.content_list = content_list;
+    // 语义中心：合并后这个球代表整簇记忆，向量不能只留保留球那一个视角
+    keeper.embedding = blend_embedding(
+        &candidates
+            .iter()
+            .map(|b| (b.embedding.as_slice(), b.size_effective(now)))
+            .collect::<Vec<_>>(),
+    );
     // 合并后这条记忆"被想起过"的次数是簇内之和：lit_count 决定归档判定，
     // 只留保留球自己的会让一条被反复记录的记忆看起来很少被想起。
     keeper.lit_count = candidates
@@ -290,6 +337,7 @@ pub async fn absorb_content(
     storage: &dyn StorageBackend,
     target: &Ball,
     content: Content,
+    new_embedding: &[f32],
     size: f64,
     now: DateTime<Utc>,
 ) -> Result<bool, CoreError> {
@@ -298,6 +346,12 @@ pub async fn absorb_content(
     }
 
     let mut updated = target.clone();
+    // 语义中心：新内容并进来，向量要往它靠。不重算的话，这条球永远只代表
+    // 第一次记下它的那句说法，后续所有变体都被这句话的向量"代表"。
+    updated.embedding = blend_embedding(&[
+        (target.embedding.as_slice(), target.size_effective(now)),
+        (new_embedding, size.clamp(0.0, target.ball_size_ceiling)),
+    ]);
 
     // R2：把本该新建的球当成一个副本
     let virtual_new = Ball {
@@ -740,6 +794,11 @@ mod tests {
         assert_eq!(keeper.content_list.len(), 2);
         assert_eq!(outcome.contents_added, 1);
 
+        // 语义中心：三个球的 embedding 相同（vec![0.1; 8]），加权平均后仍应
+        // 归一化到单位长度——不归一化会让下游余弦计算失真
+        let norm = keeper.embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-5, "合并后向量应归一化，实际 {norm}");
+
         // R3：保留球只剩一条到 9 的边，w = 0.8
         let sub = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
         let to_n: Vec<&Pipe> = sub
@@ -949,6 +1008,36 @@ mod tests {
         assert_eq!(report.clusters, 2);
         assert_eq!(report.merged, 1, "达到 offline_max_merges 后停止");
         assert_eq!(store.list_balls(None).await.unwrap().len(), 3);
+    }
+
+    #[test]
+    fn blend_embedding_is_unit_length_and_weighted() {
+        // 两条正交向量，强度 3:1 → 结果偏向强的那个
+        let a = [1.0_f32, 0.0];
+        let b = [0.0_f32, 1.0];
+        let out = blend_embedding(&[(&a, 3.0), (&b, 1.0)]);
+
+        let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-6, "必须归一化，实际模长 {norm}");
+        assert!(out[0] > out[1], "强度大的向量权重应更大");
+        // 3:1 加权后是 (0.75, 0.25)，归一化 → (0.9487, 0.3162)
+        assert!((out[0] - 0.9487).abs() < 1e-3);
+    }
+
+    #[test]
+    fn blend_embedding_falls_back_on_dimension_mismatch() {
+        let a = [1.0_f32, 0.0, 0.0];
+        let b = [1.0_f32, 0.0];
+        let out = blend_embedding(&[(&a, 1.0), (&b, 1.0)]);
+        assert_eq!(out, vec![1.0, 0.0, 0.0], "维度不一致时不混合");
+    }
+
+    #[test]
+    fn blend_embedding_single_item_is_normalized_copy() {
+        let a = [3.0_f32, 4.0];
+        let out = blend_embedding(&[(&a, 1.0)]);
+        assert!((out[0] - 0.6).abs() < 1e-6);
+        assert!((out[1] - 0.8).abs() < 1e-6);
     }
 
     fn sample_pipe(id: u64, a: u64, b: u64, w: f64) -> Pipe {
