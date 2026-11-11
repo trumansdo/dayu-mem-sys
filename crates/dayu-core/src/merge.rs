@@ -828,6 +828,7 @@ mod tests {
             source: dayu_domain::types::TurnId("t1".into()),
             injected_count: 0,
             status: dayu_domain::types::ContentStatus::Active,
+        created_at: Some(chrono::Utc::now()),
         });
 
         let mut d1 = ball(2, 1.0);
@@ -838,6 +839,7 @@ mod tests {
             source: dayu_domain::types::TurnId("t2".into()),
             injected_count: 0,
             status: dayu_domain::types::ContentStatus::Active,
+        created_at: Some(chrono::Utc::now()),
         });
         d1.content_list.push(Content {
             id: dayu_domain::types::ContentId(3),
@@ -846,6 +848,7 @@ mod tests {
             source: dayu_domain::types::TurnId("t3".into()),
             injected_count: 0,
             status: dayu_domain::types::ContentStatus::Active,
+        created_at: Some(chrono::Utc::now()),
         });
 
         let dupes = vec![&d1];
@@ -863,6 +866,7 @@ mod tests {
             source: dayu_domain::types::TurnId("t4".into()),
             injected_count: 0,
             status: dayu_domain::types::ContentStatus::Active,
+        created_at: Some(chrono::Utc::now()),
         });
         let (list, _, dropped, _) = merge_contents(&keep, &[&d1, &d2]);
         assert_eq!(dropped, 1);
@@ -919,6 +923,7 @@ mod tests {
                 source: TurnId(format!("t{id}")),
                 injected_count: 0,
                 status: dayu_domain::types::ContentStatus::Active,
+            created_at: Some(chrono::Utc::now()),
             })
             .collect();
         b

@@ -124,6 +124,7 @@ fn build_ball(
             source,
             injected_count: 0,
             status: ContentStatus::Active,
+            created_at: Some(now),
         }],
         content_list_max: 100,
         last_watered: now,
@@ -1052,6 +1053,7 @@ impl DayuCore {
             source: source.clone(),
             injected_count: 0,
             status: ContentStatus::Active,
+            created_at: Some(chrono::Utc::now()),
         };
         // 条目 16：已有球不需要「保底可扩散」，所以只加强化项，不叠加 size_init_min
         let gain = significance.clamp(0.0, 1.0) * self.config.create.size_init_factor;

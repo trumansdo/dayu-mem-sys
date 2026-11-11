@@ -120,6 +120,19 @@ pub struct Content {
     pub injected_count: u32,
     /// 状态
     pub status: ContentStatus,
+    /// 这条内容的产生时间（UTC，带时区）
+    ///
+    /// 用途：`as_of_date` 时间过滤——「截至某时间点记住了什么」（`docs/12` 评测协议）。
+    /// 过滤只发生在**注入选择**那一步，不参与流动、结算、强度、衰减。
+    ///
+    /// 为什么不把时间拼进 `text`：那会污染嵌入——「2026-11-12T00:22:00+08:00
+    /// 用户说他喜欢 Rust」的向量会被时间词稀释；而且没法用来过滤，要过滤得先
+    /// 解析每条文本。
+    ///
+    /// `None` 表示旧数据（本字段引入前写入的）：过滤时回落到所属球的
+    /// `created_at`，宁可多召回也不漏。
+    #[serde(default)]
+    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// 管道（无向边）

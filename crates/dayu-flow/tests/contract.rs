@@ -202,6 +202,7 @@ async fn settle_never_exceeds_token_budget() {
             source: TurnId(format!("t{i}")),
             injected_count: 0,
             status: ContentStatus::Active,
+            created_at: Some(chrono::Utc::now()),
         }];
         tx.upsert_ball(&ball).await.unwrap();
     }

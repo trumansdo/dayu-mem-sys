@@ -3,6 +3,8 @@
 //! TOML 解析 → ConfigSnapshot → arc-swap 热更新。
 //! 所有系数、阈值、预算可配置。
 
+pub mod audit;
+
 use arc_swap::ArcSwap;
 use dayu_domain::types::{Config, ConsolidationConfig, MergeConfig, SplitConfig};
 use std::path::Path;

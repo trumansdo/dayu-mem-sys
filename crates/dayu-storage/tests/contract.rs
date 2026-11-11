@@ -52,6 +52,7 @@ fn ball(id: u64, size: f64, dim: usize) -> Ball {
         source: TurnId(format!("session-{id}/turn-3")),
         injected_count: 2,
         status: ContentStatus::Active,
+        created_at: Some(chrono::Utc::now()),
     }];
     b
 }
@@ -388,6 +389,7 @@ async fn cold_contents_are_appended_and_reloadable() {
         source: TurnId(format!("t{id}")),
         injected_count: 0,
         status: ContentStatus::Evicted,
+    created_at: Some(chrono::Utc::now()),
     };
 
     // 第一轮：转 2 条
@@ -434,6 +436,7 @@ async fn cold_nodes_do_not_pollute_ball_listing() {
             source: TurnId("t".into()),
             injected_count: 0,
             status: ContentStatus::Evicted,
+        created_at: Some(chrono::Utc::now()),
         }],
     )
     .await

@@ -196,6 +196,7 @@ mod tests {
                 source: TurnId(format!("t{i}")),
                 injected_count: 0,
                 status: ContentStatus::Active,
+            created_at: Some(chrono::Utc::now()),
             }];
             tx.upsert_ball(&b).await.unwrap();
         }

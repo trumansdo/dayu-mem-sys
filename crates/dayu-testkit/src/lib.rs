@@ -153,6 +153,7 @@ pub fn sample_ball_with_content(id: u64, size: f64, embedding: Vec<f32>, texts: 
             source: TurnId(format!("turn_{}", i)),
             injected_count: 0,
             status: ContentStatus::Active,
+            created_at: Some(Utc::now()),
         });
     }
     ball

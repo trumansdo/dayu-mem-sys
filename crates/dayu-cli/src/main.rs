@@ -197,6 +197,23 @@ fn main() -> anyhow::Result<()> {
 
     tracing::info!(config = %cli.config.display(), store = %cli.store.display(), "dayu-cli starting");
 
+    // 条目 9.7：配置变更审计（写日志文件，不进库）。
+    // 放在命令分发之前——任何命令启动都该留下「这次配置和上次有什么不同」。
+    if let Some(store) = cli.store.to_str() {
+        match dayu_config::audit::check_and_record(
+            &dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot(),
+            store,
+        ) {
+            Ok(Some(audit)) => tracing::info!(
+                version = audit.version,
+                changed = audit.changes.len(),
+                "配置已变更（详见 dayu::config_audit 日志）"
+            ),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "配置审计失败，继续执行"),
+        }
+    }
+
     match cli.command {
         Commands::Summaries { max_balls } => {
             // 返回错误而不是打印一句「骨架就位」：命令没做事却退出码 0，

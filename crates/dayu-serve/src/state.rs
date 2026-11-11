@@ -75,6 +75,20 @@ impl Registry {
         link_weight: Option<f64>,
     ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&store_dir)?;
+        // 条目 9.7：配置变更审计。serve 是长驻进程，配置只在启动时读一次，
+        // 所以「这次启动的配置」与「上次启动的配置」比对就是完整的变更历史。
+        let audit_path = store_dir.join(".config_snapshot");
+        if let Some(p) = audit_path.to_str() {
+            match dayu_config::audit::check_and_record(&config, p) {
+                Ok(Some(a)) => tracing::info!(
+                    version = a.version,
+                    changed = a.changes.len(),
+                    "配置已变更（详见 dayu::config_audit 日志）"
+                ),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "配置审计失败，继续启动"),
+            }
+        }
         let dim = backend.dimension();
         Ok(Self {
             config,

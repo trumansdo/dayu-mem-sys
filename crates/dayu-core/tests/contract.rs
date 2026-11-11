@@ -44,6 +44,7 @@ fn ball(id: u64, size: f64, xy: [f32; 2]) -> dayu_domain::types::Ball {
         source: TurnId(format!("turn-{id}")),
         injected_count: 0,
         status: ContentStatus::Active,
+    created_at: Some(chrono::Utc::now()),
     }];
     b
 }
@@ -274,6 +275,7 @@ async fn remove_content_deducts_proportionally() {
         source: TurnId("turn-2".into()),
         injected_count: 0,
         status: ContentStatus::Active,
+    created_at: Some(chrono::Utc::now()),
     });
     seed(&store, vec![b], vec![]).await;
 
@@ -443,6 +445,7 @@ fn content(id: u64, text: &str) -> dayu_domain::types::Content {
         source: TurnId(format!("turn-{id}")),
         injected_count: 0,
         status: ContentStatus::Active,
+    created_at: Some(chrono::Utc::now()),
     }
 }
 
