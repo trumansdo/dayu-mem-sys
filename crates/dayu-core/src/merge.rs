@@ -338,6 +338,15 @@ pub struct MergeReport {
     pub balls_removed: usize,
     /// 是否试运行（`dry_run = true` 时只统计不落库）
     pub dry_run: bool,
+    /// 最大簇的球数
+    ///
+    /// 并查集是**传递**的：A~B、B~C 就算 A 与 C 无关也会同簇。链式传播能把
+    /// 一片语义不相关的球串成一个大簇，合并后等于把整片记忆揉成一个球。
+    /// 这个数字必须被观测，否则收缩率再漂亮也可能是灾难。
+    pub max_cluster_size: usize,
+    /// 簇大小的 P50 / P90
+    pub cluster_size_p50: usize,
+    pub cluster_size_p90: usize,
 }
 
 /// 并查集：用路径压缩 + 按秩合并，`O(α(n))`
@@ -450,6 +459,18 @@ pub async fn sweep(
     let mut clusters: HashMap<usize, Vec<Ball>> = HashMap::new();
     for (i, ball) in balls.into_iter().enumerate() {
         clusters.entry(uf.find(i)).or_default().push(ball);
+    }
+
+    let mut sizes: Vec<usize> = clusters
+        .values()
+        .map(|c| c.len())
+        .filter(|n| *n >= 2)
+        .collect();
+    sizes.sort_unstable();
+    report.max_cluster_size = sizes.last().copied().unwrap_or(0);
+    if !sizes.is_empty() {
+        report.cluster_size_p50 = sizes[sizes.len() / 2];
+        report.cluster_size_p90 = sizes[(sizes.len() * 9 / 10).min(sizes.len() - 1)];
     }
 
     let mut merges = 0;

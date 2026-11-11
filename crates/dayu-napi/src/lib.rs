@@ -176,6 +176,10 @@ pub struct MergeReportDto {
     pub merged: u32,
     pub balls_removed: u32,
     pub dry_run: bool,
+    /// 最大簇球数：并查集传递性可能把大片无关球串成一簇，这个数字必须被看见
+    pub max_cluster_size: u32,
+    pub cluster_size_p50: u32,
+    pub cluster_size_p90: u32,
 }
 
 // ============================================================
@@ -748,6 +752,9 @@ pub async fn merge_sweep(
         merged: report.merged as u32,
         balls_removed: report.balls_removed as u32,
         dry_run: report.dry_run,
+        max_cluster_size: report.max_cluster_size as u32,
+        cluster_size_p50: report.cluster_size_p50 as u32,
+        cluster_size_p90: report.cluster_size_p90 as u32,
     })
 }
 

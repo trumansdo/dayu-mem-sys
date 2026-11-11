@@ -5,7 +5,13 @@
 #   config/http.toml  ← 远端 HTTP 嵌入（含密钥，不入库）
 #   config/lms.toml   ← 本机 LM Studio
 #
-# db_path / log_dir 由 lib/harness.cjs 在运行时覆盖，不要在这里写死。
+# db_path / log_dir 由 lib/harness.cjs 在运行时覆盖。
+#
+# 这两个键必须**在这里留位**：lib/config.cjs 的 overrides 遇到 base.toml 里
+# 不存在的键会追加到文件末尾，而末尾落在最后一个段（现在是 [merge]）里，
+# 于是 db_path 变成 merge.db_path 被静默忽略，所有运行都写进同一个默认库
+# dayu-mem.tdb。曾经因此把多轮实验的数据混在一起。
+db_path = ""
 
 # --- 流动 ---
 max_flow_depth = 5
@@ -79,6 +85,11 @@ source_cap = 2.0
 embedding_backend = "onnx"
 embedding_model_path = ""
 embedding_tokenizer_path = ""
+# HTTP 后端的三个键必须在这里留位：overrides 的「追加到末尾」会落到最后一个
+# 段里（当前是 [merge]），键就跑到 merge.* 下面去了，顶层反而读不到。
+embedding_api_base = ""
+embedding_api_key = ""
+embedding_api_model = ""
 
 # --- 可观测性 ---
 log_dir = "logs"
