@@ -11,19 +11,19 @@ use crate::types::{BallId, PipeId};
 
 #[derive(Debug, Error)]
 pub enum ValueError {
-    #[error("pipe weight out of range: {0}, expected (0, 1]")]
+    #[error("管道粗细超出范围：{0}，要求 (0, 1]")]
     PipeWeightOutOfRange(f64),
 
-    #[error("negative water amount: {0}")]
+    #[error("水量为负：{0}")]
     NegativeWater(f64),
 
-    #[error("relevance out of range: {0}, expected [0, 1]")]
+    #[error("相关性超出范围：{0}，要求 [0, 1]")]
     RelevanceOutOfRange(f64),
 
-    #[error("negative ball size: {0}")]
+    #[error("球大小为负：{0}")]
     NegativeSize(f64),
 
-    #[error("loss rate out of range: {0}, expected [0, 1)")]
+    #[error("损失率超出范围：{0}，要求 [0, 1)")]
     LossRateOutOfRange(f64),
 }
 
@@ -33,31 +33,31 @@ pub enum ValueError {
 
 #[derive(Debug, Error)]
 pub enum StorageError {
-    #[error("ball not found: {0:?}")]
+    #[error("球不存在：{0:?}")]
     BallNotFound(BallId),
 
-    #[error("pipe not found: {0:?}")]
+    #[error("管道不存在：{0:?}")]
     PipeNotFound(PipeId),
 
-    #[error("transaction failed: {0}")]
+    #[error("事务失败：{0}")]
     TransactionFailed(String),
 
-    #[error("version conflict: expected {expected}, actual {actual}")]
+    #[error("版本冲突：期望 {expected}，实际 {actual}")]
     VersionConflict { expected: u64, actual: u64 },
 
-    #[error("io error: {0}")]
+    #[error("I/O 错误：{0}")]
     Io(String),
 
-    #[error("serialization error: {0}")]
+    #[error("序列化错误：{0}")]
     Serialization(String),
 
-    #[error("internal error: {0}")]
+    #[error("内部错误：{0}")]
     Internal(String),
 
-    #[error("dimension mismatch: expected {expected}, actual {actual}")]
+    #[error("维度不匹配：期望 {expected}，实际 {actual}")]
     DimensionMismatch { expected: usize, actual: usize },
 
-    #[error("operation not supported (skeleton/stub)")]
+    #[error("操作未实现（骨架占位）")]
     Unsupported,
 }
 
@@ -67,19 +67,19 @@ pub enum StorageError {
 
 #[derive(Debug, Error)]
 pub enum JudgeError {
-    #[error("model not loaded")]
+    #[error("模型未加载")]
     ModelNotLoaded,
 
-    #[error("inference failed: {0}")]
+    #[error("推理失败：{0}")]
     InferenceFailed(String),
 
-    #[error("output parse failed: {0}")]
+    #[error("输出解析失败：{0}")]
     OutputParseFailed(String),
 
-    #[error("input too long: {tokens} tokens, limit {limit}")]
+    #[error("输入过长：{tokens} token，上限 {limit}")]
     InputTooLong { tokens: usize, limit: usize },
 
-    #[error("backend unavailable")]
+    #[error("后端不可用")]
     BackendUnavailable,
 }
 
@@ -89,16 +89,16 @@ pub enum JudgeError {
 
 #[derive(Debug, Error)]
 pub enum EmbeddingError {
-    #[error("model not loaded")]
+    #[error("模型未加载")]
     ModelNotLoaded,
 
-    #[error("tokenization failed: {0}")]
+    #[error("分词失败：{0}")]
     TokenizationFailed(String),
 
-    #[error("inference failed: {0}")]
+    #[error("推理失败：{0}")]
     InferenceFailed(String),
 
-    #[error("dimension mismatch: expected {expected}, got {actual}")]
+    #[error("维度不匹配：期望 {expected}，实际 {actual}")]
     DimensionMismatch { expected: usize, actual: usize },
 }
 
@@ -108,31 +108,31 @@ pub enum EmbeddingError {
 
 #[derive(Debug, Error)]
 pub enum FlowError {
-    #[error("no starting balls found")]
+    #[error("没有起始球（无球超过阈值，正常状态非故障）")]
     NoStartingBalls,
 
-    #[error("max flow depth exceeded: {0}")]
+    #[error("超过最大流动深度：{0}")]
     MaxDepthExceeded(usize),
 
-    #[error("max lit balls exceeded: {0}")]
+    #[error("超过最大点亮球数：{0}")]
     MaxLitBallsExceeded(usize),
 
-    #[error("storage error: {0}")]
+    #[error("存储错误：{0}")]
     Storage(#[from] StorageError),
 
-    #[error("embedding error: {0}")]
+    #[error("嵌入错误：{0}")]
     Embedding(#[from] EmbeddingError),
 }
 
 #[derive(Debug, Error)]
 pub enum SettleError {
-    #[error("no lit balls to settle")]
+    #[error("没有可结算的点亮球")]
     NoLitBalls,
 
-    #[error("storage error: {0}")]
+    #[error("存储错误：{0}")]
     Storage(#[from] StorageError),
 
-    #[error("version conflict during settle")]
+    #[error("结算时版本冲突")]
     VersionConflict,
 }
 
@@ -142,27 +142,27 @@ pub enum SettleError {
 
 #[derive(Debug, Error)]
 pub enum CoreError {
-    #[error("storage: {0}")]
+    #[error("存储：{0}")]
     Storage(#[from] StorageError),
 
-    #[error("judge: {0}")]
+    #[error("判别器：{0}")]
     Judge(#[from] JudgeError),
 
-    #[error("embedding: {0}")]
+    #[error("嵌入：{0}")]
     Embedding(#[from] EmbeddingError),
 
-    #[error("flow: {0}")]
+    #[error("流动：{0}")]
     Flow(#[from] FlowError),
 
-    #[error("settle: {0}")]
+    #[error("结算：{0}")]
     Settle(#[from] SettleError),
 
-    #[error("value: {0}")]
+    #[error("取值：{0}")]
     ValueError(#[from] ValueError),
 
-    #[error("config: {0}")]
+    #[error("配置：{0}")]
     Config(String),
 
-    #[error("not initialized")]
+    #[error("未初始化")]
     NotInitialized,
 }

@@ -415,7 +415,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         op: correction::CorrectionOp,
-    ) -> Result<correction::CorrectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<correction::CorrectionOutcome, CoreError> {
         Ok(correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit").await?)
     }
 
@@ -424,7 +424,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         log_id: uuid::Uuid,
-    ) -> Result<correction::CorrectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<correction::CorrectionOutcome, CoreError> {
         Ok(correction::undo_correction(storage, log_id).await?)
     }
 
@@ -436,7 +436,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         ball_id: BallId,
-    ) -> Result<Option<split::SplitOutcome>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Option<split::SplitOutcome>, CoreError> {
         Ok(split::split_ball(
             self.config.as_ref(),
             storage,
@@ -453,7 +453,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         dry_run: Option<bool>,
-    ) -> Result<split::SplitReport, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<split::SplitReport, CoreError> {
         Ok(split::sweep(
             self.config.as_ref(),
             storage,
@@ -472,7 +472,7 @@ impl DayuCore {
         injected: &[(BallId, Vec<f32>)],
         user_embedding: &[f32],
         user_text: &str,
-    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<BallId>, CoreError> {
         Ok(correction::detect_implicit_correction(
             self.config.as_ref(),
             storage,
@@ -493,7 +493,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         mut sub: SubGraph,
-    ) -> Result<SubGraph, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<SubGraph, CoreError> {
         for ball in sub.balls.iter_mut() {
             let has_active = ball
                 .content_list
@@ -529,7 +529,7 @@ impl DayuCore {
         text: &str,
         embedding: &[f32],
         significance: f64,
-    ) -> Result<ArchiveTurnOutcome, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<ArchiveTurnOutcome, CoreError> {
         let ball_id = self.create_ball(storage, text, embedding, significance).await?;
         let contested = self
             .detect_implicit_correction_from_last_turn(storage, embedding, text)
@@ -550,7 +550,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         user_embedding: &[f32],
         user_text: &str,
-    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<BallId>, CoreError> {
         let Some(snap) = storage.latest_injection_snapshot().await? else {
             return Ok(Vec::new());
         };
@@ -579,7 +579,7 @@ impl DayuCore {
     pub async fn correction_logs(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<Vec<dayu_domain::types::CorrectionLog>, Box<dyn std::error::Error + Send + Sync>>
+    ) -> Result<Vec<dayu_domain::types::CorrectionLog>, CoreError>
     {
         Ok(storage.list_correction_logs().await?)
     }
@@ -614,7 +614,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         query_embedding: &[f32],
         significance: f64,
-    ) -> Result<Vec<InjectionBlock>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
             .recall_with_qid(storage, query_embedding, significance, QueryId::new(), None)
             .await?;
@@ -632,7 +632,7 @@ impl DayuCore {
         significance: f64,
         qid: QueryId,
         query_text: Option<&str>,
-    ) -> Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<RecallOutput, CoreError> {
         let span = tracing::info_span!(
             "recall",
             qid = %qid,
@@ -651,7 +651,7 @@ impl DayuCore {
         let qid_out = qid.clone();
         let started = std::time::Instant::now();
 
-        let result: Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> = async move {
+        let result: Result<RecallOutput, CoreError> = async move {
             let outcome = self
                 .flow_engine
                 .flow(storage, query_embedding, significance)
@@ -739,7 +739,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         query_text: &str,
         significance: f64,
-    ) -> Result<Vec<InjectionBlock>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
             .recall_with_text_qid(storage, query_text, significance, QueryId::new())
             .await?;
@@ -753,7 +753,7 @@ impl DayuCore {
         query_text: &str,
         significance: f64,
         qid: QueryId,
-    ) -> Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<RecallOutput, CoreError> {
         let query_embedding = self.embedding_backend.embed(query_text)
             .await
             .map_err(CoreError::Embedding)?;
@@ -798,7 +798,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         query_embeddings: &[&[f32]],
         significance: f64,
-    ) -> Result<Vec<InjectionBlock>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
             .recall_multi_with_qid(storage, query_embeddings, significance, QueryId::new())
             .await?;
@@ -812,7 +812,7 @@ impl DayuCore {
         query_embeddings: &[&[f32]],
         significance: f64,
         qid: QueryId,
-    ) -> Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<RecallOutput, CoreError> {
         let span = tracing::info_span!(
             "recall_multi",
             qid = %qid,
@@ -830,7 +830,7 @@ impl DayuCore {
         let recorder = span.clone();
         let started = std::time::Instant::now();
 
-        let result: Result<RecallOutput, Box<dyn std::error::Error + Send + Sync>> = async move {
+        let result: Result<RecallOutput, CoreError> = async move {
             if query_embeddings.is_empty() {
                 return Ok(RecallOutput {
                     qid,
@@ -904,7 +904,7 @@ impl DayuCore {
         content: &str,
         embedding: &[f32],
         significance: f64,
-    ) -> Result<BallId, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<BallId, CoreError> {
         self.create_ball_with_source(storage, content, embedding, significance, TurnId(String::new()))
             .await
     }
@@ -921,7 +921,7 @@ impl DayuCore {
         embedding: &[f32],
         significance: f64,
         source: TurnId,
-    ) -> Result<BallId, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<BallId, CoreError> {
         // 写入端兜底（docs/13 §6）：内容与已有球高度相似时并进去，不新建
         if self.config.merge.write_enabled
             && let Some(id) = self
@@ -1086,7 +1086,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         items: &[NewBall<'_>],
         link_weight: Option<f64>,
-    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<BallId>, CoreError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
@@ -1148,7 +1148,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         items: &[(String, Vec<f32>, f64)],
-    ) -> Result<Vec<BallId>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<BallId>, CoreError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
@@ -1180,12 +1180,12 @@ impl DayuCore {
         a: BallId,
         b: BallId,
         weight: f64,
-    ) -> Result<PipeId, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<PipeId, CoreError> {
         if a == b {
-            return Err("不能把球连到它自己".into());
+            return Err(CoreError::Config("不能把球连到它自己".into()));
         }
         if storage.get_ball(a).await?.is_none() || storage.get_ball(b).await?.is_none() {
-            return Err(format!("球不存在: {a:?} / {b:?}").into());
+            return Err(CoreError::Config(format!("球不存在: {a:?} / {b:?}")));
         }
         let id = storage.allocate_pipe_id().await?;
         let now = chrono::Utc::now();
@@ -1246,7 +1246,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         edges: &[(BallId, BallId, f64)],
-    ) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<usize, CoreError> {
         if edges.is_empty() {
             return Ok(0);
         }
@@ -1323,7 +1323,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         id: BallId,
-    ) -> Result<Option<Ball>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Option<Ball>, CoreError> {
         Ok(storage.get_ball(id).await?)
     }
 
@@ -1332,7 +1332,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         status: Option<BallStatus>,
-    ) -> Result<Vec<Ball>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<Ball>, CoreError> {
         Ok(storage.list_balls(status).await?)
     }
 
@@ -1340,7 +1340,7 @@ impl DayuCore {
     pub async fn list_pipes(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<Vec<Pipe>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Vec<Pipe>, CoreError> {
         Ok(storage.list_pipes().await?)
     }
 
@@ -1350,7 +1350,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         id: BallId,
         status: BallStatus,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<(), CoreError> {
         let mut tx = storage.begin_transaction().await?;
         tx.update_ball_status(id, status).await?;
         tx.commit().await?;
@@ -1361,7 +1361,7 @@ impl DayuCore {
     pub async fn stats(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<CoreStats, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<CoreStats, CoreError> {
         let active = storage.list_balls(Some(BallStatus::Active)).await?;
         let archived = storage.list_balls(Some(BallStatus::Archived)).await?;
         Ok(CoreStats {
@@ -1378,7 +1378,7 @@ impl DayuCore {
     pub async fn merge_sweep(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<merge::MergeReport, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<merge::MergeReport, CoreError> {
         Ok(merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await?)
     }
 
@@ -1389,7 +1389,7 @@ impl DayuCore {
     pub async fn similarity_sweep(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<merge::SimilaritySweepReport, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<merge::SimilaritySweepReport, CoreError> {
         Ok(merge::similarity_sweep(self, storage).await?)
     }
 
@@ -1397,7 +1397,7 @@ impl DayuCore {
     pub async fn archive_sweep(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<ArchiveReport, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<ArchiveReport, CoreError> {
         let now = chrono::Utc::now();
         let cfg = self.config.as_ref();
         let active = storage.list_balls(Some(BallStatus::Active)).await?;
@@ -1468,7 +1468,7 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         ids: &[BallId],
-    ) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<usize, CoreError> {
         if ids.is_empty() {
             return Ok(0);
         }
