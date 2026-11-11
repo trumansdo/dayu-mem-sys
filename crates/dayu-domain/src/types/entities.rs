@@ -167,7 +167,13 @@ pub struct FlowPath {
 /// 注入块
 #[derive(Clone, Debug)]
 pub struct InjectionBlock {
+    /// 原始内容（不含措辞），用于程序处理与去重
     pub text: String,
+    /// 系统侧生成的完整渲染文本（含四档措辞），直接拼进注入区
+    ///
+    /// 条目 77：措辞不是装饰性文案，是**给模型的可靠性信号**——清晰档
+    /// 表示内容明确可引用，模糊印象档表示方向大致对但细节可能不准。
+    pub rendered: String,
     pub ball_ids: Vec<BallId>,
     pub confidence: InjectionConfidence,
     pub token_count: usize,

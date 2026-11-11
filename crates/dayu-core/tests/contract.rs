@@ -564,3 +564,138 @@ async fn archive_sweep_retires_only_stale_thin_pipes() {
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].id, dayu_domain::types::PipeId(0));
 }
+
+// ============================================================
+// 结算可见性 / 可复现性 / 并发 / 崩溃恢复
+// ============================================================
+
+/// 条目 63：`recall` 返回后立刻可读强化——结算不能是"稍后生效"
+#[tokio::test]
+async fn settlement_is_visible_immediately_after_recall() {
+    let store = temp_store();
+    let core = core();
+    seed(&store, vec![ball(1, 5.0, [0.6, 0.6])], vec![]).await;
+
+    let _ = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+
+    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    assert!(
+        after.ball_stored_size > 5.0,
+        "recall 返回时强化必须已落库，实际 {}",
+        after.ball_stored_size
+    );
+    assert!(after.last_watered > chrono::DateTime::<chrono::Utc>::MIN_UTC);
+}
+
+/// 条目 101：相同输入 → 注入块顺序与文本完全一致（前缀缓存的前提）
+#[tokio::test]
+async fn identical_input_produces_identical_injection() {
+    let store = temp_store();
+    let core = core();
+    seed(
+        &store,
+        vec![
+            ball(1, 5.0, [0.6, 0.6]),
+            ball(2, 5.0, [0.6, 0.6]),
+            ball(3, 5.0, [0.6, 0.6]),
+        ],
+        vec![],
+    )
+    .await;
+
+    let first = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+    let second = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+
+    let keys = |blocks: &[dayu_domain::types::InjectionBlock]| {
+        blocks
+            .iter()
+            .map(|b| (b.ball_ids.clone(), b.rendered.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(&first),
+        keys(&second),
+        "同一输入两次召回的注入顺序与文本必须完全一致"
+    );
+}
+
+/// 条目 81：多 task 并发读 + 单写，不丢更新、不 panic
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_reads_and_writes_do_not_lose_updates() {
+    let store = Arc::new(temp_store());
+    let core = Arc::new(core());
+    seed(
+        &store,
+        (0..8).map(|i| ball(i, 1.0, [0.6, 0.6])).collect(),
+        vec![],
+    )
+    .await;
+
+    let mut tasks = Vec::new();
+    // 4 个读
+    for _ in 0..4 {
+        let s = Arc::clone(&store);
+        let c = Arc::clone(&core);
+        tasks.push(tokio::spawn(async move {
+            for _ in 0..10 {
+                let _ = c.recall(&*s, &[0.6, 0.6], 1.0).await;
+            }
+        }));
+    }
+    // 2 个写
+    for i in 0..2u64 {
+        let s = Arc::clone(&store);
+        let c = Arc::clone(&core);
+        tasks.push(tokio::spawn(async move {
+            for k in 0..10 {
+                let _ = c
+                    .create_ball(&*s, &format!("并发写入 {i}-{k}"), &[0.6, 0.6], 1.0)
+                    .await;
+            }
+        }));
+    }
+    for t in tasks {
+        t.await.expect("并发任务不该 panic");
+    }
+
+    // 8 个原始球 + 20 次写入（可能被兜底吸收，但绝不该丢球）
+    let count = store.list_balls(None).await.unwrap().len();
+    assert!(count >= 8, "原始球不能丢，实际 {count}");
+}
+
+/// 条目 83：进程被 kill -9 后重开，已提交事务必须还在
+///
+/// 同进程内做不到「不 drop 就重开」——TriviumDB 的文件锁在 fd 上，
+/// 不释放就是 `Database is already opened`。所以用子进程：写库后直接
+/// `abort()`（等价 kill -9，锁由 OS 回收），父进程再打开验证 WAL 重放。
+#[tokio::test]
+async fn reopening_after_crash_replays_wal() {
+    // 子进程分支：写一条球然后 abort
+    if std::env::var("DAYU_CRASH_CHILD").is_ok() {
+        let path = std::env::var("DAYU_CRASH_DB").expect("子进程需要 DAYU_CRASH_DB");
+        let store = dayu_storage::TriviumStorage::with_dim(&path, 2).unwrap();
+        let mut tx = store.begin_transaction().await.unwrap();
+        tx.upsert_ball(&ball(1, 5.0, [0.6, 0.6])).await.unwrap();
+        tx.commit().await.unwrap();
+        // 不给 Drop 机会
+        std::process::abort();
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crash.tdb");
+    let path_str = path.to_str().unwrap().to_string();
+
+    let exe = std::env::current_exe().expect("取测试二进制路径");
+    let status = std::process::Command::new(exe)
+        .args(["--exact", "reopening_after_crash_replays_wal", "--nocapture"])
+        .env("DAYU_CRASH_CHILD", "1")
+        .env("DAYU_CRASH_DB", &path_str)
+        .status()
+        .expect("启动子进程");
+    assert!(!status.success(), "子进程应被 abort 终止");
+
+    let reopened = dayu_storage::TriviumStorage::with_dim(&path_str, 2).unwrap();
+    let ball = reopened.get_ball(BallId(1)).await.unwrap();
+    assert!(ball.is_some(), "已提交事务必须在 WAL 重放后存活");
+    assert_eq!(ball.unwrap().ball_stored_size, 5.0);
+}

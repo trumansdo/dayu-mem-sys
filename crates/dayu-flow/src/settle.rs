@@ -725,7 +725,25 @@ impl SettleEngine {
             }
 
             let combined = texts.join("\n");
-            let token_count = estimate_tokens(&combined, self.config.chars_per_token);
+            // 条目 77：四档措辞由系统侧生成。主题取首条内容的开头——
+            // 注入阶段拿不到原始 query 文本，用它作为「关于 X」的 X。
+            let topic = truncate_chars(&texts[0], 16);
+            let rendered = match confidence {
+                InjectionConfidence::Clear => {
+                    format!("[记忆] 关于「{topic}」，我记得：{combined}")
+                }
+                InjectionConfidence::DeepImpression => {
+                    format!("我对「{topic}」有比较深的印象……{combined}")
+                }
+                InjectionConfidence::Impression => {
+                    format!("我对「{topic}」有印象……{combined}")
+                }
+                InjectionConfidence::FaintImpression => {
+                    format!("我对「{topic}」有模糊的印象……{combined}")
+                }
+            };
+            // 预算按实际注入的文本算，不是按纯内容算
+            let token_count = estimate_tokens(&rendered, self.config.chars_per_token);
 
             if let InjectionMode::Token = self.config.injection_mode {
                 if token_count > token_budget {
@@ -736,6 +754,7 @@ impl SettleEngine {
 
             blocks.push(InjectionBlock {
                 text: combined,
+                rendered,
                 ball_ids: vec![ball_id],
                 confidence,
                 token_count,
@@ -751,6 +770,15 @@ impl SettleEngine {
 // ============================================================
 // 工具函数
 // ============================================================
+
+/// 截断到 `n` 个字符（按 char 计，不按字节）
+fn truncate_chars(text: &str, n: usize) -> String {
+    let mut out: String = text.chars().take(n).collect();
+    if text.chars().count() > n {
+        out.push('…');
+    }
+    out
+}
 
 /// 多源查询的均值向量（未归一化——余弦相似度自己会归一化）
 fn mean_query(queries: &[&[f32]]) -> Vec<f32> {
@@ -1901,6 +1929,31 @@ mod tests {
             Some(&InjectionConfidence::Impression),
             "cos=0.55 应为有印象档"
         );
+
+        // 条目 77：四档措辞由系统侧生成，每档的开头必须不同——
+        // 否则模型看不出这条记忆有多可靠
+        let rendered: HashMap<u64, &str> = r
+            .injection_blocks
+            .iter()
+            .flat_map(|b| b.ball_ids.iter().map(move |id| (id.0, b.rendered.as_str())))
+            .collect();
+        assert!(
+            rendered[&0].starts_with("[记忆] 关于「清晰」"),
+            "清晰档措辞：{}",
+            rendered[&0]
+        );
+        assert!(
+            rendered[&1].starts_with("我对「较深印象」有比较深的印象"),
+            "深印象档措辞：{}",
+            rendered[&1]
+        );
+        assert!(
+            rendered[&2].starts_with("我对「有印象」有印象"),
+            "印象档措辞：{}",
+            rendered[&2]
+        );
+        // 内容本体必须原样保留在渲染文本里
+        assert!(rendered[&0].ends_with("清晰"));
     }
 
     /// 条目 67「折扣触底」
