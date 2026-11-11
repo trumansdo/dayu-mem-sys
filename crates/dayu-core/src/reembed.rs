@@ -90,11 +90,12 @@ pub async fn reembed_all(
         balls.truncate(max_balls);
     }
     report.total = balls.len();
-    report.old_dim = balls
-        .first()
-        .map(|b| b.embedding.len())
-        .filter(|d| *d > 0)
-        .unwrap_or(0);
+    report.old_dim = balls.first().map(|b| b.embedding.len()).unwrap_or(0);
+    if report.old_dim == 0 && !balls.is_empty() {
+        // 有球但第一个球的向量是空的：数据异常（写入时嵌入失败却落了库）。
+        // 不静默——这种情况重算出来的新库会「看起来迁移成功」但语义不可靠。
+        tracing::warn!(total = balls.len(), "旧库存在空向量，迁移结果的语义可能不可靠");
+    }
 
     // 逐球重算嵌入
     let mut migrated: Vec<Ball> = Vec::with_capacity(balls.len());

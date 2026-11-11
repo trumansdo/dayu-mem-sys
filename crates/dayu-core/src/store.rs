@@ -8,8 +8,6 @@
 //! - `TriviumStorage::open_checked` 负责「不符就拒绝」
 //! - 这里负责「从配置拼出期望的元数据、决定要不要校验」
 
-use std::sync::Arc;
-
 use dayu_domain::error::CoreError;
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::Config;
@@ -35,7 +33,7 @@ pub fn expected_meta(config: &Config, dim: usize) -> Option<StoreMeta> {
 pub fn open_store(
     path: &str,
     config: &Config,
-    backend: &Arc<dyn EmbeddingBackend>,
+    backend: &dyn EmbeddingBackend,
 ) -> Result<TriviumStorage, CoreError> {
     let dim = backend.dimension();
     if dim == 0 {
@@ -63,8 +61,8 @@ mod tests {
     use super::*;
     use dayu_embedding::TestEmbeddingBackend;
 
-    fn backend(dim: usize) -> Arc<dyn EmbeddingBackend> {
-        Arc::new(TestEmbeddingBackend::new(dim))
+    fn backend(dim: usize) -> TestEmbeddingBackend {
+        TestEmbeddingBackend::new(dim)
     }
 
     /// `TriviumStorage` 没实现 `Debug`，`unwrap_err` 用不了
@@ -91,7 +89,7 @@ mod tests {
         let meta = expected_meta(&config, 512).unwrap();
         assert_eq!(meta.dim, 512);
         assert!(meta.normalized);
-        assert!(meta.fingerprint.starts_with("sha256:"));
+        assert_eq!(meta.fingerprint, "infinilabs/pizza-embed-zh-small-v1|512|true");
     }
 
     #[test]

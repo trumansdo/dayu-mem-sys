@@ -167,7 +167,7 @@ impl Registry {
             .ok_or_else(|| anyhow::anyhow!("store 路径非 UTF-8: {}", path.display()))?;
 
         // 走统一入口：维度取后端实际值 + 校验嵌入模型指纹
-        let storage = dayu_core::store::open_store(path_str, &self.config, &self.backend)
+        let storage = dayu_core::store::open_store(path_str, &self.config, self.backend.as_ref())
             .map_err(|e| anyhow::anyhow!("打开 namespace 库失败（{namespace}）：{e}"))?;
         let core = DayuCore::new(Arc::clone(&self.config), Arc::clone(&self.backend))
             .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{namespace}）：{e}"))?;

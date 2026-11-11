@@ -1,56 +1,50 @@
-feat: 配置审计写日志文件、Content 加时间戳、文档对齐三条决策
+refactor: U-10 专项审查新代码，删掉手写 SHA-256
 
-## U-3 配置审计：写日志文件，不进库
+## R1 手写 200 行 SHA-256 → 明文拼接（最重要）
 
-条目 9.7 原本要求「写入 param_change_log 表」。改掉的理由是存储形态：
+指纹的用途是「判断两个库是不是同一个向量空间」，要的是**相等比较**、
+不是抗碰撞。SHA-256 在这里唯一的好处是定长，而 `model_id|dim|normalized`
+拼起来也就几十字节。
 
-现有 correction_log 存在**一个内部节点的 payload 里**（整个 Vec 序列化），
-每次追加是「读全部 → 加一条 → 写回」，n 条时 O(n²)。纠正操作很少所以没
-暴露问题，但配置审计**每次启动都可能写一条**，一个月几百条、每条还带
-配置快照，会变成几 MB 的单个节点。
+手写加密原语是明确的反模式（docs/Rust最佳实践文档.md：不重复造轮子，
+优先用经过验证的开源方案）——而这里连轮子都不需要。
 
-而且配置审计是**运维日志不是记忆**：记忆要能被检索注入，审计要能被 rg、
-被归档、被轮转。
+删掉 `sha256_hex` + 64 个 K 常量 + FIPS 标准向量测试，改为：
 
-实现（crates/dayu-config/src/audit.rs）：
-- 快照存 `{store}.config_snapshot.json`（只存一份，用于下次比对）
-- 变更时 `tracing::info!(target = "dayu::config_audit", ...)` 落到 logs/
-- 递归 diff 出点分路径（`merge.write_threshold`）+ old/new 值
-- 首次运行只写快照不产生审计（「第一次启动」不是「一次变更」）
-- 快照损坏不阻断启动，删掉重建并打 warn
-- operator 取 DAYU_OPERATOR，不自动推断用户名（CI/容器/换机器会误导）
+    fingerprint = "{model_id}|{dim}|{normalized}"
 
-接入：CLI main 入口、serve 的 Registry::new。napi 未接（宿主进程生命周期短）。
+好处不只是少 200 行：**人读得懂**。`cat dayu.tdb.meta.json` 一眼看出
+这个库是哪个模型建的，不用去算哈希反查。
 
-## 同时取消热更新（用户决策）
+docs/02 条目 6.8 已同步。
 
-条目 9.7 原文讲 arc-swap 热更新。改为「配置变更必须重启」，理由是
-**换嵌入模型必须先迁移**：条目 6.8 要求库内向量空间单一，热更新会让
-「旧向量 + 新模型」在同一进程内共存。重启是唯一能强制插入迁移检查的时机。
+## R2 静默吞掉空向量
 
-重启顺序不能反：先校验 StoreMeta 指纹（阶段 18 已有），不符则中断并要求
-`dayu reembed`，通过才加载配置。
+reembed 的 old_dim 用 `.filter(|d| *d > 0).unwrap_or(0)`——有球但第一个球
+向量为空时静默当 0 处理。这种库重算出来会「看起来迁移成功」但语义不可靠。
+改为 warn。
 
-docs/01 9.7、docs/02 9.7 已同步改写。
+## R3 多余 clone
 
-## U-5 Content 加 created_at
+audit.rs 的 `changes.clone()` 把整个变更列表复制一遍只为同时喂给 audit
+和日志。直接 move，日志读 `audit.changes`。
 
-`Content.created_at: Option<DateTime<Utc>>`（带时区），`#[serde(default)]`
-向后兼容，旧数据为 None 时过滤回落到球的 created_at。
+## R4 删除规则可测化
 
-为什么不把时间拼进 text：会污染嵌入（时间词稀释语义），而且没法用来过滤
-（要过滤得先解析每条文本）。
+remove_store 的「删哪些文件」埋在 for 循环的嵌套布尔里。这是**不可逆操作
+的作用范围**，却没法单独测。提取 `is_store_file(name, stem)` + 11 条断言。
 
-15 处构造点已补。**过滤逻辑尚未接**（/search 仍忽略 as_of_date）。
+## R5 签名
 
-## U-4 / U-7 / U-2 文档对齐
+`open_store` 的 `&Arc<dyn EmbeddingBackend>` → `&dyn EmbeddingBackend`。
+函数内不 clone Arc，`&Arc<T>` 会把「调用方必须持有 Arc」这个无关约束
+泄漏给签名。
 
-- U-4 加密归档：决定不做。条目 2.14 / 7.2 里的「或加密归档」已删，
-  只保留物理删除（物理删除已满足「不可逆」）
-- U-7 摘要/抽象：决定不做。摘要的替代品是冷层转存（条目 85），
-  抽象就是合并（mergeSweep）。docs/03 §21.2 已改为「不做」+ 理由
-- U-2 docs/03 §21.2 表过期：mergeBalls/splitBall/reembed 标记为已提供
+## 审查通过项
+
+库代码 unwrap/expect/panic 0 处；MetaError 具名枚举带 source() 链；
+unsafe 仅测试里的 set_var（带 SAFETY 注释）；公开项文档注释都写「为什么」。
 
 ## 数字
 
-357 通过 / 0 失败，clippy 0 警告。新增测试 8 个（配置审计）。
+357 通过 / 0 失败，clippy 0 警告。PROGRESS 新增 18.7 审查记录。

@@ -116,7 +116,7 @@ pub fn check_and_record(
     let audit = ConfigAudit {
         version: prev.version + 1,
         timestamp: Utc::now(),
-        changes: changes.clone(),
+        changes,
         operator: std::env::var("DAYU_OPERATOR").unwrap_or_else(|_| "<unknown>".to_string()),
     };
 

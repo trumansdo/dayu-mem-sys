@@ -267,7 +267,7 @@ fn main() -> anyhow::Result<()> {
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.merge_sweep(&store))
@@ -328,7 +328,7 @@ fn main() -> anyhow::Result<()> {
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.split_sweep(&store, None))
@@ -363,7 +363,7 @@ fn main() -> anyhow::Result<()> {
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, &backend)?;
+            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
