@@ -1,43 +1,34 @@
-feat(serve): 暴露注入诊断字段 + 可设置的假时钟
+docs(eval): 连续对话召回首轮结果——扩散对注入零贡献
 
-为「连续对话召回」基准做准备。原来的 `/search` 只回「命中了谁、来自哪条
-对话、余弦多少」——所有机制都测不出来：联想、强化、衰减都体现在
-「怎么命中的」和「这个球现在多强」上。
+LoCoMo 4 题 / 4 对话 / 2351 回合，按对话时间轴重放（假时钟），
+灌到证据 session 时当场提问。
 
-## 1. InjectionBlock 带跳数
+## 结果
 
-`hops: Vec<usize>`，与 `ball_ids` 一一对应，0 = 起始球本身。
+即时召回 0.75，延迟召回 0.50——延迟比即时更差。库在增长，噪音同步增长，
+正确答案被后来灌入的 400 多回合稀释。这是「记忆」与「检索」的分界：
+RAG 加文档只会更好，记忆加内容会产生干扰。
 
-评测要回答「联想有没有用」，必须能区分「直接想起来」和「顺着水走过来」。
-`sorted` 只给排序结果，跳数在 `lit_balls[].depth` 里——之前被忽略了
-（参数名 `_lit_balls`）。
+## 核心发现
 
-## 2. /search 返回诊断字段
+mean_start = 3.0，mean_diffused = 0.0，diffusion_share = 0.0，
+hit_by_start = 1.00，mean_hop = 0.0。
 
-MemoryOut 新增：
+24 个注入项全部是跳数 0 的起始球，扩散球一条都没进过注入集。
 
-  tier        clear / deep_impression / impression / faint_impression
-  is_start    hop == 0
-  hop         从起始球走了几跳
-  ball_size   size_effective（含时间衰减）
+## 两个原因叠加
 
-## 3. 可设置的假时钟
+1. token 预算先被占满：2048 tokens，LoCoMo 单回合 60-80 字，3 条就见底
+2. 排序键是纯语义相似度（settle.rs:654，a=1 b=0）：
+   起始球定义就是余弦 Top-N，扩散球余弦必然更低，永远排在后面
 
-`MockClock`（dayu-domain）+ `Registry::set_clock`。
+与 15 组参数扫描的结论一致：调水量/损耗/补充全部 ±0.0pp，不是预算被
+max_balls_inject 卡死，是排序结构决定的。
 
-`DAYU_TEST_CLOCK=1` 时启用，生产环境仍是 `SystemClock`——否则外部请求
-可以把时钟拨到任何地方。
+## 影响
 
-三个入口都会拨钟：
+当前实现里记忆流动力学对检索零贡献，只服务强化与离线巩固。
+docs/01 条目 4「联想帮助回忆」的设计意图没有被兑现。
 
-  /store        用这条对话的 timestamp
-  /store_batch  用批内最后一个 timestamp（同场对话内时间差分钟级，衰减按天）
-  /search       用 as_of_date
-
-这样把 LoCoMo / LongMemEval 按 session 时间顺序灌进去，衰减、归档、强化
-就按对话的真实时间轴演化，几分钟内就能跑完一年。
-
-## 验证
-
-cargo test --workspace --all-features：全通过
-cargo clippy --workspace --all-targets --all-features：0 警告
+报告给出三条修法（改文档重新定位 / 排序加路径奖励 / 扩散固定配额），
+建议先写清现状再做对照实验，拿到数据前不动排序。
