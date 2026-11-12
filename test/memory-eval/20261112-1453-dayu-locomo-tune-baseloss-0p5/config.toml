@@ -1,0 +1,165 @@
+# 测试基准配置（唯一完整配置）
+#
+# 其余配置只写与本文件的差异，由 lib/config.cjs 按行合并：
+#   config/onnx.toml  ← 本地 ONNX 模型
+#   config/http.toml  ← 远端 HTTP 嵌入（含密钥，不入库）
+#   config/lms.toml   ← 本机 LM Studio
+#
+# db_path / log_dir 由 lib/harness.cjs 在运行时覆盖。
+#
+# 这两个键必须**在这里留位**：lib/config.cjs 的 overrides 遇到 base.toml 里
+# 不存在的键会追加到文件末尾，而末尾落在最后一个段（现在是 [merge]）里，
+# 于是 db_path 变成 merge.db_path 被静默忽略，所有运行都写进同一个默认库
+# dayu-mem.tdb。曾经因此把多轮实验的数据混在一起。
+db_path = ""
+
+# --- 流动 ---
+max_flow_depth = 5
+max_lit_ball_count = 50
+total_water_budget = 2.5
+supplement_ratio = 0.2
+max_supplement_ratio = 2.0
+supplement_threshold = 0.45
+split_mode = "Weighted"
+min_water_threshold = 0.01
+strong_cue_threshold = 0.8
+strong_cue_multiplier = 3.0
+
+# --- 起始球 ---
+start_top_n = 10
+start_ball_threshold = 0.3
+start_ball_relative_threshold = 0.85
+start_dedupe_threshold = 0.95
+
+# --- 路径与折扣 ---
+discount_per_hop = 0.1
+min_discount = 0.5
+flow_context_blend_alpha = 0.2
+
+# --- 损失与阻塞 ---
+base_loss = 0.5
+loss_pipe_factor = 0.8
+loss_max = 0.8
+blocked_discount = 0.1
+blocked_cap = 5.0
+blocked_decay = 7.0
+
+# --- 结算 ---
+strengthen_eligibility_threshold = 0.7
+min_strengthen_value = 0.05
+base_reinforcement = 0.1
+supplement_reinforce_ratio = 0.5
+min_reinforcement_threshold = 0.001
+pipe_strengthen_factor = 0.05
+min_pipe_reinforce_threshold = 0.01
+ball_stability_max = 30.0
+ball_stability_k = 1.0
+size_saturation_gamma = 1.0
+
+# --- 注入与排序 ---
+injection_mode = "Token"
+token_budget = 2048
+max_balls_per_inject = 10
+chars_per_token = 4
+tokens_per_size = 20.0
+pipe_thickness_ceiling = 1.0
+sort_exponent_a = 1.0
+sort_exponent_b = 0.0
+render_clear_threshold = 0.7
+render_deep_impression_threshold = 0.6
+render_impression_threshold = 0.5
+impression_threshold = 0.3
+
+# --- 归档 ---
+archive_inactive_days = 90.0
+archive_size_threshold = 0.2
+max_active_balls = 10000
+
+# --- 多源 ---
+multi_source_overlap_threshold = 0.3
+multi_source_merge_cap = 1.5
+source_bonus = 0.2
+source_cap = 2.0
+
+# --- 嵌入（默认本地 ONNX，具体路径见 config/onnx.toml）---
+embedding_backend = "http"
+embedding_model_path = ""
+embedding_tokenizer_path = ""
+# HTTP 后端的三个键必须在这里留位：overrides 的「追加到末尾」会落到最后一个
+# 段里（当前是 [merge]），键就跑到 merge.* 下面去了，顶层反而读不到。
+embedding_api_base = "http://127.0.0.1:1234/v1"
+embedding_api_key = "lm-studio"
+embedding_api_model = "text-embedding-qwen3-embedding-0.6b"
+
+# --- 可观测性 ---
+log_dir = "test/memory-eval/20261112-1453-dayu-locomo-tune-baseloss-0p5/logs"
+log_level = "warn"
+log_retention_days = 3
+metrics_enabled = false
+metrics_retention_days = 3
+
+# ============================================================
+# 球合并（docs/13-球合并机制.md）
+# ------------------------------------------------------------
+# 两条路径共用同一套合并规则，只是候选集与阈值不同。
+# 阈值必须落在「语义反转」与「同事实不同细节」之间：
+#   完全副本 0.9691 / 同事实不同细节 0.9315 / 换词改写 0.9161 / 语义反转 0.8282
+# 低于 0.80 会被配置校验直接拒绝。
+# ============================================================
+
+[merge]
+# 写入端兜底：建球前先查邻居，命中则合并进已有球
+write_enabled = true
+write_threshold = 0.90
+write_top_k = 3
+
+# 离线合并：定时扫描全库，清理历史遗留的近似副本
+offline_enabled = true
+offline_threshold = 0.88
+offline_max_balls = 2000
+offline_neighbor_k = 8
+offline_max_merges = 500
+merge_archived = false
+
+# 试运行：只统计不落库
+dry_run = false
+
+# ============================================================
+# 球分裂（docs/01 条目 63）
+#
+# 判据只有两条：内容条数够、内聚度低。两个都是配置，不写死——
+# 阈值该多少取决于嵌入模型和语料。
+# ============================================================
+
+[split]
+# 离线分裂是否启用
+offline_enabled = true
+# 内聚度阈值：球内内容两两平均余弦低于此值 → 语义方向不集中
+cohesion_threshold = 0.6
+# 内容条数下限：少于这个数不判断（样本不足，可能是噪声）
+min_contents = 5
+# 聚类阈值：组内平均余弦 ≥ 此值才归为一组。必须严格大于 cohesion_threshold
+cluster_threshold = 0.75
+max_balls = 2000
+max_splits = 100
+dry_run = false
+
+# ============================================================
+# 离线巩固的定时调度（docs/03 §22、条目 165）
+#
+# 由 dayu-serve 常驻进程自己按间隔跑，不依赖任何 agent 客户端活着。
+# 顺序固定：merge → split → similarity → archive。
+#
+# 默认关闭：评测时 namespace 数 = 样本数（100–500），
+# 一轮巩固遍历全部 namespace 会把评测拖慢。生产环境才打开。
+# ============================================================
+
+[consolidation]
+enabled = false
+# 多久跑一轮（秒）。太频繁会让图剧烈变形，观测上看不出是哪个参数造成的
+interval_secs = 3600
+# 空闲多久才算「没人用」（秒）。必须小于 interval_secs
+idle_secs = 300
+# 一轮最多处理多少个 namespace，剩下的下一轮继续
+max_namespaces_per_round = 8
+dry_run = false

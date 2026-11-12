@@ -699,3 +699,45 @@ cargo clippy --workspace --all-targets    0 警告
 ### 21.4 警告
 
 最优值是为合成语料调的（15 领域共享主题词）。真实库领域更稀疏，`budget=0.5` 可能让跨领域联想完全失效。**应在自己的语料上跑 `tune.cjs`，不要照搬。**
+
+---
+
+## 阶段 22：公开基准上的参数寻优（LoCoMo）
+
+**日期**：2026-11-12
+**报告**：`test/out/tune-eval-report.md` + `docs/10` §13
+**脚本**：`test/memory-eval/tune-eval.cjs`（新增 `--set` 支持）
+**数据**：`test/memory-eval/tune-2026-11-12T07-18-22-256Z.json`
+
+### 22.1 方法
+
+LoCoMo，20 题 stratified seed=0，qwen3-0.6b。单因子扫描 15 组，每组独立起 `dayu-serve`、独立库、完整重灌。约 95 分钟。
+
+`run-eval.cjs` 新增 `--set k=v,...` 任意配置覆盖（走 `config.cjs` 的 `applyOverrides`）。
+
+### 22.2 结果
+
+| 参数 | 值 | R@10 | Δ |
+|:--|--:|--:|--:|
+| (基线) | — | 90 | — |
+| `total_water_budget` | 0.5 / 1.0 / 2.5 / 4.0 | 90 | **0.0** |
+| `start_top_n` | 3 | **70** | **−20pp** |
+| `start_top_n` | 5 | **85** | **−5pp** |
+| `start_top_n` | 10 | 90 | 0.0 |
+| `start_ball_relative_threshold` | 0.7 / 0.85 | 90 | 0.0 |
+| `base_loss` | 0.2 / 0.5 | 90 | 0.0 |
+| `supplement_threshold` | 0.4 / 0.45 / 0.55 | 90 | 0.0 |
+
+### 22.3 三条结论
+
+1. **扩散机制对 Recall@k 零贡献**：水量、损耗、补充三组参数全部 ±0.0pp。原因是 `start_top_n = max_balls_per_inject = 10`——注入预算正好被起始球占满，扩散出来的球排不进 Top-K。
+2. **`start_top_n` 是唯一有效参数，越大越好**：3 → 70%、5 → 85%、10 → 90%。它直接决定注入预算能装多少候选。
+3. **与阶段 21（自有语料）结论相反**：自有语料 0.5 水量 + top_n 3 最优；LoCoMo 水量无关 + top_n 10 最优。原因是相关集密度不同——自有语料相关集几百个（要挑），LoCoMo 只有几个（要多装）。**参数最优值依赖语料的相关集密度。**
+
+### 22.4 待验证（最重要的假设）
+
+`start_top_n` 与 `max_balls_per_inject` 当前都是 10，无法区分「起始球多」和「预算大」的贡献。若「top_n=10 + 预算=20」优于「top_n=10 + 预算=10」，说明扩散确实有贡献，只是被预算卡死了。
+
+### 22.5 局限
+
+n=20 且 R@10=90% 接近天花板，±5pp 可能是噪声；单 seed；top_n 只测到 10。

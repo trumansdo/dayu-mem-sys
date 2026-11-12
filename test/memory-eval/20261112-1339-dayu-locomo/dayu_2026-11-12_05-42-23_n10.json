@@ -1,0 +1,355 @@
+{
+  "meta": {
+    "timestamp": "2026-11-12T05:42:23.339674+00:00",
+    "adapter": "dayu",
+    "dataset": "locomo",
+    "granularity": "turn-level",
+    "n_questions": 10,
+    "top_k_values": [
+      1,
+      5,
+      10
+    ],
+    "workers": 2,
+    "elapsed_s": 181.3
+  },
+  "metrics": {
+    "n_total": 10,
+    "n_answerable": 10,
+    "n_abstention": 0,
+    "overall": {
+      "recall@1": 30.0,
+      "recall@5": 70.0,
+      "recall@10": 80.0
+    },
+    "abstention": {},
+    "by_type": {
+      "category_1": {
+        "n": 1,
+        "recall@1": 0.0,
+        "recall@5": 100.0,
+        "recall@10": 100.0
+      },
+      "category_2": {
+        "n": 2,
+        "recall@1": 100.0,
+        "recall@5": 100.0,
+        "recall@10": 100.0
+      },
+      "category_3": {
+        "n": 1,
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.0
+      },
+      "category_4": {
+        "n": 4,
+        "recall@1": 25.0,
+        "recall@5": 75.0,
+        "recall@10": 100.0
+      },
+      "category_5": {
+        "n": 2,
+        "recall@1": 0.0,
+        "recall@5": 50.0,
+        "recall@10": 50.0
+      }
+    }
+  },
+  "results": [
+    {
+      "question_id": "conv-26:q50",
+      "question_type": "category_3",
+      "abstention": false,
+      "n_indexed": 419,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": false,
+        "10": false
+      },
+      "evidence_sessions": [
+        "conv-26:session_12"
+      ],
+      "retrieved_sessions": [
+        "conv-26:session_8",
+        "conv-26:session_4",
+        "conv-26:session_15",
+        "conv-26:session_7",
+        "conv-26:session_2",
+        "conv-26:session_6",
+        "conv-26:session_8",
+        "conv-26:session_13",
+        "conv-26:session_1",
+        "conv-26:session_2"
+      ],
+      "hypothesis": "Thanks, Caroline! Appreciate your friendship. It's great to have a supporter!",
+      "error": null,
+      "elapsed_s": 32.300378499989165,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-42:q242",
+      "question_type": "category_5",
+      "abstention": false,
+      "n_indexed": 629,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": false,
+        "10": false
+      },
+      "evidence_sessions": [
+        "conv-42:session_24"
+      ],
+      "retrieved_sessions": [
+        "conv-42:session_18",
+        "conv-42:session_28",
+        "conv-42:session_3",
+        "conv-42:session_12",
+        "conv-42:session_13",
+        "conv-42:session_2",
+        "conv-42:session_18",
+        "conv-42:session_17",
+        "conv-42:session_6",
+        "conv-42:session_15"
+      ],
+      "hypothesis": "Hey Nate, long time no talk! I've been busy with writing projects and really going all out with it. It's been the best thing ever - a mix of highs and lows - and my journal's pretty much my rock. Writing's such a huge part of me now.",
+      "error": null,
+      "elapsed_s": 48.28032890000031,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-43:q174",
+      "question_type": "category_4",
+      "abstention": false,
+      "n_indexed": 680,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": false,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-43:session_28"
+      ],
+      "retrieved_sessions": [
+        "conv-43:session_6",
+        "conv-43:session_21",
+        "conv-43:session_17",
+        "conv-43:session_27",
+        "conv-43:session_12",
+        "conv-43:session_14",
+        "conv-43:session_6",
+        "conv-43:session_28",
+        "conv-43:session_1",
+        "conv-43:session_6"
+      ],
+      "hypothesis": "Hey John, no worries! I get how life can be busy. Where did you go? Glad you had a great time! Exploring new places can be so inspiring and fun. I recently went to an event and it was fantastic. Being with other fans who love it too was so special. Have you ever gone to an event related to something you like?",
+      "error": null,
+      "elapsed_s": 50.51039859998855,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-43:q48",
+      "question_type": "category_1",
+      "abstention": false,
+      "n_indexed": 680,
+      "n_retrieved": 4,
+      "recall": {
+        "1": false,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-43:session_18"
+      ],
+      "retrieved_sessions": [
+        "conv-43:session_19",
+        "conv-43:session_8",
+        "conv-43:session_18",
+        "conv-43:session_19"
+      ],
+      "hypothesis": "Hey John! Haven't talked in a bit, how ya been? Hope your injury is feeling better.",
+      "error": null,
+      "elapsed_s": 34.60216190002393,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-47:q110",
+      "question_type": "category_4",
+      "abstention": false,
+      "n_indexed": 689,
+      "n_retrieved": 7,
+      "recall": {
+        "1": true,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-47:session_19"
+      ],
+      "retrieved_sessions": [
+        "conv-47:session_19",
+        "conv-47:session_30",
+        "conv-47:session_3",
+        "conv-47:session_19",
+        "conv-47:session_30",
+        "conv-47:session_19",
+        "conv-47:session_21"
+      ],
+      "hypothesis": "That's great, John! Trying out different genres can really add to your gaming experiences. Have you come across any standout games?",
+      "error": null,
+      "elapsed_s": 49.614012400008505,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-47:q43",
+      "question_type": "category_2",
+      "abstention": false,
+      "n_indexed": 689,
+      "n_retrieved": 10,
+      "recall": {
+        "1": true,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-47:session_20"
+      ],
+      "retrieved_sessions": [
+        "conv-47:session_20",
+        "conv-47:session_20",
+        "conv-47:session_31",
+        "conv-47:session_25",
+        "conv-47:session_28",
+        "conv-47:session_20",
+        "conv-47:session_2",
+        "conv-47:session_25",
+        "conv-47:session_25",
+        "conv-47:session_20"
+      ],
+      "hypothesis": "Sounds great, John! Family time is the best. Are you planning any gaming nights in the near future?",
+      "error": null,
+      "elapsed_s": 49.80384390000836,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-47:q84",
+      "question_type": "category_4",
+      "abstention": false,
+      "n_indexed": 689,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-47:session_7"
+      ],
+      "retrieved_sessions": [
+        "conv-47:session_9",
+        "conv-47:session_7",
+        "conv-47:session_25",
+        "conv-47:session_7",
+        "conv-47:session_2",
+        "conv-47:session_11",
+        "conv-47:session_8",
+        "conv-47:session_9",
+        "conv-47:session_15",
+        "conv-47:session_7"
+      ],
+      "hypothesis": "Hey John! Man, it's been wild since we talked. Last Friday, something happened on my project that I've been working on for weeks. I got so close to finishing it but I just couldn't figure it out. Super frustrating.",
+      "error": null,
+      "elapsed_s": 0.2699622999934945,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-48:q2",
+      "question_type": "category_2",
+      "abstention": false,
+      "n_indexed": 681,
+      "n_retrieved": 3,
+      "recall": {
+        "1": true,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-48:session_1"
+      ],
+      "retrieved_sessions": [
+        "conv-48:session_1",
+        "conv-48:session_2",
+        "conv-48:session_19"
+      ],
+      "hypothesis": "Sorry about your loss, Deb. My mother also passed away last year. This is my room in her house, I also have many memories there. Is there anything special about it you remember?",
+      "error": null,
+      "elapsed_s": 48.58082149998518,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-50:q119",
+      "question_type": "category_4",
+      "abstention": false,
+      "n_indexed": 568,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-50:session_22"
+      ],
+      "retrieved_sessions": [
+        "conv-50:session_4",
+        "conv-50:session_14",
+        "conv-50:session_6",
+        "conv-50:session_12",
+        "conv-50:session_22",
+        "conv-50:session_17",
+        "conv-50:session_5",
+        "conv-50:session_22",
+        "conv-50:session_26",
+        "conv-50:session_20"
+      ],
+      "hypothesis": "Wow Dave, working on cars must be really rewarding.",
+      "error": null,
+      "elapsed_s": 43.98750059999293,
+      "extra": {}
+    },
+    {
+      "question_id": "conv-50:q182",
+      "question_type": "category_5",
+      "abstention": false,
+      "n_indexed": 568,
+      "n_retrieved": 10,
+      "recall": {
+        "1": false,
+        "5": true,
+        "10": true
+      },
+      "evidence_sessions": [
+        "conv-50:session_21"
+      ],
+      "retrieved_sessions": [
+        "conv-50:session_13",
+        "conv-50:session_21",
+        "conv-50:session_4",
+        "conv-50:session_25",
+        "conv-50:session_4",
+        "conv-50:session_22",
+        "conv-50:session_21",
+        "conv-50:session_20",
+        "conv-50:session_5",
+        "conv-50:session_10"
+      ],
+      "hypothesis": "Hey Calvin, been ages! Guess what? I got picked for a car mod workshop. Gonna get better at it and learn something new! Look at the cars I'm working with right now.",
+      "error": null,
+      "elapsed_s": 0.28446390002500266,
+      "extra": {}
+    }
+  ]
+}

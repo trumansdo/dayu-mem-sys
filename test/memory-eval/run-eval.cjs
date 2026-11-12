@@ -25,6 +25,8 @@
 //   --seed N / --stratified
 //   --workers N          并行题目数，默认 4
 //   --top-k N            把 start_top_n / max_balls_per_inject 调到 N（默认 10）
+//   --set k=v,k=v        任意配置覆盖（走 config.cjs 的 applyOverrides，值类型自动推断）
+//                        用于参数寻优：--set total_water_budget=0.5,start_top_n=3
 //   --link-weight 0.5    同会话相邻回合管道粗细；off = 纯余弦对照
 //   --merge              跑完后对 store 做一次离线合并，报告写进 meta.json
 //   --consolidate-split  跑完后对 store 做一次离线分裂，报告写进 meta.json
@@ -70,6 +72,18 @@ const DATASET = args.dataset;
 const CONFIG_NAME = args.config || 'lms';
 const WORKERS = Number(args.workers || 4);
 const TOP_K = Number(args['top-k'] || 10);
+// 任意配置覆盖。值按 TOML 规则推断类型（数字 / 布尔 / 字符串），
+// 与 base.toml 的类型必须一致，否则 Config 反序列化会失败。
+const SET = Object.fromEntries(
+  String(args.set || '')
+    .split(',')
+    .filter(Boolean)
+    .map((kv) => {
+      const i = kv.indexOf('=');
+      if (i <= 0) throw new Error(`--set 格式错误：${kv}（应为 key=value）`);
+      return [kv.slice(0, i), configLib.parseRaw(kv.slice(i + 1))];
+    }),
+);
 const LINK_WEIGHT = String(args['link-weight'] ?? '0.5');
 const RUN_MERGE = Boolean(args.merge);
 // `--split` 已被 longmemeval 的分片参数占用，离线分裂用 `--consolidate-split`
@@ -115,6 +129,8 @@ if (NEEDS_SERVER) {
       log_dir: paths.rel(path.join(runDir, 'logs')),
       start_top_n: TOP_K,
       max_balls_per_inject: TOP_K,
+      // --set 最后应用：显式覆盖优先于 --top-k
+      ...SET,
     }),
     'utf8',
   );
