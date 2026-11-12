@@ -232,3 +232,41 @@ impl Clock for SystemClock {
         chrono::Utc::now()
     }
 }
+
+/// 可设置的假时钟（评测 / 回放）
+///
+/// 用途：把历史对话按时间顺序灌入，让「衰减、归档、强化」按对话的真实
+/// 时间轴演化，而不是按真实墙钟。没有它，任何长周期机制都没法在
+/// 几分钟内验证。
+///
+/// **只应在测试进程里启用**：`dayu-serve` 通过环境变量
+/// `DAYU_TEST_CLOCK=1` 决定是否使用它。生产环境用 `SystemClock`，
+/// 否则外部请求可以把时钟拨到任何地方。
+#[derive(Debug, Default)]
+pub struct MockClock {
+    inner: std::sync::RwLock<Option<chrono::DateTime<chrono::Utc>>>,
+}
+
+impl MockClock {
+    /// 从真实时间开始（未设置时回落到 `Utc::now()`）
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 拨到指定时刻
+    ///
+    /// 锁中毒时直接取回内部值——时钟数据是单个 `Option<DateTime>`，
+    /// 不存在「写了一半」的中间状态，恢复它是安全的。
+    pub fn set(&self, t: chrono::DateTime<chrono::Utc>) {
+        *self.inner.write().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    }
+}
+
+impl Clock for MockClock {
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(chrono::Utc::now)
+    }
+}

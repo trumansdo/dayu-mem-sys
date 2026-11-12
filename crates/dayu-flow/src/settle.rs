@@ -668,12 +668,15 @@ impl SettleEngine {
     fn render_injection_blocks(
         &self,
         sorted: &[(BallId, f64)],
-        _lit_balls: &[LitBall],
+        lit_balls: &[LitBall],
         sub: &SubGraph,
         query_text: Option<&str>,
     ) -> Vec<InjectionBlock> {
         let ball_map: HashMap<BallId, &Ball> =
             sub.balls.iter().map(|b| (b.id, b)).collect();
+        // 跳数表：评测要区分「直接想起来」和「联想浮上来」
+        let hop_of: HashMap<BallId, usize> =
+            lit_balls.iter().map(|l| (l.ball_id, l.depth)).collect();
 
         let mut blocks = Vec::new();
         let mut token_budget = match self.config.injection_mode {
@@ -777,6 +780,7 @@ impl SettleEngine {
                 text: combined,
                 rendered,
                 ball_ids: vec![ball_id],
+                hops: vec![hop_of.get(&ball_id).copied().unwrap_or(0)],
                 confidence,
                 token_count,
             });

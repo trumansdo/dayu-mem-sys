@@ -107,6 +107,15 @@ async fn store(
         session_idx: t.session_idx,
     };
 
+    // 先把时钟拨到这条对话发生的时间，再建球——
+    // `last_watered` / `created_at` 都取 `now()`，顺序反了就全错。
+    if let Some(ts) = t
+        .timestamp
+        .as_ref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    {
+        reg.set_clock(ts.with_timezone(&chrono::Utc));
+    }
     let vec = reg.embed_cached(&t.content).await.map_err(internal)?;
 
     let id = st
@@ -168,6 +177,18 @@ async fn store_batch(
         }));
     }
 
+    // 同一批（同一场对话）内的时间差是分钟级，衰减以天计——
+    // 用批内最后一个时间戳，让这批球落在对话结束的时刻。
+    if let Some(ts) = req
+        .turns
+        .iter()
+        .rev()
+        .find_map(|t| t.timestamp.as_ref())
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    {
+        reg.set_clock(ts.with_timezone(&chrono::Utc));
+    }
+
     let st = reg.state(&req.namespace).await.map_err(internal)?;
 
     // 先嵌入（带缓存），再一次性建球建边
@@ -227,8 +248,8 @@ struct SearchReq {
     query: String,
     #[serde(default = "default_top_k")]
     top_k: usize,
+    /// 提问时刻（RFC3339）。假时钟模式下会拨到这里
     #[serde(default)]
-    #[allow(dead_code)] // dayu-core 暂无时间过滤，按契约忽略而非报错
     as_of_date: Option<String>,
 }
 
@@ -244,6 +265,18 @@ struct MemoryOut {
     turn_idx: Option<i64>,
     session_idx: Option<i64>,
     score: f64,
+    // ---- 诊断字段（评测用）----
+    //
+    // 只报「命中了谁」的话，所有机制都测不出来：联想、强化、衰减
+    // 都体现在「怎么命中的」和「这个球现在多强」上。
+    /// 注入置信度档：clear / deep_impression / impression / faint_impression
+    tier: String,
+    /// 是否起始球（余弦 Top-N 直接命中，跳数 0）
+    is_start: bool,
+    /// 从起始球走了几跳
+    hop: usize,
+    /// 衰减后的有效大小（`size_effective`）
+    ball_size: f64,
 }
 
 #[derive(Serialize)]
@@ -257,6 +290,14 @@ async fn search(
 ) -> Result<Json<SearchResp>, ApiError> {
     reg.touch();
     let st = reg.state(&req.namespace).await.map_err(internal)?;
+    // 提问时刻决定「现在几点」：衰减、归档判断都按它算
+    if let Some(t) = req
+        .as_of_date
+        .as_ref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    {
+        reg.set_clock(t.with_timezone(&chrono::Utc));
+    }
     let qvec = reg.embed_cached(&req.query).await.map_err(internal)?;
 
     let blocks = st
@@ -265,20 +306,23 @@ async fn search(
         .await
         .map_err(internal)?;
 
-    // 注入块顺序即流动的排序结果；同一球可能出现在多个块里，按首次出现去重
+    // 注入块顺序即流动的排序结果；同一球可能出现在多个块里，按首次出现去重。
+    // 去重时保留首次命中的档位与跳数——那是这个球「怎么被想起来」的记录。
     let mut seen = std::collections::HashSet::new();
-    let mut ids: Vec<BallId> = Vec::new();
+    let mut rows: Vec<(BallId, String, usize)> = Vec::new();
     for block in &blocks {
-        for id in &block.ball_ids {
+        let tier = confidence_str(block.confidence);
+        for (k, id) in block.ball_ids.iter().enumerate() {
             if seen.insert(*id) {
-                ids.push(*id);
+                let hop = block.hops.get(k).copied().unwrap_or(0);
+                rows.push((*id, tier.clone(), hop));
             }
         }
     }
-    ids.truncate(req.top_k);
+    rows.truncate(req.top_k);
 
-    let mut memories = Vec::with_capacity(ids.len());
-    for id in ids {
+    let mut memories = Vec::with_capacity(rows.len());
+    for (id, tier, hop) in rows {
         let Some(ball) = st.core.get_ball(&st.storage, id).await.map_err(internal)? else {
             continue;
         };
@@ -299,10 +343,29 @@ async fn search(
             turn_idx: source.as_ref().map(|s| s.turn_idx),
             session_idx: source.as_ref().map(|s| s.session_idx),
             score,
+            tier,
+            is_start: hop == 0,
+            hop,
+            ball_size: ball.size_effective(
+                chrono::Utc::now(),
+                st.core.config().ball_stability_decay_days,
+            ),
         });
     }
 
     Ok(Json(SearchResp { memories }))
+}
+
+/// 注入置信度 → 字符串（评测侧按这个分档统计）
+fn confidence_str(c: dayu_domain::types::InjectionConfidence) -> String {
+    use dayu_domain::types::InjectionConfidence as C;
+    match c {
+        C::Clear => "clear",
+        C::DeepImpression => "deep_impression",
+        C::Impression => "impression",
+        C::FaintImpression => "faint_impression",
+    }
+    .to_string()
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f64 {

@@ -1,45 +1,43 @@
-fix(core): 统一时间源 + 唤醒恢复可提取性 + 反向（遗忘）测试
+feat(serve): 暴露注入诊断字段 + 可设置的假时钟
 
-## 1. 两个时间源合成一个
+为「连续对话召回」基准做准备。原来的 `/search` 只回「命中了谁、来自哪条
+对话、余弦多少」——所有机制都测不出来：联想、强化、衰减都体现在
+「怎么命中的」和「这个球现在多强」上。
 
-`SettleEngine` 一直支持 `with_clock`，但 `DayuCore` 没有——`archive_sweep`
-里写的是 `chrono::Utc::now()`。同一套系统里两个时间源，后果：
+## 1. InjectionBlock 带跳数
 
-- 无法测试「未来」：不能把时钟拨到 100 天后看归档
-- 回放不一致：流动用注入时钟、归档用真实时钟
+`hops: Vec<usize>`，与 `ball_ids` 一一对应，0 = 起始球本身。
 
-现在 `DayuCore` 持有 `Arc<dyn Clock>`，9 处 `Utc::now()` 全部改为
-`self.clock.now()`，并新增 `with_clock()` / `now()`。
+评测要回答「联想有没有用」，必须能区分「直接想起来」和「顺着水走过来」。
+`sorted` 只给排序结果，跳数在 `lit_balls[].depth` 里——之前被忽略了
+（参数名 `_lit_balls`）。
 
-## 2. 唤醒必须重置 last_watered（真 bug）
+## 2. /search 返回诊断字段
 
-`wake_archived` 之前只翻 status 位：
+MemoryOut 新增：
 
-```rust
-tx.update_ball_status(*id, BallStatus::Active).await?;
-```
+  tier        clear / deep_impression / impression / faint_impression
+  is_start    hop == 0
+  hop         从起始球走了几跳
+  ball_size   size_effective（含时间衰减）
 
-球的 `idle_days` 仍按归档前的天数算，`size_effective = size × exp(-idle/S)`
-依旧接近 0——状态回到 Active，但在流动里释放不了补充。**醒了还是瘫着。**
+## 3. 可设置的假时钟
 
-现在同时写回 `last_watered = now`，但不动 `size` / `stability`：
-唤醒恢复的是可提取性，不是强度。
+`MockClock`（dayu-domain）+ `Registry::set_clock`。
 
-## 3. 反向（遗忘）测试
+`DAYU_TEST_CLOCK=1` 时启用，生产环境仍是 `SystemClock`——否则外部请求
+可以把时钟拨到任何地方。
 
-之前只验证了正向（被想起 → 变强）。补四条：
+三个入口都会拨钟：
 
-| 测试 | 断言 |
-|:--|:--|
-| `size_effective_decays_monotonically` | 0/7/30/90/365 天严格递减，一年后 < 0.01 |
-| `size_effective_time_constant_is_one_over_e` | idle = S 时衰减到 1/e（0.368），不是半衰期的 0.5 |
-| `wake_preserves_size_and_stability` | 唤醒后 size/stability 原样保留，last_watered 更新 |
-| `wake_restores_effective_size` | 唤醒后 size_effective 从 < 0.01 恢复到 > 7.99 |
+  /store        用这条对话的 timestamp
+  /store_batch  用批内最后一个 timestamp（同场对话内时间差分钟级，衰减按天）
+  /search       用 as_of_date
 
-第三条把 `ball_stability_decay_days` 的语义钉死：它是**时间常数**（e-folding），
-不是半衰期。参数名和文档里都没有「half」，但这是极常见的误读。
+这样把 LoCoMo / LongMemEval 按 session 时间顺序灌进去，衰减、归档、强化
+就按对话的真实时间轴演化，几分钟内就能跑完一年。
 
 ## 验证
 
-cargo test --workspace --all-features：全部通过，380 个用例
+cargo test --workspace --all-features：全通过
 cargo clippy --workspace --all-targets --all-features：0 警告

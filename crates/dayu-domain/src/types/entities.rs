@@ -193,6 +193,12 @@ pub struct InjectionBlock {
     /// 表示内容明确可引用，模糊印象档表示方向大致对但细节可能不准。
     pub rendered: String,
     pub ball_ids: Vec<BallId>,
+    /// 每个球从起始球走了几跳（与 `ball_ids` 一一对应，0 = 起始球本身）
+    ///
+    /// 诊断用：评测要回答「联想有没有用」，必须能区分「直接想起来的」
+    /// 和「顺着水走过来的」。不暴露这个，所有召回指标都只能看到
+    /// 「命中了谁」，看不到「怎么命中的」。
+    pub hops: Vec<usize>,
     pub confidence: InjectionConfidence,
     pub token_count: usize,
 }

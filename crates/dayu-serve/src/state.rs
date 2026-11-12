@@ -65,6 +65,14 @@ pub struct Registry {
     embed_cache: Mutex<HashMap<String, Arc<Vec<f32>>>>,
     /// 最后一次收到请求的 Unix 秒。离线巩固靠它判断「现在有没有人在用」
     last_request_at: AtomicI64,
+    /// 统一时间源。
+    ///
+    /// 正常是 `SystemClock`；`DAYU_TEST_CLOCK=1` 时换成 `MockClock`，
+    /// 让评测能把历史对话按真实时间轴重放（衰减、归档、强化都依赖它）。
+    /// 生产环境绝不能启用——外部请求会把时钟拨走。
+    clock: Arc<dyn dayu_domain::traits::Clock>,
+    /// 假时钟的具体类型（`trait object` 无法 downcast，另存一份便于设置）
+    mock_clock: Option<Arc<dayu_domain::traits::MockClock>>,
 }
 
 impl Registry {
@@ -90,6 +98,16 @@ impl Registry {
             }
         }
         let dim = backend.dimension();
+        let mock_clock = if std::env::var("DAYU_TEST_CLOCK").as_deref() == Ok("1") {
+            tracing::warn!("DAYU_TEST_CLOCK=1：使用可设置的假时钟（仅限评测）");
+            Some(Arc::new(dayu_domain::traits::MockClock::new()))
+        } else {
+            None
+        };
+        let clock: Arc<dyn dayu_domain::traits::Clock> = match &mock_clock {
+            Some(m) => Arc::clone(m) as Arc<dyn dayu_domain::traits::Clock>,
+            None => Arc::new(dayu_domain::traits::SystemClock),
+        };
         Ok(Self {
             config,
             backend,
@@ -99,7 +117,23 @@ impl Registry {
             namespaces: RwLock::new(HashMap::new()),
             embed_cache: Mutex::new(HashMap::new()),
             last_request_at: AtomicI64::new(now_unix()),
+            clock,
+            mock_clock,
         })
+    }
+
+    /// 把时钟拨到指定时刻；非假时钟时为 no-op
+    ///
+    /// 用 `downcast` 而不是在 `Registry` 里存 `Option<Arc<MockClock>>`：
+    /// 时钟只有一个来源，多存一份引用就有两个真相。
+    pub fn set_clock(&self, t: chrono::DateTime<chrono::Utc>) {
+        if let Some(mock) = self.clock_as_mock() {
+            mock.set(t);
+        }
+    }
+
+    fn clock_as_mock(&self) -> Option<&dayu_domain::traits::MockClock> {
+        self.mock_clock.as_deref()
     }
 
     /// 记一次请求（离线巩固靠它判断空闲）
@@ -170,7 +204,8 @@ impl Registry {
         let storage = dayu_core::store::open_store(path_str, &self.config, self.backend.as_ref())
             .map_err(|e| anyhow::anyhow!("打开 namespace 库失败（{namespace}）：{e}"))?;
         let core = DayuCore::new(Arc::clone(&self.config), Arc::clone(&self.backend))
-            .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{namespace}）：{e}"))?;
+            .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{namespace}）：{e}"))?
+            .with_clock(Arc::clone(&self.clock));
 
         let st = Arc::new(NamespaceState {
             core,
