@@ -596,3 +596,68 @@ cargo clippy --workspace --all-targets    0 警告
 ### 19.6 工程注意
 
 `ort` 限制「一个进程只能有一个 environment」，`shutdown()` 后再 `init()` 会报 `only one environment is allowed per process`。矩阵因此每个组合起独立子进程——顺带保证库状态不互相污染。向量缓存落盘跨进程复用，不重复付费。
+
+---
+
+## 阶段 20：参数敏感度扫描（1000 / 10000 / 100000 球）
+
+**日期**：2026-11-12
+**报告**：`test/out/sweep-report.md`
+**脚本**：`test/bin/sweep.cjs`
+**模型**：qwen3-embedding-0.6b（1024 维）
+
+### 20.1 方法
+
+单因子扫描（OFAT）：21 个参数 × 低/高两档，每次只改一个，其余保持默认。每个配置用**独立库副本**——结算会写库，共用会继承前面配置的痕迹。
+
+三规模用 `expandCorpus(n)` 铺开，前缀稳定保证向量缓存跨规模复用。
+
+### 20.2 三规模基线
+
+| 规模 | 起始球 | 点亮球 | 注入球 | 被挡管道 | recall 耗时 |
+|--:|--:|--:|--:|--:|--:|
+| 1,000 | 2.5 | 5.6 | 5.5 | 13.7 | 69 ms |
+| 10,000 | 2.8 | 6.0 | 6.0 | 15.8 | 420 ms |
+| 100,000 | **1.1** | 4.9 | 4.9 | 9.6 | 3,800 ms |
+
+### 20.3 敏感度 Top 8（点亮球数变化幅度）
+
+| 参数 | 1,000 | 10,000 | 100,000 |
+|:--|--:|--:|--:|
+| `total_water_budget` | 67.0% | 98.3% | **114.3%** |
+| `strong_cue_threshold` | 49.1% | 51.7% | 63.3% |
+| `strong_cue_multiplier` | 49.1% | 51.7% | 63.3% |
+| `base_loss` | 44.6% | 48.3% | 53.1% |
+| `start_top_n` | 28.6% | 25.0% | 2.0% |
+| `start_ball_relative_threshold` | 20.5% | 3.3% | 0.0% |
+| `start_dedupe_threshold` | 11.6% | 20.0% | 18.4% |
+| `supplement_ratio` | 6.3% | 5.8% | 8.2% |
+
+### 20.4 六条结论
+
+1. **只有 4 个参数真正控制点亮球数**：`total_water_budget` / `strong_cue_threshold` / `strong_cue_multiplier` / `base_loss`。幅度随规模单调上升（67% → 114%）——水走得越远，初始水量和损耗差异被逐跳放大。
+2. **`max_flow_depth` 从未成为瓶颈**（恒 0.0%）。水在 1–2 跳内就低于 `min_water_threshold`。想让它生效必须先降 `base_loss`。
+3. **`strong_cue_threshold` 与 `strong_cue_multiplier` 完全对称**（逐位相同）。同一个二值开关的两端，调参只该动一个。
+4. **起始球选择在 10 万规模下几乎失效**：`start_top_n` 影响从 28.6% 掉到 2.0%，`start_ball_relative_threshold` 掉到 0.0%。因为相对阈值 0.85 已把候选压到 1.1 个，`top_n` 无处发力。
+5. **损耗参数里只有 `base_loss` 重要**。`loss_max` 调 0.95 都没影响——管道粗细很少达到封顶条件。
+6. **阻力机制在当前数据上未触发**：`blocked_discount` / `blocked_cap` 影响 ≤0.9%。新库 `blocked_count` 从 0 开始，累积效应测不到——这是方法盲区。
+
+### 20.5 调参指引
+
+| 目标 | 该动 | 不该动 |
+|:--|:--|:--|
+| 增加点亮球数 | `total_water_budget` ↑ | `max_flow_depth`、`max_lit_ball_count` |
+| 让水走更远 | 先降 `base_loss` | 单改 `max_flow_depth` |
+| 更多起始球参与 | 降 `start_ball_relative_threshold`（大库必须） | 单改 `start_top_n` |
+| 提高强线索响应 | `strong_cue_multiplier` **或** `threshold`（二选一） | 两个同时动 |
+| 减少损耗 | `base_loss` | `loss_max` |
+
+### 20.6 耗时
+
+| 规模 | 总耗时 | 其中向量 | 其中建库 |
+|--:|--:|--:|--:|
+| 1,000 | 100 s | ~10 s | ~5 s |
+| 10,000 | 737 s | 286 s | 289 s |
+| 100,000 | 2550 s | 261 s | 309 s |
+
+10 万规模向量只花 261s（缓存命中前两轮的结果），建库 309s，其余是 42 次 recall × 3.8s。
