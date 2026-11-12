@@ -335,6 +335,46 @@ mod tests {
         );
     }
 
+    /// 衰减是连续曲线，不是「到期归档」的开关
+    ///
+    /// 只测「归档 / 不归档」两个端点时，中间曲线长什么样是不知道的——
+    /// 而扩散范围、注入排序都依赖 `size_effective` 的连续取值。
+    #[test]
+    fn size_effective_decays_monotonically() {
+        let now = Utc::now();
+        let at = |days: i64| {
+            let mut b = make_ball(10.0, now);
+            b.ball_stability = 30.0;
+            b.last_watered = now - Duration::days(days);
+            b.size_effective(now, 0.0)
+        };
+        let vals: Vec<f64> = [0, 7, 30, 90, 365].iter().map(|d| at(*d)).collect();
+        for w in vals.windows(2) {
+            assert!(w[0] > w[1], "衰减必须严格单调递减：{vals:?}");
+        }
+        assert!((vals[0] - 10.0).abs() < 1e-9, "刚注水不该衰减：{}", vals[0]);
+        assert!(vals[4] < 0.01, "一年后应几乎归零：{}", vals[4]);
+    }
+
+    /// `ball_stability_decay_days` 是**时间常数**（e-folding），不是半衰期
+    ///
+    /// 公式是 `exp(-Δt/S)`：idle = S 时衰减到 `1/e ≈ 0.368`，不是 0.5。
+    /// 这条断言把语义钉死——参数名里没有「half」，文档也没有，
+    /// 但把时间常数误当半衰期是极常见的误读，用测试锁住。
+    #[test]
+    fn size_effective_time_constant_is_one_over_e() {
+        let now = Utc::now();
+        let mut b = make_ball(10.0, now);
+        b.ball_stability = 30.0;
+        b.last_watered = now - Duration::days(30);
+        let eff = b.size_effective(now, 0.0);
+        assert!(
+            (eff - 10.0 / std::f64::consts::E).abs() < 1e-6,
+            "idle = S 应衰减到 1/e：实际 {eff}"
+        );
+        assert!((eff - 5.0).abs() > 1.0, "不该是半衰期语义：{eff}");
+    }
+
     #[test]
     fn fresh_ball_has_no_decay() {
         let now = Utc::now();

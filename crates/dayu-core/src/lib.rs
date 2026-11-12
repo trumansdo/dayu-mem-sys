@@ -142,6 +142,12 @@ fn build_ball(
 /// 大禹记忆系统门面
 pub struct DayuCore {
     config: Arc<Config>,
+    /// 统一时间源（流动 / 结算 / 巩固共用）
+    ///
+    /// 之前 `archive_sweep` 用 `chrono::Utc::now()` 硬编码，而 `SettleEngine`
+    /// 支持注入时钟——同一系统里两个时间源，既无法测试「未来」，
+    /// 回放时也会出现「流动用假时间、归档用真时间」的不一致。
+    clock: Arc<dyn dayu_domain::traits::Clock>,
     flow_engine: FlowEngine,
     settle_engine: SettleEngine,
     judge_engine: JudgeEngine,
@@ -265,8 +271,11 @@ impl DayuCore {
         embedding_backend: Arc<dyn EmbeddingBackend>,
     ) -> Result<Self, CoreError> {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
+        let clock: Arc<dyn dayu_domain::traits::Clock> =
+            Arc::new(dayu_domain::traits::SystemClock);
         let loss_model: Arc<dyn LossModel> = Arc::new(PipeWeightLossModel);
-        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model);
+        let (flow_engine, settle_engine) =
+            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
@@ -274,6 +283,7 @@ impl DayuCore {
             judge_backend: None,
             embedding_backend,
             config,
+            clock,
         })
     }
 
@@ -284,7 +294,10 @@ impl DayuCore {
         loss_model: Arc<dyn LossModel>,
     ) -> Result<Self, CoreError> {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
-        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model);
+        let clock: Arc<dyn dayu_domain::traits::Clock> =
+            Arc::new(dayu_domain::traits::SystemClock);
+        let (flow_engine, settle_engine) =
+            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
@@ -292,6 +305,7 @@ impl DayuCore {
             judge_backend: None,
             embedding_backend,
             config,
+            clock,
         })
     }
 
@@ -299,9 +313,10 @@ impl DayuCore {
     fn engines(
         config: Arc<Config>,
         loss_model: Arc<dyn LossModel>,
+        clock: Arc<dyn dayu_domain::traits::Clock>,
     ) -> (FlowEngine, SettleEngine) {
         let flow = FlowEngine::with_loss_model(Arc::clone(&config), loss_model);
-        let settle = SettleEngine::new(Arc::clone(&config));
+        let settle = SettleEngine::new(Arc::clone(&config)).with_clock(clock);
         if !config.metrics_enabled {
             return (flow, settle);
         }
@@ -311,6 +326,20 @@ impl DayuCore {
             flow.with_metrics(Arc::clone(&recorder)),
             settle.with_metrics(recorder),
         )
+    }
+
+    /// 注入时钟（测试 / 回放）
+    ///
+    /// 只影响之后创建的引擎：已经构造好的 `SettleEngine` 仍持旧时钟，
+    /// 所以要在 `new` 之后、任何业务调用之前调用。
+    pub fn with_clock(mut self, clock: Arc<dyn dayu_domain::traits::Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// 当前时间源
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.now()
     }
 
     /// 设置判别器后端
@@ -557,7 +586,7 @@ impl DayuCore {
         let Some(snap) = storage.latest_injection_snapshot().await? else {
             return Ok(Vec::new());
         };
-        let age = chrono::Utc::now()
+        let age = self.clock.now()
             .signed_duration_since(snap.timestamp)
             .num_seconds();
         if age > self.config.implicit_correction_window_secs as i64 {
@@ -722,7 +751,7 @@ impl DayuCore {
                 tx.append_injection_snapshot(InjectionSnapshot {
                     qid: qid_out.0.clone(),
                     ball_ids: injected,
-                    timestamp: chrono::Utc::now(),
+                    timestamp: self.clock.now(),
                 })
                 .await?;
                 tx.commit().await?;
@@ -939,7 +968,7 @@ impl DayuCore {
         }
 
         let id = storage.allocate_ball_id().await?;
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
         let ball = build_ball(id, content, embedding, significance, source, now, &self.config.create);
 
         // 条目 17：新球接图，与建球同一事务——不出现「球建了但管道没建」的半完成状态。
@@ -1053,7 +1082,7 @@ impl DayuCore {
             source: source.clone(),
             injected_count: 0,
             status: ContentStatus::Active,
-            created_at: Some(chrono::Utc::now()),
+            created_at: Some(self.clock.now()),
         };
         // 条目 16：已有球不需要「保底可扩散」，所以只加强化项，不叠加 size_init_min
         let gain = significance.clamp(0.0, 1.0) * self.config.create.size_init_factor;
@@ -1065,7 +1094,7 @@ impl DayuCore {
             gain,
             self.config.create.embedding_blend_beta,
             self.config.ball_stability_decay_days,
-            chrono::Utc::now(),
+            self.clock.now(),
         )
         .await?
         {
@@ -1105,7 +1134,7 @@ impl DayuCore {
             ids.push(storage.allocate_ball_id().await?);
         }
 
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
         let mut tx = storage.begin_transaction().await?;
         let mut last_in_chain: std::collections::HashMap<&str, BallId> =
             std::collections::HashMap::new();
@@ -1160,7 +1189,7 @@ impl DayuCore {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
         let mut tx = storage.begin_transaction().await?;
         let mut ids = Vec::with_capacity(items.len());
         for (content, embedding, size) in items {
@@ -1196,7 +1225,7 @@ impl DayuCore {
             return Err(CoreError::Config(format!("球不存在: {a:?} / {b:?}")));
         }
         let id = storage.allocate_pipe_id().await?;
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
         let (lo, hi) = if a < b { (a, b) } else { (b, a) };
         let clamped = weight.clamp(0.0, self.config.pipe_thickness_ceiling);
 
@@ -1270,7 +1299,7 @@ impl DayuCore {
             .map(|b| b.id)
             .collect();
 
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
 
         // 条目 27：批量路径同样要先查已有边，否则同一对球会拿到多个 PipeId、
         // 元数据互相覆盖。一次加载所有端点的 1 跳邻域，避免逐条查询。
@@ -1480,22 +1509,33 @@ impl DayuCore {
         if ids.is_empty() {
             return Ok(0);
         }
-        let archived: Vec<BallId> = storage
+        let archived: Vec<dayu_domain::types::Ball> = storage
             .get_balls(ids)
             .await?
             .into_iter()
             .filter(|b| b.status == BallStatus::Archived)
-            .map(|b| b.id)
             .collect();
         if archived.is_empty() {
             return Ok(0);
         }
+        // 唤醒必须同时重置 `last_watered`。
+        //
+        // 只改 status 的话，球的 `idle_days` 仍按归档前的天数算，
+        // `size_effective = size × exp(-idle/S)` 依旧接近 0——状态回到 Active，
+        // 但在流动中释放不了补充，等于「醒了还是瘫着」。
+        //
+        // 只更新 `last_watered` 而不动 `size`：唤醒恢复的是**可提取性**，
+        // 不是强度。强度要靠之后的真实注水。
+        let now = self.clock.now();
+        let count = archived.len();
         let mut tx = storage.begin_transaction().await?;
-        for id in &archived {
-            tx.update_ball_status(*id, BallStatus::Active).await?;
+        for mut ball in archived {
+            ball.status = BallStatus::Active;
+            ball.last_watered = now;
+            tx.upsert_ball(&ball).await?;
         }
         tx.commit().await?;
-        Ok(archived.len())
+        Ok(count)
     }
 }
 
@@ -1728,6 +1768,78 @@ mod tests {
         assert_eq!(
             store.get_ball(BallId(1)).await.unwrap().unwrap().status,
             BallStatus::Active
+        );
+    }
+
+    /// 归档不销毁：唤醒后 size / stability 原样保留
+    ///
+    /// 条目 88 说归档是「降可提取性」不是「删除」。如果唤醒把 size 清零，
+    /// 那归档就等于静默删除——用户想起一件旧事，发现它变得和新记忆一样轻。
+    #[tokio::test]
+    async fn wake_preserves_size_and_stability() {
+        let core = archive_test_core();
+        let store = temp_store();
+        let mut b = sample_ball(1, 7.5, vec![0.1; 512]);
+        b.status = BallStatus::Archived;
+        b.ball_stability = 42.0;
+        b.last_watered = chrono::Utc::now() - chrono::Duration::days(120);
+        seed(&store, vec![b.clone()], vec![]).await;
+
+        let woken = core.wake_archived(&store, &[BallId(1)]).await.unwrap();
+        assert_eq!(woken, 1);
+
+        let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        assert_eq!(after.status, BallStatus::Active);
+        assert!(
+            (after.ball_stored_size - 7.5).abs() < 1e-9,
+            "唤醒不该动 size：{}",
+            after.ball_stored_size
+        );
+        assert!(
+            (after.ball_stability - 42.0).abs() < 1e-9,
+            "唤醒不该动 stability：{}",
+            after.ball_stability
+        );
+        assert!(
+            after.last_watered > b.last_watered,
+            "唤醒必须重置 last_watered"
+        );
+    }
+
+    /// 唤醒要真正恢复可提取性，不能只翻状态位
+    ///
+    /// 只改 status 时，`size_effective` 仍按 120 天前的 idle 算，
+    /// 球虽然回到 Active，在流动里却释放不了补充——「醒了还是瘫着」。
+    #[tokio::test]
+    async fn wake_restores_effective_size() {
+        let core = archive_test_core();
+        let store = temp_store();
+        let mut b = sample_ball(1, 8.0, vec![0.1; 512]);
+        b.status = BallStatus::Archived;
+        b.ball_stability = 10.0;
+        b.last_watered = chrono::Utc::now() - chrono::Duration::days(120);
+        seed(&store, vec![b], vec![]).await;
+
+        let now = chrono::Utc::now();
+        let eff_before = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .size_effective(now, 30.0);
+        assert!(eff_before < 0.01, "120 天没注水应几乎归零：{eff_before}");
+
+        core.wake_archived(&store, &[BallId(1)]).await.unwrap();
+
+        let eff_after = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .size_effective(now, 30.0);
+        assert!(
+            eff_after > 7.99,
+            "唤醒后有效大小应恢复：{eff_before} → {eff_after}"
         );
     }
 
