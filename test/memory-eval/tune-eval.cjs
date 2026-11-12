@@ -35,11 +35,15 @@ const DATASET = arg('dataset', 'locomo');
 // 每项：[参数名, [档位...]]。档位包含 base.toml 的默认值，基线单独跑一次。
 // 只保留自有语料寻优里「有作用」和「疑似有作用」的参数，其余不浪费基准时间。
 const GRID = {
-  total_water_budget: [0.5, 1.0, 2.5, 4.0],
+  // 6.0 是新默认（要够过单跳阻力门槛）。2.5/1.0 留着看「水走不动」时的退化行为。
+  total_water_budget: [2.5, 6.0, 10.0, 16.0],
   start_top_n: [3, 5, 10],
   start_ball_relative_threshold: [0.7, 0.85],
   base_loss: [0.2, 0.5],
   supplement_threshold: [0.4, 0.45, 0.55],
+  // link_weight 不是 Config 字段，是 dayu-serve 的启动参数，
+  // runOne 里单独提出来传给 --link-weight
+  link_weight: [0.5, 0.8, 0.9],
 };
 
 const ONLY = (arg('params', '') || '').split(',').filter(Boolean);
@@ -50,7 +54,9 @@ const SELECTED = ONLY.length
 // ---------- 跑一组 ----------
 
 function runOne(overrides, tag) {
-  const setArg = Object.entries(overrides)
+  // link_weight 走 serve 的启动参数，其余走 --set
+  const { link_weight, ...cfg } = overrides;
+  const setArg = Object.entries(cfg)
     .map(([k, v]) => `${k}=${v}`)
     .join(',');
 
@@ -71,6 +77,7 @@ function runOne(overrides, tag) {
     tag,
   ];
   if (setArg) args.push('--set', setArg);
+  if (link_weight !== undefined) args.push('--link-weight', String(link_weight));
 
   const t0 = Date.now();
   const r = spawnSync(process.execPath, args, {
@@ -85,13 +92,22 @@ function runOne(overrides, tag) {
   }
 
   // run-eval 把产物写在 test/memory-eval/<run>/<adapter>_*.json
+  //
+  // 同一 tag 跑多次会留下多个目录，**必须按 mtime 取本次的**：
+  // 之前用 `sort()` 按名字排，字典序和创建顺序不一致，读到上一次的
+  // 空目录就报「找不到结果 json」（2026-11-12 实际踩过）。
   const evalRoot = path.join(paths.TEST_DIR, 'memory-eval');
   const dirs = fs
     .readdirSync(evalRoot)
     .filter((d) => d.includes(`-${tag}`))
-    .map((d) => path.join(evalRoot, d))
-    .sort();
-  const dir = dirs[dirs.length - 1];
+    .map((d) => {
+      const full = path.join(evalRoot, d);
+      return { full, mtime: fs.statSync(full).mtimeMs };
+    })
+    // 只认本次运行之后创建的（t0 前留 10s 容差：目录名时间戳可能早于记录点）
+    .filter((d) => d.mtime >= t0 - 10_000)
+    .sort((a, b) => b.mtime - a.mtime);
+  const dir = dirs[0]?.full;
   if (!dir) return { error: `找不到产物目录（tag=${tag}）` };
 
   const file = fs.readdirSync(dir).find((f) => /^dayu_.*\.json$/.test(f));

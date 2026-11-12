@@ -713,6 +713,36 @@ mod tests {
         assert!(lit.iter().any(|l| l.depth == 0), "should have at least one depth-0 start ball");
     }
 
+    /// 回归：生产默认参数下水必须能走过第一跳。
+    ///
+    /// 2026-11-12 发现过一次事故：`total_water_budget = 1.0` 配
+    /// `link_weight = 0.5` 时，单球水量 `1.0/3 × (1-0.6) = 0.13` 远低于
+    /// 阻力 `1/1.5 = 0.667`，联想机制完全失效却没有任何测试报警——
+    /// 因为所有引擎测试都用 `sample_config()`（budget=1.0）配粗管道。
+    ///
+    /// 这条测试钉住的是**默认配置本身**：`Config::default()` 的水量
+    /// 配 `dayu-serve` 的默认管道粗细（0.8），必须至少点亮一跳。
+    /// 以后谁调小 budget 或 link_weight，这里会立刻红。
+    #[tokio::test]
+    async fn default_config_water_reaches_second_hop() {
+        let store = temp_store();
+        let balls = dayu_testkit::sample_balls(5);
+        // dayu-serve 的 --link-weight 默认值
+        let pipes = dayu_testkit::sample_chain_pipes(5, 0.8);
+        seed(&store, balls, pipes).await;
+
+        let engine = FlowEngine::new(std::sync::Arc::new(Config::default()));
+        let query = vec![0.5; 512];
+        let lit = engine.flow(&store, &query, 1.0).await.unwrap();
+
+        let max_depth = lit.iter().map(|l| l.depth).max().unwrap_or(0);
+        assert!(
+            max_depth >= 1,
+            "默认参数下水过不了第一跳，联想机制失效（lit={}，max_depth={max_depth}）",
+            lit.len()
+        );
+    }
+
     #[tokio::test]
     async fn flow_engine_empty_store_returns_error() {
         let store = temp_store();

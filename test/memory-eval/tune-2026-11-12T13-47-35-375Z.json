@@ -1,0 +1,56 @@
+{
+  "sample": 20,
+  "workers": 4,
+  "seed": 0,
+  "config": "lms",
+  "base": {
+    "r1": 40,
+    "r5": 85,
+    "r10": 90,
+    "n": 20,
+    "elapsed": 967.156,
+    "dir": "test/memory-eval/20261112-2106-dayu-locomo-tune-base"
+  },
+  "rows": [
+    {
+      "param": "(baseline)",
+      "value": "-",
+      "r1": 40,
+      "r5": 85,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 967.156,
+      "dir": "test/memory-eval/20261112-2106-dayu-locomo-tune-base"
+    },
+    {
+      "param": "start_top_n",
+      "value": 3,
+      "r1": 45,
+      "r5": 70,
+      "r10": 70,
+      "n": 20,
+      "elapsed": 502.252,
+      "dir": "test/memory-eval/20261112-2122-dayu-locomo-tune-starttopn-3"
+    },
+    {
+      "param": "start_top_n",
+      "value": 5,
+      "r1": 45,
+      "r5": 85,
+      "r10": 85,
+      "n": 20,
+      "elapsed": 502.896,
+      "dir": "test/memory-eval/20261112-2130-dayu-locomo-tune-starttopn-5"
+    },
+    {
+      "param": "start_top_n",
+      "value": 10,
+      "r1": 40,
+      "r5": 85,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 503.256,
+      "dir": "test/memory-eval/20261112-2139-dayu-locomo-tune-starttopn-10"
+    }
+  ]
+}

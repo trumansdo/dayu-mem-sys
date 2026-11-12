@@ -1,0 +1,96 @@
+{
+  "sample": 20,
+  "workers": 4,
+  "seed": 0,
+  "config": "lms",
+  "base": {
+    "r1": 40,
+    "r5": 80,
+    "r10": 90,
+    "n": 20,
+    "elapsed": 569.46,
+    "dir": "test/memory-eval/20261112-2345-dayu-locomo-tune-base"
+  },
+  "rows": [
+    {
+      "param": "(baseline)",
+      "value": "-",
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 569.46,
+      "dir": "test/memory-eval/20261112-2345-dayu-locomo-tune-base"
+    },
+    {
+      "param": "start_ball_relative_threshold",
+      "value": 0.7,
+      "r1": 35,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 582.477,
+      "dir": "test/memory-eval/20261112-2354-dayu-locomo-tune-startballrelativethreshold-0p7"
+    },
+    {
+      "param": "start_ball_relative_threshold",
+      "value": 0.85,
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 578.769,
+      "dir": "test/memory-eval/20261113-0004-dayu-locomo-tune-startballrelativethreshold-0p85"
+    },
+    {
+      "param": "base_loss",
+      "value": 0.2,
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 556.225,
+      "dir": "test/memory-eval/20261113-0014-dayu-locomo-tune-baseloss-0p2"
+    },
+    {
+      "param": "base_loss",
+      "value": 0.5,
+      "r1": 40,
+      "r5": 85,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 591.478,
+      "dir": "test/memory-eval/20261113-0023-dayu-locomo-tune-baseloss-0p5"
+    },
+    {
+      "param": "supplement_threshold",
+      "value": 0.4,
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 592.092,
+      "dir": "test/memory-eval/20261113-0033-dayu-locomo-tune-supplementthreshold-0p4"
+    },
+    {
+      "param": "supplement_threshold",
+      "value": 0.45,
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 540.471,
+      "dir": "test/memory-eval/20261113-0043-dayu-locomo-tune-supplementthreshold-0p45"
+    },
+    {
+      "param": "supplement_threshold",
+      "value": 0.55,
+      "r1": 40,
+      "r5": 80,
+      "r10": 90,
+      "n": 20,
+      "elapsed": 541.569,
+      "dir": "test/memory-eval/20261113-0052-dayu-locomo-tune-supplementthreshold-0p55"
+    }
+  ]
+}

@@ -252,7 +252,16 @@ pub fn sample_verdict_skip() -> Verdict {
 
 /// 默认测试配置（所有系数宽松，便于测试流动）
 pub fn sample_config() -> std::sync::Arc<dayu_domain::types::Config> {
-    std::sync::Arc::new(dayu_domain::types::Config::default())
+    // 测试基准显式钉住注水量，**不跟随生产默认值**。
+    //
+    // 生产默认是 6.0（要够过单跳阻力门槛），但引擎测试验的是「水量守恒、
+    // 逐跳衰减、分配比例」这些代数关系——它们必须用能一眼算清的小数字，
+    // 否则每个断言都要跟着改。让测试依赖生产默认值，等于把「调参」和
+    // 「回归」绑在一起。
+    std::sync::Arc::new(dayu_domain::types::Config {
+        total_water_budget: 1.0,
+        ..dayu_domain::types::Config::default()
+    })
 }
 
 // ============================================================

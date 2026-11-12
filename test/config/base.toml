@@ -16,7 +16,9 @@ db_path = ""
 # --- 流动 ---
 max_flow_depth = 5
 max_lit_ball_count = 50
-total_water_budget = 2.5
+# 单球水量必须过阻力门槛：budget / 起始球数 × (1-loss) > 1/(1+w)
+# 默认 w=0.5 时要求单球 > 1.67，起始球 3 个 → budget >= 5.0
+total_water_budget = 6.0
 supplement_ratio = 0.2
 max_supplement_ratio = 2.0
 supplement_threshold = 0.45

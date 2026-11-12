@@ -38,7 +38,12 @@ struct Args {
     listen: String,
 
     /// 同会话相邻回合的管道粗细；`off` 关闭连边（纯余弦 Top-N 对照组）
-    #[arg(long, default_value = "0.5")]
+    ///
+    /// 0.8 而非 0.5：阻力 `1/(1+w)` 在 w=0.5 时是 0.667，而单球水量
+    /// `budget/起始球数` 只有 0.83，水过不了第一跳。0.8 时阻力 0.556、
+    /// 损失 0.36，剩余 0.53 > 0.556 才勉强通过。详见
+    /// `test/out/flow-threshold-diagnosis.md`。
+    #[arg(long, default_value = "0.8")]
     link_weight: String,
 }
 

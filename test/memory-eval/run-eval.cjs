@@ -84,7 +84,8 @@ const SET = Object.fromEntries(
       return [kv.slice(0, i), configLib.parseRaw(kv.slice(i + 1))];
     }),
 );
-const LINK_WEIGHT = String(args['link-weight'] ?? '0.5');
+// 0.8 与 dayu-serve 的默认值一致：0.5 时阻力 0.667 高于单球水量，水过不了第一跳
+const LINK_WEIGHT = String(args['link-weight'] ?? '0.8');
 const RUN_MERGE = Boolean(args.merge);
 // `--split` 已被 longmemeval 的分片参数占用，离线分裂用 `--consolidate-split`
 const RUN_SPLIT = Boolean(args['consolidate-split']);

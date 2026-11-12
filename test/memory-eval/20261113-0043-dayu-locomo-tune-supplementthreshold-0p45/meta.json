@@ -1,0 +1,27 @@
+{
+  "script": "memory-eval",
+  "adapter": "dayu",
+  "dataset": "locomo",
+  "split": null,
+  "params": {
+    "config": "lms",
+    "sample": 20,
+    "seed": 0,
+    "stratified": true,
+    "workers": 4,
+    "top_k": 10,
+    "link_weight": "0.8",
+    "merge": false,
+    "split": false
+  },
+  "consolidation": null,
+  "git": {
+    "commit": "8b90ba6",
+    "dirty": true
+  },
+  "duration_s": 540,
+  "result_files": [
+    "dayu_2026-11-12_16-52-03_n20.json"
+  ],
+  "error": null
+}

@@ -521,7 +521,13 @@ impl Default for Config {
             start_ball_threshold: 0.3,
             start_ball_relative_threshold: 0.85,
             start_dedupe_threshold: 0.95,
-            total_water_budget: 1.0,
+            // 6.0 不是拍脑袋：单跳通过条件是
+            //   (budget / 起始球数) × (1 - loss(w)) > 1/(1+w)
+            // 默认 w=0.5 时 loss=0.6、阻力=0.667，要求单球水量 > 1.67；
+            // 起始球 3 个 → budget 至少要 5.0。取 6.0 留余量。
+            // 2.5 时水过不了第一跳，联想机制完全失效（见
+            // test/out/flow-threshold-diagnosis.md）。
+            total_water_budget: 6.0,
             supplement_ratio: 0.2,
             max_supplement_ratio: 2.0,
             supplement_threshold: 0.45,
