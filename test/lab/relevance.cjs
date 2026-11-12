@@ -28,6 +28,10 @@ const DATASET = arg('dataset', 'main');
 const BALLS = +arg('balls', 5000);
 const BUDGET = +arg('budget', 10);
 const TOP = +arg('top', 5);
+// 起始球的相对阈值：`cos >= 最佳命中 × RELATIVE`。
+// 0.85 是默认值，但实测它会挡住大部分「强关联但非最佳」的球——
+// best 约 0.75 时阈值就是 0.64，cos 在 0.60~0.64 的强关联球全部出局。
+const RELATIVE = +arg('relative', 0.85);
 // 注入条数上限：默认放开（测召回/点亮质量）。设为 N 则测「只注入 N 条」时的实际质量。
 const INJECT = +arg('inject', 5000);
 const EMBED_CHUNK = +arg('chunk', 64);
@@ -36,6 +40,14 @@ const EMBED_CHUNK = +arg('chunk', 64);
 // 与未合并的跑不可比。
 const MERGE = process.argv.includes('--merge');
 
+// 强关联 / 印象球的两条余弦门槛，与引擎默认值对齐：
+//   strengthen_eligibility_threshold = 0.6（够格被强化）
+//   impression_threshold            = 0.4（够格进注入）
+// 写死在这里而不是读配置，是因为这两个数是「测量口径」而非「可调参数」——
+// 调了配置就该同时调口径，否则跨运行不可比。
+const STRONG_COS = 0.6;
+const IMPRESSION_COS = 0.4;
+
 (async () => {
   const ds = datasetLib.load(DATASET);
   const startedAt = new Date().toISOString();
@@ -43,7 +55,7 @@ const MERGE = process.argv.includes('--merge');
   // 「一次运行 = 一个自描述目录」就失效了
   const run = paths.newRun(
     'relevance',
-    `${PROFILE}-${BALLS}b-b${BUDGET}-t${TOP}-i${INJECT}${MERGE ? '-merged' : ''}`,
+    `${PROFILE}-${BALLS}b-b${BUDGET}-t${TOP}-r${RELATIVE}-i${INJECT}${MERGE ? '-merged' : ''}`,
   );
 
   // 放宽注入预算：让尽可能多的点亮球都渲染出来，测的是「召回」而不是「预算截断」
@@ -53,6 +65,7 @@ const MERGE = process.argv.includes('--merge');
     overrides: {
       total_water_budget: BUDGET,
       start_top_n: TOP,
+      start_ball_relative_threshold: RELATIVE,
       token_budget: 1_000_000,
       max_balls_per_inject: INJECT,
       // max_balls_per_inject 只在 BallCount 模式下生效；Token 模式下由 token_budget 截断
@@ -115,6 +128,16 @@ const MERGE = process.argv.includes('--merge');
     // 随机基线：确定性抽 5 个球
     const rnd = Array.from({ length: 5 }, (_, k) => all[(qi * 977 + k * 131) % BALLS]);
 
+    // 全库的强关联球 / 印象球数量（不看注入，只看库里有多少该被想起的）
+    //
+    // 这两个数才是「扩散范围该多大」的答案：小规模时它们本来就少，
+    // 注入上限一盖就把全部相关球装进来了，扩散与否看不出差别；
+    // 规模上去后它们变多，注入装不下，才需要「强关联优先、印象球补位」的分层。
+    const strongTotal = all.filter((c) => c >= STRONG_COS).length;
+    const impressionTotal = all.filter((c) => c >= IMPRESSION_COS).length;
+    const strongRecalled = recalled.filter((x) => x.cos >= STRONG_COS).length;
+    const impressionRecalled = recalled.filter((x) => x.cos >= IMPRESSION_COS).length;
+
     perQuery.push({
       query: q,
       domain,
@@ -129,6 +152,16 @@ const MERGE = process.argv.includes('--merge');
       precisionAt20: recalled.length ? hitTop20 / recalled.length : null,
       recallAt20: hitTop20 / 20,
       randomBaseline: mean(rnd),
+      strongTotal,
+      impressionTotal,
+      strongRecalled,
+      impressionRecalled,
+      // 强关联覆盖率：该想起的强关联球里，真正被注入的比例
+      strongCoverage: strongTotal ? strongRecalled / strongTotal : null,
+      // 联想密度：注入集里非「起始球量级」的补位球占比（用户口径：1 − 强关联/注入数）
+      recallDensity: recalled.length
+        ? 1 - Math.min(strongRecalled, recalled.length) / recalled.length
+        : null,
       recalled,
     });
     process.stdout.write('.');
@@ -156,6 +189,7 @@ const MERGE = process.argv.includes('--merge');
     profile: PROFILE,
     budget: BUDGET,
     topN: TOP,
+    relative: RELATIVE,
     inject: INJECT,
     queries: perQuery.length,
     recalledTotal: allCos.length,
@@ -173,6 +207,13 @@ const MERGE = process.argv.includes('--merge');
     meanGtBest: +mean(perQuery.map((p) => p.gtBest)).toFixed(4),
     meanLit: +mean(perQuery.map((p) => p.litCount)).toFixed(1),
     meanRecalled: +mean(perQuery.map((p) => p.recalledCount)).toFixed(1),
+    // 规模相关：库里有多少「该想起的球」，注入又装下了多少
+    meanStrongTotal: +mean(perQuery.map((p) => p.strongTotal)).toFixed(1),
+    meanImpressionTotal: +mean(perQuery.map((p) => p.impressionTotal)).toFixed(1),
+    meanStrongRecalled: +mean(perQuery.map((p) => p.strongRecalled)).toFixed(1),
+    meanImpressionRecalled: +mean(perQuery.map((p) => p.impressionRecalled)).toFixed(1),
+    meanStrongCoverage: +mean(perQuery.map((p) => p.strongCoverage ?? 0)).toFixed(3),
+    meanRecallDensity: +mean(perQuery.map((p) => p.recallDensity ?? 0)).toFixed(3),
   };
 
   console.log('=== 汇总 ===');
