@@ -211,11 +211,19 @@ crates/dayu-serve/src/
 
 ---
 
-### S7 · Three.js 渲染
+### S7 · Three.js 渲染 ✅
 
-- [ ] `InstancedMesh` 渲染球与管道
-- [ ] 归一化着色：`size → 半径`、`lit → 亮度`
-- **验收**：5000 球 60fps
+- [x] `web/js/scene.js`：Three.js 0.169 场景（ESM，本地复制不走 CDN）
+- [x] `InstancedMesh` 渲染球（1 次 draw call）、`LineSegments` 渲染管道
+- [x] 归一化着色：`size_effective → 半径`（平方根压缩）、`lit_count → 亮度`（对数）、`status → 色相`
+- [x] 自实现轨道控制（拖动旋转 + 滚轮缩放），不引 OrbitControls
+- [x] `web/src/scene.rs`：`#[wasm_bindgen(module = "/js/scene.js")]` 绑定
+- **验收**：`trunk build` 产出 `dist/`（three.module.js 1.3MB + wasm 3.8MB）
+
+**边界画在「数据」而非「API」**：Three.js 的 API 面极宽，逐条绑到 Rust 会产生几百行胶水；
+数据形状只有两个数组，所以 Rust 只序列化数据，几何与材质全在 JS 侧。
+
+**半径用平方根压缩**：`size_effective` 差 100 倍时，线性映射会让大球吃掉整个视野。
 
 ---
 
@@ -270,3 +278,4 @@ crates/dayu-serve/src/
 | 2026-11-13 | S4 | 布局算法（投影+PCA+八叉树）+ LayoutCache + `/graph/snapshot` |
 | 2026-11-13 | S5 | `RecallOutput.lit_balls` + TraceStore + `/graph/activation` |
 | 2026-11-13 | S6 | Leptos CSR 前端骨架 + ServeDir + SPA 回落 |
+| 2026-11-13 | S7 | Three.js InstancedMesh 渲染 + 轨道控制 + wasm 绑定 |

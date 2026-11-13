@@ -3,9 +3,11 @@
 //! S6 只做「能跑通」：拉数据、显示统计、显示轨迹列表。
 //! Three.js 渲染在 S7 接入 `#stage`。
 
+use leptos::html;
 use leptos::prelude::*;
 
 use crate::api;
+use crate::scene;
 
 /// 页面状态
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +62,7 @@ pub fn App() -> impl IntoView {
                         </div>
                     </div>
                 }.into_any(),
-                Load::Ready(s) => view! { <StagePlaceholder snapshot=s /> }.into_any(),
+                Load::Ready(s) => view! { <Stage snapshot=s /> }.into_any(),
             }}
         </div>
 
@@ -179,18 +181,69 @@ fn Section(title: &'static str, children: Children) -> impl IntoView {
     }
 }
 
-/// 画布占位：S7 会在这里挂 Three.js
+/// 3D 画布
+///
+/// 初始化放在 `Effect` 里而不是 `on_mount`：数据可能在画布挂载前就到了，
+/// `Effect` 会在两者都就绪后重跑一次。
 #[component]
-fn StagePlaceholder(snapshot: api::Snapshot) -> impl IntoView {
-    let n = snapshot.balls.len();
-    let p = snapshot.pipes.len();
+fn Stage(snapshot: api::Snapshot) -> impl IntoView {
+    let canvas_ref = NodeRef::<html::Canvas>::new();
+    let initialized = StoredValue::new(false);
+
+    // 首次拿到 canvas 时初始化场景
+    Effect::new(move |_| {
+        let Some(canvas) = canvas_ref.get() else {
+            return;
+        };
+        if initialized.get_value() {
+            return;
+        }
+        scene::init(&canvas);
+        initialized.set_value(true);
+    });
+
+    // 数据变化时重建几何
+    Effect::new(move |_| {
+        let snap = snapshot.clone();
+        // 等 canvas 就绪
+        if canvas_ref.get().is_none() {
+            return;
+        }
+        let balls: Vec<scene::BallIn> = snap
+            .balls
+            .iter()
+            .map(|b| scene::BallIn {
+                id: b.id.clone(),
+                x: b.x,
+                y: b.y,
+                z: b.z,
+                size: b.size,
+                size_effective: b.size_effective,
+                lit_count: b.lit_count,
+                status: b.status.clone(),
+            })
+            .collect();
+        let pipes: Vec<scene::PipeIn> = snap
+            .pipes
+            .iter()
+            .map(|p| scene::PipeIn {
+                a: p.a.clone(),
+                b: p.b.clone(),
+                w: p.w,
+            })
+            .collect();
+        scene::set_graph_data(&balls, &pipes);
+    });
+
+    // 窗口尺寸变化时同步画布
+    let on_resize = move |_| {
+        if let Some(canvas) = canvas_ref.get() {
+            scene::resize(&canvas);
+        }
+    };
+    window_event_listener(leptos::ev::resize, on_resize);
+
     view! {
-        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#7b8798;gap:8px">
-            <div style="font-size:36px;color:#4fa8ff">{n.to_string()}</div>
-            <div>"个球 / "</div>
-            <div style="font-size:20px">{p.to_string()}</div>
-            <div>"条管道"</div>
-            <div style="margin-top:16px;font-size:12px">"Three.js 渲染将在 S7 接入"</div>
-        </div>
+        <canvas node_ref=canvas_ref style="width:100%;height:100%;display:block"></canvas>
     }
 }

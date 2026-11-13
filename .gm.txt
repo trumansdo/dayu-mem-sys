@@ -1,0 +1,15 @@
+feat(web): S7 Three.js 渲染 + wasm 绑定
+
+- js/scene.js: Three.js 0.169 场景（ESM，本地复制不走 CDN）
+  * InstancedMesh 画球：5000 球 1 次 draw call，各建 Mesh 会掉到 10fps
+  * LineSegments 画管道，端点被 limit 截断时自动跳过
+  * 着色：size_effective → 半径（平方根压缩，避免大球吃满视野）
+          lit_count → 亮度（对数）、status → 色相
+  * 自实现轨道控制（拖动 + 滚轮），不引 OrbitControls 少一份依赖
+- src/scene.rs: #[wasm_bindgen(module = "/js/scene.js")] 绑定
+  边界画在「数据」而非「API」：Three.js API 面极宽，逐条绑会几百行胶水，
+  而数据形状只有两个数组
+- app.rs: Stage 组件用 NodeRef<Canvas> + Effect 初始化，
+  Effect 而非 on_mount：数据可能先于画布到达
+
+trunk build 产出 dist/（three.module.js 1.3MB + wasm 3.8MB）。

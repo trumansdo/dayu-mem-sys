@@ -1,0 +1,86 @@
+//! Three.js 场景的 Rust 绑定
+//!
+//! 与 `js/scene.js` 一一对应。所有几何/材质逻辑都在 JS 侧，
+//! Rust 只负责把快照数据序列化成 `JsValue` 传过去。
+//!
+//! 这样分工的理由：Three.js 的 API 面极宽，逐条绑到 Rust 会产生
+//! 几百行胶水；而数据形状是稳定的几个数组。边界画在「数据」而非「API」上。
+
+use serde::Serialize;
+use wasm_bindgen::prelude::*;
+
+/// 传给 JS 的球数据
+#[derive(Serialize)]
+pub struct BallIn {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub size: f64,
+    pub size_effective: f64,
+    pub lit_count: u64,
+    pub status: String,
+}
+
+/// 传给 JS 的管道数据
+#[derive(Serialize)]
+pub struct PipeIn {
+    pub a: String,
+    pub b: String,
+    pub w: f64,
+}
+
+#[wasm_bindgen(module = "/js/scene.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = initScene)]
+    fn init_scene(canvas: &web_sys::HtmlCanvasElement);
+
+    #[wasm_bindgen(js_name = setGraph)]
+    fn set_graph(balls: JsValue, pipes: JsValue);
+
+    #[wasm_bindgen(js_name = resize)]
+    fn resize_scene(canvas: &web_sys::HtmlCanvasElement);
+
+    #[wasm_bindgen(js_name = disposeScene)]
+    fn dispose_scene();
+}
+
+/// 初始化场景
+pub fn init(canvas: &web_sys::HtmlCanvasElement) {
+    init_scene(canvas);
+}
+
+/// 更新图数据
+///
+/// 序列化失败时静默跳过并打日志：可视化坏了不该让页面白屏。
+pub fn set_graph_data(balls: &[BallIn], pipes: &[PipeIn]) {
+    let b = match serde_wasm_bindgen::to_value(balls) {
+        Ok(v) => v,
+        Err(e) => {
+            leptos::logging::error!("球数据序列化失败：{e}");
+            return;
+        }
+    };
+    let p = match serde_wasm_bindgen::to_value(pipes) {
+        Ok(v) => v,
+        Err(e) => {
+            leptos::logging::error!("管道数据序列化失败：{e}");
+            return;
+        }
+    };
+    set_graph(b, p);
+}
+
+/// 画布尺寸变化
+pub fn resize(canvas: &web_sys::HtmlCanvasElement) {
+    resize_scene(canvas);
+}
+
+/// 释放 GPU 资源
+///
+/// 页面卸载或重建场景时调用。当前单页工具不会重建，保留给 S10 的
+/// 多视图切换用。
+#[allow(dead_code)]
+pub fn dispose() {
+    dispose_scene();
+}
