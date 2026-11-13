@@ -474,8 +474,8 @@ impl Default for SplitConfig {
 /// 条目 165 说「离线巩固可 CLI 化」，这一节是**另一种部署形态**：
 /// 由 `dayu-serve` 常驻进程按间隔自己跑，不依赖任何 agent 客户端活着。
 ///
-/// 默认 `enabled = false`：评测时 namespace 数 = 样本数（100–500），
-/// 一轮巩固遍历全部 namespace 会把评测拖慢；生产环境才打开。
+/// 默认 `enabled = false`：评测时 profile 数 = 样本数（100–500），
+/// 一轮巩固遍历全部 profile 会把评测拖慢；生产环境才打开。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ConsolidationConfig {
@@ -491,11 +491,12 @@ pub struct ConsolidationConfig {
     /// 巩固会写库、让 `graph_version` 跳变，正在进行的 recall 会因此重算。
     /// 所以必须等一段时间没有请求再跑。
     pub idle_secs: u64,
-    /// 一轮最多处理多少个 namespace
+    /// 一轮最多处理多少个 profile
     ///
-    /// 评测场景下 namespace 可能上百个，全跑一遍要很久。按数量截断，
+    /// 评测场景下 profile 可能上百个，全跑一遍要很久。按数量截断，
     /// 剩下的下一轮继续——巩固不是必须一次跑完。
-    pub max_namespaces_per_round: usize,
+    #[serde(alias = "max_namespaces_per_round")]
+    pub max_profiles_per_round: usize,
     /// 试运行：只统计不落库
     pub dry_run: bool,
 }
@@ -506,7 +507,7 @@ impl Default for ConsolidationConfig {
             enabled: false,
             interval_secs: 3600,
             idle_secs: 300,
-            max_namespaces_per_round: 8,
+            max_profiles_per_round: 8,
             dry_run: false,
         }
     }

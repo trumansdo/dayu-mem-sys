@@ -1,12 +1,18 @@
-//! 命名空间注册表：一个 namespace 一个独立的 TriviumDB 文件
+//! Profile 注册表：一个 profile 一个独立的 TriviumDB 文件
 //!
-//! 为什么按 namespace 分库而不是分表/加前缀：
+//! profile 回答「这份记忆属于谁」——默认 `human`，也可以是某个 agent 的角色名、
+//! 名字，或一次会话里明说的对话对象。每个 profile 落在
+//! `{store_dir}/{profile}_dayu_mem.tdb`（`.vec` / `.wal` / `.pld.<gen>` 等
+//! 伴随文件由 triviumdb 自行追加）。
+//!
+//! 为什么按 profile 分库而不是分表/加前缀：
 //! - `reset` 退化为删文件，无状态残留，评测问与问之间不可能互相污染
-//! - 评测时 namespace 数 = 样本数（100–500），单库几百 KB 到几 MB，磁盘压力可接受
+//! - 评测时 profile 数 = 样本数（100–500），单库几百 KB 到几 MB，磁盘压力可接受
+//! - 不同 agent / 角色 / 对话对象天然隔离，互不可见
 //!
 //! 并发模型：评测 harness 用 4 个 worker 并行跑不同问题，每个 worker 独占一个
-//! namespace。因此注册表只需要保证「取状态」这一步互斥，取到 `Arc<NamespaceState>`
-//! 之后的所有操作都在锁外进行——不同 namespace 之间完全不争用。
+//! profile。因此注册表只需要保证「取状态」这一步互斥，取到 `Arc<ProfileState>`
+//! 之后的所有操作都在锁外进行——不同 profile 之间完全不争用。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,15 +24,15 @@ use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::{BallId, Config, ConsolidationConfig};
 use dayu_storage::TriviumStorage;
 
-/// 单个 namespace 的运行时状态
-pub struct NamespaceState {
+/// 单个 profile 的运行时状态
+pub struct ProfileState {
     pub core: DayuCore,
     pub storage: TriviumStorage,
     /// 每个 session 最后写入的球：用于把同一会话的相邻回合连成管道
     last_ball: Mutex<HashMap<String, BallId>>,
 }
 
-impl NamespaceState {
+impl ProfileState {
     /// 取出并清空该 session 的上一个球
     pub fn take_last_ball(&self, session_id: &str) -> Option<BallId> {
         self.last_ball
@@ -54,6 +60,9 @@ impl NamespaceState {
 /// 守着这条边界。
 const EMBED_CACHE_MAX: usize = 200_000;
 
+/// 默认 profile：不指定时所有 agent 共享同一份记忆
+pub const DEFAULT_PROFILE: &str = "human";
+
 pub struct Registry {
     config: Arc<Config>,
     backend: Arc<dyn EmbeddingBackend>,
@@ -61,7 +70,7 @@ pub struct Registry {
     dim: usize,
     /// `None` = 不连管道（纯余弦 Top-N 对照组）
     link_weight: Option<f64>,
-    namespaces: RwLock<HashMap<String, Arc<NamespaceState>>>,
+    profiles: RwLock<HashMap<String, Arc<ProfileState>>>,
     embed_cache: Mutex<HashMap<String, Arc<Vec<f32>>>>,
     /// 最后一次收到请求的 Unix 秒。离线巩固靠它判断「现在有没有人在用」
     last_request_at: AtomicI64,
@@ -114,7 +123,7 @@ impl Registry {
             store_dir,
             dim,
             link_weight,
-            namespaces: RwLock::new(HashMap::new()),
+            profiles: RwLock::new(HashMap::new()),
             embed_cache: Mutex::new(HashMap::new()),
             last_request_at: AtomicI64::new(now_unix()),
             clock,
@@ -155,12 +164,12 @@ impl Registry {
         &self.config.consolidation
     }
 
-    /// 已打开的 namespace 名列表（巩固遍历用）
+    /// 已打开的 profile 名列表（巩固遍历用）
     ///
-    /// 只返回已经 `state()` 过的——巩固不去主动创建 namespace，
+    /// 只返回已经 `state()` 过的——巩固不去主动创建 profile，
     /// 否则评测时会把上百个还没用到的库全部打开。
-    pub fn namespace_names(&self) -> Vec<String> {
-        self.namespaces
+    pub fn profile_names(&self) -> Vec<String> {
+        self.profiles
             .read()
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default()
@@ -174,60 +183,60 @@ impl Registry {
         self.link_weight
     }
 
-    /// 取（必要时创建）namespace 的状态
-    pub async fn state(&self, namespace: &str) -> anyhow::Result<Arc<NamespaceState>> {
+    /// 取（必要时创建）profile 的状态
+    pub async fn state(&self, profile: &str) -> anyhow::Result<Arc<ProfileState>> {
         if let Some(st) = self
-            .namespaces
+            .profiles
             .read()
-            .map_err(|_| anyhow::anyhow!("namespace 读锁被污染"))?
-            .get(namespace)
+            .map_err(|_| anyhow::anyhow!("profile 读锁被污染"))?
+            .get(profile)
             .cloned()
         {
             return Ok(st);
         }
 
-        // 双检：并发创建同一 namespace 时只有一个真正 open
+        // 双检：并发创建同一 profile 时只有一个真正 open
         let mut guard = self
-            .namespaces
+            .profiles
             .write()
-            .map_err(|_| anyhow::anyhow!("namespace 写锁被污染"))?;
-        if let Some(st) = guard.get(namespace).cloned() {
+            .map_err(|_| anyhow::anyhow!("profile 写锁被污染"))?;
+        if let Some(st) = guard.get(profile).cloned() {
             return Ok(st);
         }
 
-        let path = self.db_path(namespace);
+        let path = self.db_path(profile);
         let path_str = path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("store 路径非 UTF-8: {}", path.display()))?;
 
         // 走统一入口：维度取后端实际值 + 校验嵌入模型指纹
         let storage = dayu_core::store::open_store(path_str, &self.config, self.backend.as_ref())
-            .map_err(|e| anyhow::anyhow!("打开 namespace 库失败（{namespace}）：{e}"))?;
+            .map_err(|e| anyhow::anyhow!("打开 profile 库失败（{profile}）：{e}"))?;
         let core = DayuCore::new(Arc::clone(&self.config), Arc::clone(&self.backend))
-            .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{namespace}）：{e}"))?
+            .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{profile}）：{e}"))?
             .with_clock(Arc::clone(&self.clock));
 
-        let st = Arc::new(NamespaceState {
+        let st = Arc::new(ProfileState {
             core,
             storage,
             last_ball: Mutex::new(HashMap::new()),
         });
-        guard.insert(namespace.to_string(), Arc::clone(&st));
+        guard.insert(profile.to_string(), Arc::clone(&st));
         Ok(st)
     }
 
-    /// 清空 namespace：先从注册表移除（Drop 释放文件锁），再删文件
-    pub fn reset(&self, namespace: &str) -> anyhow::Result<()> {
+    /// 清空 profile：先从注册表移除（Drop 释放文件锁），再删文件
+    pub fn reset(&self, profile: &str) -> anyhow::Result<()> {
         let removed = self
-            .namespaces
+            .profiles
             .write()
-            .map_err(|_| anyhow::anyhow!("namespace 写锁被污染"))?
-            .remove(namespace);
+            .map_err(|_| anyhow::anyhow!("profile 写锁被污染"))?
+            .remove(profile);
 
         // 必须显式 drop：Arc 释放 → TriviumStorage Drop → Database 关闭 → 锁文件释放
         drop(removed);
 
-        self.delete_db_files(namespace)
+        self.delete_db_files(profile)
     }
 
     /// 向量：带内容缓存（相同文本只嵌入一次）
@@ -259,15 +268,20 @@ impl Registry {
         Ok(vec)
     }
 
-    fn db_path(&self, namespace: &str) -> PathBuf {
-        self.store_dir.join(format!("{}.tdb", sanitize(namespace)))
+    /// profile 的库文件路径
+    ///
+    /// 固定中缀 `_dayu_mem` + 后缀 `.tdb`：同一 store 目录下多 profile 并存时
+    /// 一眼能看出文件属于谁；`.vec` / `.wal` / `.pld.<gen>` 等伴随文件由
+    /// triviumdb 自行追加。
+    fn db_path(&self, profile: &str) -> PathBuf {
+        self.store_dir.join(db_file_name(profile))
     }
 
-    /// 删除 namespace 的全部分片文件
+    /// 删除 profile 的全部分片文件
     ///
     /// Windows 上文件句柄释放到真正可删之间有微小延迟，故带重试。
-    fn delete_db_files(&self, namespace: &str) -> anyhow::Result<()> {
-        let prefix = format!("{}.tdb", sanitize(namespace));
+    fn delete_db_files(&self, profile: &str) -> anyhow::Result<()> {
+        let prefix = db_file_name(profile);
         let entries = match std::fs::read_dir(&self.store_dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -307,7 +321,6 @@ fn remove_with_retry(path: &Path) -> anyhow::Result<()> {
     ))
 }
 
-/// namespace 只允许安全字符，防止 `../` 之类穿越到 store 目录外
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -315,17 +328,36 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-fn sanitize(namespace: &str) -> String {
-    namespace
+/// profile 只允许安全字符，防止 `../` 之类穿越到 store 目录外
+///
+/// 用 Unicode-aware 的 `is_alphanumeric`：`小红`、`あい`、`Ж` 都是合法文件名，
+/// 不能因为不是 ASCII 就被抹成下划线——否则不同中文角色名会撞到同一个库。
+/// 空串回落到 `DEFAULT_PROFILE`，避免产出 `_dayu_mem.tdb` 这种无主文件。
+fn sanitize(profile: &str) -> String {
+    let s: String = profile
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
                 c
             } else {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    if s.is_empty() {
+        DEFAULT_PROFILE.to_string()
+    } else {
+        s
+    }
+}
+
+/// profile → 库文件名（不含目录）
+///
+/// 固定中缀 `_dayu_mem` + 后缀 `.tdb`：同一 store 目录下多 profile 并存时
+/// 一眼能看出文件属于谁；`.vec` / `.wal` / `.pld.<gen>` 等伴随文件由
+/// triviumdb 自行追加。
+fn db_file_name(profile: &str) -> String {
+    format!("{}_dayu_mem.tdb", sanitize(profile))
 }
 
 /// 来源回合编码：写进 `Content.source: TurnId`，随球落库
@@ -358,6 +390,31 @@ mod tests {
     fn sanitize_blocks_path_traversal() {
         assert_eq!(sanitize("../etc/passwd"), "___etc_passwd");
         assert_eq!(sanitize("mceval-a1b2c3"), "mceval-a1b2c3");
+    }
+
+    /// 中文 / 日文 / 西里尔字母的 profile 名必须原样保留，
+    /// 否则不同角色名会被抹成同一串下划线、撞进同一个库。
+    #[test]
+    fn sanitize_keeps_unicode_letters() {
+        assert_eq!(sanitize("小红"), "小红");
+        assert_eq!(sanitize("小明"), "小明");
+        assert_ne!(sanitize("小红"), sanitize("小明"), "不同中文名不得撞库");
+        assert_eq!(sanitize("あい"), "あい");
+        assert_eq!(sanitize("Ж"), "Ж");
+    }
+
+    #[test]
+    fn sanitize_falls_back_to_default_profile() {
+        assert_eq!(sanitize(""), DEFAULT_PROFILE);
+        assert_eq!(sanitize("///"), "___", "全是非法字符时保留占位，不回落");
+    }
+
+    #[test]
+    fn db_file_name_has_profile_prefix_and_fixed_suffix() {
+        assert_eq!(db_file_name("human"), "human_dayu_mem.tdb");
+        assert_eq!(db_file_name("小红"), "小红_dayu_mem.tdb");
+        assert_eq!(db_file_name(""), "human_dayu_mem.tdb");
+        assert_eq!(db_file_name("a/b"), "a_b_dayu_mem.tdb");
     }
 
     #[test]

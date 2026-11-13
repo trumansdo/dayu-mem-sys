@@ -372,9 +372,9 @@ fn validate_consolidation(c: &ConsolidationConfig) -> Result<(), ConfigError> {
             c.idle_secs, c.interval_secs
         )));
     }
-    if c.max_namespaces_per_round == 0 {
+    if c.max_profiles_per_round == 0 {
         return Err(ConfigError::Validation(
-            "consolidation.max_namespaces_per_round 必须 > 0".into(),
+            "consolidation.max_profiles_per_round 必须 > 0".into(),
         ));
     }
     Ok(())
@@ -648,14 +648,14 @@ dry_run = true
 enabled = true
 interval_secs = 1800
 idle_secs = 120
-max_namespaces_per_round = 4
+max_profiles_per_round = 4
 "
         );
         let config: Config = toml::from_str(&toml).unwrap();
         assert!(config.consolidation.enabled);
         assert_eq!(config.consolidation.interval_secs, 1800);
         assert_eq!(config.consolidation.idle_secs, 120);
-        assert_eq!(config.consolidation.max_namespaces_per_round, 4);
+        assert_eq!(config.consolidation.max_profiles_per_round, 4);
     }
 
     #[test]

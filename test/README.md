@@ -53,7 +53,7 @@ test/
 │   └── <时间戳>-<adapter>-<dataset>[-<tag>]/
 │       ├── config.toml    本次运行的完整配置
 │       ├── serve.log      dayu-serve 日志
-│       ├── store/         各 namespace 的库
+│       ├── store/         各 profile 的库
 │       ├── <adapter>_*.json  mceval 逐题结果
 │       └── meta.json      参数 / git / 耗时 / 产物清单
 │

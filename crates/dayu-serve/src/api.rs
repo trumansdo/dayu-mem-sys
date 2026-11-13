@@ -46,7 +46,8 @@ async fn health() -> &'static str {
 
 #[derive(Deserialize)]
 struct ResetReq {
-    namespace: String,
+    #[serde(default = "default_profile", alias = "namespace")]
+    profile: String,
 }
 
 #[derive(Serialize)]
@@ -59,7 +60,7 @@ async fn reset(
     Json(req): Json<ResetReq>,
 ) -> Result<Json<OkResp>, ApiError> {
     reg.touch();
-    reg.reset(&req.namespace).map_err(internal)?;
+    reg.reset(&req.profile).map_err(internal)?;
     Ok(Json(OkResp { ok: true }))
 }
 
@@ -69,7 +70,8 @@ async fn reset(
 
 #[derive(Deserialize)]
 struct StoreReq {
-    namespace: String,
+    #[serde(default = "default_profile", alias = "namespace")]
+    profile: String,
     turn: TurnIn,
 }
 
@@ -99,7 +101,7 @@ async fn store(
 ) -> Result<Json<StoreResp>, ApiError> {
     reg.touch();
     let t = req.turn;
-    let st = reg.state(&req.namespace).await.map_err(internal)?;
+    let st = reg.state(&req.profile).await.map_err(internal)?;
 
     let source = SourceTurn {
         session_id: t.session_id.clone(),
@@ -153,7 +155,8 @@ async fn store(
 
 #[derive(Deserialize)]
 struct StoreBatchReq {
-    namespace: String,
+    #[serde(default = "default_profile", alias = "namespace")]
+    profile: String,
     turns: Vec<TurnIn>,
 }
 
@@ -189,7 +192,7 @@ async fn store_batch(
         reg.set_clock(ts.with_timezone(&chrono::Utc));
     }
 
-    let st = reg.state(&req.namespace).await.map_err(internal)?;
+    let st = reg.state(&req.profile).await.map_err(internal)?;
 
     // 先嵌入（带缓存），再一次性建球建边
     let mut sources = Vec::with_capacity(req.turns.len());
@@ -244,13 +247,18 @@ async fn store_batch(
 
 #[derive(Deserialize)]
 struct SearchReq {
-    namespace: String,
+    #[serde(default = "default_profile", alias = "namespace")]
+    profile: String,
     query: String,
     #[serde(default = "default_top_k")]
     top_k: usize,
     /// 提问时刻（RFC3339）。假时钟模式下会拨到这里
     #[serde(default)]
     as_of_date: Option<String>,
+}
+
+fn default_profile() -> String {
+    crate::state::DEFAULT_PROFILE.to_string()
 }
 
 fn default_top_k() -> usize {
@@ -289,7 +297,7 @@ async fn search(
     Json(req): Json<SearchReq>,
 ) -> Result<Json<SearchResp>, ApiError> {
     reg.touch();
-    let st = reg.state(&req.namespace).await.map_err(internal)?;
+    let st = reg.state(&req.profile).await.map_err(internal)?;
     // 提问时刻决定「现在几点」：衰减、归档判断都按它算
     if let Some(t) = req
         .as_of_date

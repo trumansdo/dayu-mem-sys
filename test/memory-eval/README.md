@@ -12,7 +12,7 @@ test/memory-eval/
 └── <YYYYMMDD-HHMM>-<adapter>-<dataset>[-<split>][-<tag>]/
     ├── config.toml                 本次运行实际使用的完整配置
     ├── serve.log                   dayu-serve 的 stdout + stderr
-    ├── store/                      各 namespace 的 TriviumDB 文件
+    ├── store/                      各 profile 的 TriviumDB 文件
     ├── <adapter>_<ts>_n<N>.json    mceval 逐题结果
     └── meta.json                   参数 / git 提交 / 耗时 / 产物清单
 ```

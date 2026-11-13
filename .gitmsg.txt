@@ -1,36 +1,20 @@
-docs(concept): 新增条目 4.19「扩散的实际价值」
+refactor(serve)!: namespace 统一为 profile，库文件名 {profile}_dayu_mem.tdb
 
-用户纠正了表述：扩散的价值不是「注入更多球」，而是
-**注入更多「记忆演进中的印象球」**。
+profile 回答「这份记忆属于谁」：
+- 默认 human——所有 agent 共享同一份记忆时用它
+- 也可以是一个角色名（系统提示词写「你是小红」）或对话对象名（会话中说「我与小明对话」）
+- 一个 profile 一个库文件，天然隔离，互不可见
 
-这两件事的区别是关键：
+改动：
+- NamespaceState → ProfileState，Registry.namespaces → profiles
+- state / reset / db_path / namespace_names → profile 参数与命名
+- HTTP 入参 namespace → profile，保留 serde(alias = "namespace") 兼容旧客户端
+- 库文件名：{store_dir}/{profile}_dayu_mem.tdb（.vec/.wal/.pld.<gen> 由 triviumdb 追加）
+- sanitize 改用 Unicode-aware is_alphanumeric：中文/日文/西里尔名字原样保留，
+  不再被抹成同一串下划线而撞库；空串回落 human
+- consolidation.max_namespaces_per_round → max_profiles_per_round（带 alias）
 
-- 起始球回答「这次输入最像哪些球」= 当下的相似度
-- 扩散球回答「围绕这件事，我的记忆里已经长出了什么」= 历史的形状
+napi 侧不变：init 的 dbPath 是完整路径，调用方按 `${profile}_dayu_mem.tdb` 拼。
 
-一个球能被水走到，前提是它和起始球之间有一条已经存在、粗细足够、
-没被时间磨断的管道——这条管道本身就是「这两件事曾经被一起想起」的证据。
-
-扩散球携带的三样属性都不体现在余弦里：
-
-  size_stored  因反复激活而增长（条目 2.2）
-  S            因间隔重复而变大（条目 2.4）
-  管道 w       因反复走通而变粗（条目 3.11）
-
-一个球可能余弦只排第 15，但它是这条记忆链上被走过 20 次的一环。
-注入它等于把「我反复想到过这件事」这个事实交给模型。
-
-## 为什么 R@k 测不出来
-
-R@k 只问「答案在不在前 K 名」，扩散要回答的是「上下文里有没有演进痕迹」。
-前者是检索指标，后者是记忆指标——用前者评价后者等于用体温计量体重。
-
-应看注入集构成：起始球/印象球比例、跳数分布、印象球的 size_effective 与 lit_count。
-为此 InjectionBlock 带 hops、/search 返回 tier/is_start/hop/ball_size。
-
-## 附前提
-
-水必须流得动：budget / 起始球数 × (1-loss) > 1/(1+w)。
-2026-11-12 踩过：budget 2.5 配 w 0.5 时 0.33 < 0.67，静默失效。
-
-docs/01 加表格行，docs/02 加六段式说明。
+测试：新增 sanitize_keeps_unicode_letters / sanitize_falls_back_to_default_profile /
+db_file_name_has_profile_prefix_and_fixed_suffix，workspace 365 个测试全绿。

@@ -29,7 +29,7 @@ struct Args {
     #[arg(long, default_value = "config/default.toml")]
     config: PathBuf,
 
-    /// 每个 namespace 的数据库文件存放目录
+    /// 每个 profile 的数据库文件存放目录
     #[arg(long, default_value = "out/serve-store")]
     store_dir: PathBuf,
 

@@ -29,9 +29,9 @@ use crate::state::Registry;
 /// 一轮巩固的报告
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RoundReport {
-    /// 处理的 namespace 数
-    pub namespaces: usize,
-    /// 跳过的 namespace 数（被截断，下一轮继续）
+    /// 处理的 profile 数
+    pub profiles: usize,
+    /// 跳过的 profile 数（被截断，下一轮继续）
     pub skipped: usize,
     /// 本轮合并掉的球数
     pub merged: usize,
@@ -41,14 +41,14 @@ pub struct RoundReport {
     pub pipes_added: usize,
     /// 本轮归档的球数
     pub archived: usize,
-    /// 是否有 namespace 出错（不阻断其余）
+    /// 是否有 profile 出错（不阻断其余）
     pub errors: usize,
 }
 
 /// 启动定时巩固任务
 ///
 /// `enabled = false` 时返回 `None`，调用方不 spawn——评测场景下
-/// namespace 数 = 样本数，一轮遍历会把评测拖慢。
+/// profile 数 = 样本数，一轮遍历会把评测拖慢。
 pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
     let cfg = reg.consolidation_config().clone();
     if !cfg.enabled {
@@ -59,7 +59,7 @@ pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
     tracing::info!(
         interval_s = cfg.interval_secs,
         idle_s = cfg.idle_secs,
-        max_ns = cfg.max_namespaces_per_round,
+        max_ns = cfg.max_profiles_per_round,
         dry_run = cfg.dry_run,
         "离线巩固调度已启动"
     );
@@ -83,7 +83,7 @@ pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
             match run_round(&reg).await {
                 Ok(report) => {
                     tracing::info!(
-                        namespaces = report.namespaces,
+                        profiles = report.profiles,
                         skipped = report.skipped,
                         merged = report.merged,
                         split = report.split,
@@ -99,11 +99,11 @@ pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
     }))
 }
 
-/// 跑一轮：对每个 namespace 依次做四步
+/// 跑一轮：对每个 profile 依次做四步
 pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
     let cfg = reg.consolidation_config().clone();
-    let names: Vec<String> = reg.namespace_names();
-    let limit = cfg.max_namespaces_per_round.max(1);
+    let names: Vec<String> = reg.profile_names();
+    let limit = cfg.max_profiles_per_round.max(1);
 
     let mut report = RoundReport {
         skipped: names.len().saturating_sub(limit),
@@ -114,18 +114,18 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         let st = match reg.state(name).await {
             Ok(st) => st,
             Err(e) => {
-                tracing::warn!(namespace = %name, error = %e, "取 namespace 失败，跳过");
+                tracing::warn!(profile = %name, error = %e, "取 profile 失败，跳过");
                 report.errors += 1;
                 continue;
             }
         };
-        report.namespaces += 1;
+        report.profiles += 1;
 
         // 1. 合并（条目 62）
         match st.core.merge_sweep(&st.storage).await {
             Ok(r) => report.merged += r.balls_removed,
             Err(e) => {
-                tracing::warn!(namespace = %name, error = %e, "合并失败");
+                tracing::warn!(profile = %name, error = %e, "合并失败");
                 report.errors += 1;
             }
         }
@@ -134,7 +134,7 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         match st.core.split_sweep(&st.storage, None).await {
             Ok(r) => report.split += r.new_balls,
             Err(e) => {
-                tracing::warn!(namespace = %name, error = %e, "分裂失败");
+                tracing::warn!(profile = %name, error = %e, "分裂失败");
                 report.errors += 1;
             }
         }
@@ -143,7 +143,7 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         match st.core.similarity_sweep(&st.storage).await {
             Ok(r) => report.pipes_added += r.created,
             Err(e) => {
-                tracing::warn!(namespace = %name, error = %e, "补边失败");
+                tracing::warn!(profile = %name, error = %e, "补边失败");
                 report.errors += 1;
             }
         }
@@ -152,7 +152,7 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         match st.core.archive_sweep(&st.storage).await {
             Ok(r) => report.archived += r.archived,
             Err(e) => {
-                tracing::warn!(namespace = %name, error = %e, "归档失败");
+                tracing::warn!(profile = %name, error = %e, "归档失败");
                 report.errors += 1;
             }
         }
@@ -211,12 +211,12 @@ mod tests {
         seed_ns(&reg, "ns-b", 2).await;
 
         let report = run_round(&reg).await.unwrap();
-        assert_eq!(report.namespaces, 2, "两个已打开的 namespace 都要处理");
+        assert_eq!(report.profiles, 2, "两个已打开的 profile 都要处理");
         assert_eq!(report.errors, 0, "四个 sweep 都不该报错");
         assert_eq!(report.skipped, 0);
     }
 
-    /// 超过 `max_namespaces_per_round` 时截断，剩下的下一轮继续
+    /// 超过 `max_profiles_per_round` 时截断，剩下的下一轮继续
     #[tokio::test]
     async fn run_round_truncates_to_limit() {
         let (reg, _dir) = registry(true);
@@ -226,7 +226,7 @@ mod tests {
         // 上限改成 2
         let mut config = Config::default();
         config.consolidation.enabled = true;
-        config.consolidation.max_namespaces_per_round = 2;
+        config.consolidation.max_profiles_per_round = 2;
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(dayu_embedding::TestEmbeddingBackend::new(8));
         let reg2 = Arc::new(
@@ -237,7 +237,7 @@ mod tests {
         }
 
         let report = run_round(&reg2).await.unwrap();
-        assert_eq!(report.namespaces, 2);
+        assert_eq!(report.profiles, 2);
         assert_eq!(report.skipped, 1);
     }
 

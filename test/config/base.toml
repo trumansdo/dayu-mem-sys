@@ -163,5 +163,5 @@ interval_secs = 3600
 # 空闲多久才算「没人用」（秒）。必须小于 interval_secs
 idle_secs = 300
 # 一轮最多处理多少个 namespace，剩下的下一轮继续
-max_namespaces_per_round = 8
+max_profiles_per_round = 8
 dry_run = false
