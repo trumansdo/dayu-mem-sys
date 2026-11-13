@@ -1,10 +1,17 @@
-refactor!: 删除 namespace 的 serde 兼容别名
+feat(config): 热更新时备份旧配置并重新生成配置文件
 
-项目尚未发布，不存在需要兼容的旧客户端，alias 只会让两个概念长期并存。
+reload / update 生效前先把磁盘上的现有配置备份为
+{文件名}.{YYYYMMDD-HHMMSS}.bak（同一秒内重复追加 -1 -2），
+再用 toml::to_string_pretty 规范化写回原路径。
 
-- api.rs 四个请求结构去掉 alias = "namespace"
-- config.rs 去掉 alias = "max_namespaces_per_round"
-- docs/12 删掉兼容说明
+- ConfigManager 记住 from_file 的路径；update 无路径时只改内存并告警
+- 写盘走 .tmp + rename，Windows 上先删目标再改名（有备份兜底）
+- 备份保留用户手写的注释与字段顺序，写回的是规范化输出
+  —— 注释会在热更新后消失，这是「重新生成」的代价
 
-全仓库（除第三方 models/onnxruntime 与历史评测快照）已无 namespace 字样。
-workspace 366 测试全绿，clippy 0 警告。
+新增测试：
+- hot_update_backs_up_previous_file：备份内容是旧配置、原文件是新配置
+- hot_update_without_file_only_updates_memory
+- backup_names_do_not_collide_within_same_second
+
+workspace 369 测试全绿，clippy 0 警告。

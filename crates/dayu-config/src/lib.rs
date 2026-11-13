@@ -2,12 +2,17 @@
 //!
 //! TOML 解析 → ConfigSnapshot → arc-swap 热更新。
 //! 所有系数、阈值、预算可配置。
+//!
+//! 热更新（`reload` / `update`）会把磁盘上的旧配置备份成
+//! `{文件名}.{时间戳}.bak`，再把新配置规范化写回原路径。
+//! 备份保留用户手写的注释与字段顺序；写回的是 `toml::to_string_pretty`
+//! 的输出，因此原文件里的注释会在热更新后消失——这是“重新生成”的代价。
 
 pub mod audit;
 
 use arc_swap::ArcSwap;
 use dayu_domain::types::{Config, ConsolidationConfig, MergeConfig, SplitConfig};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // ============================================================
@@ -23,6 +28,9 @@ pub enum ConfigError {
     #[error("TOML 解析错误: {0}")]
     TomlParse(#[from] toml::de::Error),
 
+    #[error("TOML 序列化错误: {0}")]
+    TomlSerialize(#[from] toml::ser::Error),
+
     #[error("配置校验失败: {0}")]
     Validation(String),
 }
@@ -34,6 +42,11 @@ pub enum ConfigError {
 /// 配置管理器：持有热更新配置
 pub struct ConfigManager {
     inner: ArcSwap<Config>,
+    /// 关联的配置文件路径。
+    ///
+    /// `Some` 时，热更新会先备份旧文件再把新配置写回同一路径；
+    /// `None`（`with_default` 创建）时只改内存快照。
+    path: Option<PathBuf>,
 }
 
 impl ConfigManager {
@@ -41,6 +54,7 @@ impl ConfigManager {
     pub fn with_default() -> Self {
         Self {
             inner: ArcSwap::from(Arc::new(Config::default())),
+            path: None,
         }
     }
 
@@ -51,6 +65,7 @@ impl ConfigManager {
         validate_config(&config)?;
         Ok(Self {
             inner: ArcSwap::from(Arc::new(config)),
+            path: Some(path.to_path_buf()),
         })
     }
 
@@ -71,21 +86,46 @@ impl ConfigManager {
     }
 
     /// 热更新：从文件重新加载配置
+    ///
+    /// 先把磁盘上的当前文件备份成 `{文件名}.{时间戳}.bak`（保留手写注释），
+    /// 再把解析出的配置规范化写回同一路径。校验失败时文件与快照都不动。
     pub fn reload(&self, path: &Path) -> Result<Arc<Config>, ConfigError> {
         let content = std::fs::read_to_string(path)?;
         let config: Config = toml::from_str(&content)?;
         validate_config(&config)?;
-        let arc = Arc::new(config);
-        self.inner.store(Arc::clone(&arc));
-        Ok(arc)
+        self.replace(path, config)
     }
 
     /// 热更新：直接设置配置
+    ///
+    /// 有关联文件时先备份再写回；否则只更新内存快照（由调用方负责持久化）。
     pub fn update(&self, config: Config) -> Result<Arc<Config>, ConfigError> {
         validate_config(&config)?;
+        match self.path.clone() {
+            Some(path) => self.replace(&path, config),
+            None => {
+                tracing::warn!("ConfigManager 没有关联文件，热更新只改内存、不落盘");
+                Ok(self.store(config))
+            }
+        }
+    }
+
+    /// 备份旧文件 → 规范化写回新配置 → 替换内存快照
+    fn replace(&self, path: &Path, config: Config) -> Result<Arc<Config>, ConfigError> {
+        if path.exists() {
+            let bak = unique_backup_path(path);
+            std::fs::copy(path, &bak)?;
+            tracing::info!(backup = %bak.display(), "旧配置已备份");
+        }
+        let body = toml::to_string_pretty(&config)?;
+        write_config(path, body.as_bytes())?;
+        Ok(self.store(config))
+    }
+
+    fn store(&self, config: Config) -> Arc<Config> {
         let arc = Arc::new(config);
         self.inner.store(Arc::clone(&arc));
-        Ok(arc)
+        arc
     }
 }
 
@@ -93,6 +133,38 @@ impl Default for ConfigManager {
     fn default() -> Self {
         Self::with_default()
     }
+}
+
+// ============================================================
+// 热更新的落盘辅助
+// ============================================================
+
+/// 生成不冲突的备份路径：`{path}.{YYYYMMDD-HHMMSS}.bak`
+///
+/// 同一秒内连续热更新时追加 `-1` `-2`，不覆盖已有备份。
+fn unique_backup_path(path: &Path) -> PathBuf {
+    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let base = format!("{}.{ts}", path.display());
+    let mut candidate = PathBuf::from(format!("{base}.bak"));
+    let mut n = 1;
+    while candidate.exists() {
+        candidate = PathBuf::from(format!("{base}-{n}.bak"));
+        n += 1;
+    }
+    candidate
+}
+
+/// 写配置：先写 `.tmp` 再改名，避免中途失败留下半截文件
+///
+/// Windows 上 `rename` 不覆盖已存在文件，故先删除目标——即使此时崩溃，
+/// 备份文件仍在，配置不会丢。
+fn write_config(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    std::fs::rename(&tmp, path)
 }
 
 // ============================================================
@@ -722,6 +794,59 @@ max_profiles_per_round = 4
 
         let snap2 = mgr.snapshot();
         assert_eq!(snap2.max_flow_depth, 3);
+    }
+
+    #[test]
+    fn hot_update_backs_up_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, VALID_TOML).unwrap();
+        let mgr = ConfigManager::from_file(&path).unwrap();
+
+        let mut next = (*mgr.snapshot()).clone();
+        next.max_flow_depth = 3;
+        mgr.update(next).unwrap();
+
+        let rewritten = std::fs::read_to_string(&path).unwrap();
+        let reparsed: Config = toml::from_str(&rewritten).unwrap();
+        assert_eq!(reparsed.max_flow_depth, 3, "原文件应被新配置覆盖");
+
+        let baks: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .collect();
+        assert_eq!(baks.len(), 1, "应恰好一个备份");
+        let body = std::fs::read_to_string(baks[0].path()).unwrap();
+        assert!(body.contains("max_flow_depth = 5"), "备份应是旧配置");
+    }
+
+    #[test]
+    fn hot_update_without_file_only_updates_memory() {
+        let mgr = ConfigManager::with_default();
+        let mut next = (*mgr.snapshot()).clone();
+        next.max_flow_depth = 3;
+        mgr.update(next).unwrap();
+        assert_eq!(mgr.snapshot().max_flow_depth, 3);
+    }
+
+    #[test]
+    fn backup_names_do_not_collide_within_same_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.toml");
+        std::fs::write(&path, VALID_TOML).unwrap();
+        let mgr = ConfigManager::from_file(&path).unwrap();
+        for depth in [3usize, 4, 5] {
+            let mut next = (*mgr.snapshot()).clone();
+            next.max_flow_depth = depth;
+            mgr.update(next).unwrap();
+        }
+        let count = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count();
+        assert_eq!(count, 3, "三次更新应产生三个不冲突的备份");
     }
 
     #[test]
