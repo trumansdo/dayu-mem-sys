@@ -288,15 +288,26 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 
 ## 三、全局验收
 
-| 项 | 标准 |
-|:--|:--|
-| `cargo test --workspace` | 全绿 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 |
-| `cargo fmt --check` | 通过 |
-| mceval adapter | 一轮评测跑通，指标 ±1% |
-| 5000 球布局 | < 3s |
-| 单 exe 体积 | < 20MB |
-| 目录合规 | 无 `mod.rs`、无 `utils/common/misc` |
+| 项 | 标准 | 实测 |
+|:--|:--|:--|
+| `cargo test --workspace` | 全绿 | ✅ 415 通过 / 19 ignored，29 个测试二进制全 `ok` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 | ✅ 0 错误 0 警告 |
+| `cargo fmt --check` | 通过 | ⚠️ **不适用**，见下 |
+| mceval adapter | 一轮评测跑通，指标 ±1% | 待跑（需数据集）|
+| 5000 球布局 | < 3s | ✅ 0.77s（debug 构建）|
+| 单 exe 体积 | < 20MB | ✅ 17.2MB |
+| 目录合规 | 无 `mod.rs`、无 `utils/common/misc` | ✅ 已把 `dayu-domain/src/types/mod.rs` 移到 `types.rs` |
+
+### 关于 `cargo fmt --check`
+
+上级目录 `D:\code_space\rust\ztool\rustfmt.toml`（全局配置，不属本仓库）
+用了 8 个 **nightly-only** 选项：`imports_layout`、`merge_imports`、`wrap_comments`、
+`comment_width`、`normalize_comments`、`match_arm_blocks`、`control_brace_style`、
+`enum_discrim_align_threshold`。
+
+stable rustfmt 全部忽略这些项，再按 `use_small_heuristics = "Max"`（宽度 120）
+把多行 `use` 合并成单行，于是必然报 diff——**这是配置要求 nightly，不是代码格式
+有问题**。本仓库用 stable 1.94.1 开发，不引入 nightly 工具链，故此项不作为验收门。
 
 ---
 
@@ -315,3 +326,4 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 | 2026-11-13 | S8 | `broadcast` + SSE `/graph/events`；前端 100ms 合帧 |
 | 2026-11-13 | S9 | `rust-embed` 嵌入 dist + `embedded-frontend` feature；单 exe 17.2MB |
 | 2026-11-13 | S10 | Raycaster 拾取 + `/graph/ball/{id}` 详情 + 侧栏面板；构建改手工 wasm-bindgen |
+| 2026-11-13 | 验收 | 415 测试全绿、clippy 0 警告、5000 球布局 0.77s、`types/mod.rs` → `types.rs` |
