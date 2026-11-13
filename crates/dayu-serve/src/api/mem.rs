@@ -373,10 +373,19 @@ async fn recall(
         // 「没有起始球」是正常状态——查不到相关记忆不是故障。
         // 把它当 500 会让 harness 无法区分「检索为空」与「服务挂了」。
         Err(CoreError::Flow(FlowError::NoStartingBalls)) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            // 空结果也记轨迹：「为什么什么都没想起来」同样需要能回放
+            reg.traces().record(crate::trace::ActivationTrace::build(
+                request_id.clone(),
+                req.query.clone(),
+                &[],
+                Vec::new(),
+                elapsed_ms,
+            ));
             return Ok(Json(RecallResp {
-                request_id: request_id.clone(),
+                request_id,
                 memories: Vec::new(),
-                elapsed_ms: started.elapsed().as_millis() as u64,
+                elapsed_ms,
             }));
         }
         Err(e) => return Err(ServeError::internal(e)),
@@ -440,10 +449,20 @@ async fn recall(
         });
     }
 
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let injected: Vec<String> = memories.iter().map(|m| m.memory_id.clone()).collect();
+    reg.traces().record(crate::trace::ActivationTrace::build(
+        request_id.clone(),
+        req.query.clone(),
+        &output.lit_balls,
+        injected,
+        elapsed_ms,
+    ));
+
     Ok(Json(RecallResp {
         request_id,
         memories,
-        elapsed_ms: started.elapsed().as_millis() as u64,
+        elapsed_ms,
     }))
 }
 

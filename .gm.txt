@@ -1,0 +1,15 @@
+feat(serve): S5 流动轨迹——记录「为什么注入了这几个球」
+
+此前 recall 只返回注入块，起始球、跳数、水量、从哪条管道来全被丢弃，
+「为什么是这几个」不可解释，调参数只能靠猜。
+
+- RecallOutput 加 lit_balls: Vec<LitBall>（core 内部本来就有，只是没带出来）
+- trace.rs: ActivationTrace { request_id, query, start_balls, lit_balls[],
+  injected[], depth_histogram, max_depth, elapsed_ms }
+- TraceStore: 内存环形 100 轮 + 可选 JSONL 落盘（落盘失败只 warn，
+  不能让磁盘满导致召回失败）
+- GET /graph/activation/{request_id}  单次回放
+- GET /graph/activation?n=20          最近列表（新的在前）
+- 空结果也记轨迹——「为什么什么都没想起来」同样需要能回放
+
+测试：32 单元 + 20 集成全绿；clippy 0 警告。

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use dayu_domain::traits::StorageBackend;
@@ -26,6 +26,8 @@ pub fn routes() -> Router<Arc<Registry>> {
     Router::new()
         .route("/graph/snapshot", get(snapshot))
         .route("/graph/layout/status", get(layout_status))
+        .route("/graph/activation/{request_id}", get(activation))
+        .route("/graph/activation", get(recent_activations))
 }
 
 fn default_profile() -> String {
@@ -202,6 +204,44 @@ async fn layout_status(
 struct StatsQuery {
     #[serde(default = "default_profile")]
     profile: String,
+}
+
+// ============================================================
+// /graph/activation
+// ============================================================
+
+/// 单次召回的完整点亮路径
+///
+/// `request_id` 来自 `/mem/recall` 的响应。查不到时 404——
+/// 轨迹是环形保留的，超过 100 轮就会被挤掉。
+async fn activation(
+    State(reg): State<Arc<Registry>>,
+    Path(request_id): Path<String>,
+) -> ServeResult<Json<crate::trace::ActivationTrace>> {
+    reg.touch();
+    reg.traces()
+        .get(&request_id)
+        .map(Json)
+        .ok_or_else(|| ServeError::ProfileNotFound(format!("轨迹不存在或已过期：{request_id}")))
+}
+
+#[derive(Deserialize)]
+struct RecentQuery {
+    #[serde(default = "default_recent")]
+    n: usize,
+}
+
+fn default_recent() -> usize {
+    20
+}
+
+/// 最近的若干条轨迹（新的在前），用于可视化面板的「最近流动」列表
+async fn recent_activations(
+    State(reg): State<Arc<Registry>>,
+    Query(q): Query<RecentQuery>,
+) -> Json<Vec<crate::trace::ActivationTrace>> {
+    reg.touch();
+    Json(reg.traces().recent(q.n.min(100)))
 }
 
 // ============================================================

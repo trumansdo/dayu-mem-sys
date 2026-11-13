@@ -110,6 +110,8 @@ pub struct Registry {
     mock_clock: Option<Arc<dayu_domain::traits::MockClock>>,
     /// 进程启动时刻：`/admin/health` 用它报 uptime
     started_at: std::time::Instant,
+    /// 流动轨迹（内存环形 + 可选落盘）
+    traces: crate::trace::TraceStore,
 }
 
 impl Registry {
@@ -157,6 +159,7 @@ impl Registry {
             clock,
             mock_clock,
             started_at: std::time::Instant::now(),
+            traces: crate::trace::TraceStore::in_memory(),
         })
     }
 
@@ -202,6 +205,11 @@ impl Registry {
             .read()
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// 轨迹存储
+    pub fn traces(&self) -> &crate::trace::TraceStore {
+        &self.traces
     }
 
     /// 进程已运行秒数

@@ -444,3 +444,89 @@ async fn graph_layout_status_reports_readiness() {
     assert_eq!(body["ready"], json!(true));
     assert_eq!(body["layout_version"], body["graph_version"]);
 }
+
+// ============================================================
+// /graph/activation
+// ============================================================
+
+#[tokio::test]
+async fn activation_trace_is_recorded_for_each_recall() {
+    let router = make_router();
+    call(
+        router.clone(),
+        "POST",
+        "/mem/archive",
+        Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") })),
+    )
+    .await;
+
+    let (_, recalled) = call(
+        router.clone(),
+        "POST",
+        "/mem/recall",
+        Some(json!({ "query": "用户喜欢 Rust", "top_k": 5 })),
+    )
+    .await;
+    let req_id = recalled["request_id"].as_str().expect("request_id 缺失");
+
+    let (status, trace) = call(
+        router,
+        "GET",
+        &format!("/graph/activation/{req_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "轨迹查询失败：{trace}");
+    assert_eq!(trace["request_id"].as_str(), Some(req_id));
+    assert_eq!(trace["query"].as_str(), Some("用户喜欢 Rust"));
+    assert!(
+        !trace["lit_balls"].as_array().unwrap().is_empty(),
+        "应至少点亮一个球"
+    );
+    assert!(
+        !trace["start_balls"].as_array().unwrap().is_empty(),
+        "余弦 1.0 必有起始球"
+    );
+    assert_eq!(trace["max_depth"], json!(0), "只有一个球时最大跳数为 0");
+}
+
+#[tokio::test]
+async fn activation_trace_404_for_unknown_id() {
+    let router = make_router();
+    let (status, _) = call(router, "GET", "/graph/activation/nope", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn recent_activations_lists_newest_first() {
+    let router = make_router();
+    call(
+        router.clone(),
+        "POST",
+        "/mem/archive",
+        Some(json!({ "turn": turn("s1", 0, "内容") })),
+    )
+    .await;
+
+    let (_, r1) = call(
+        router.clone(),
+        "POST",
+        "/mem/recall",
+        Some(json!({ "query": "内容" })),
+    )
+    .await;
+    let (_, r2) = call(
+        router.clone(),
+        "POST",
+        "/mem/recall",
+        Some(json!({ "query": "内容" })),
+    )
+    .await;
+
+    let (status, list) = call(router, "GET", "/graph/activation?n=5", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = list.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["request_id"], r2["request_id"], "新的在前");
+    assert_eq!(arr[1]["request_id"], r1["request_id"]);
+}

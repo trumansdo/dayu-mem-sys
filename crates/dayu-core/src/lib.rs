@@ -6,7 +6,8 @@
 
 pub mod correction;
 pub mod reembed;
-pub mod split;
+pub mod split;
+
 pub mod store;
 mod merge;
 
@@ -83,6 +84,11 @@ pub struct RecallOutput {
     pub injection_blocks: Vec<InjectionBlock>,
     /// 本轮统计
     pub stats: RecallStats,
+    /// 被点亮的球（按到达顺序），供可观测层回放完整点亮路径
+    ///
+    /// 只报注入块的话，「为什么注入这几个球」就不可解释了——
+    /// 起始球、跳数、水量、从哪条管道来，全在这里。
+    pub lit_balls: Vec<dayu_domain::types::LitBall>,
 }
 
 /// 批量建球的单条输入
@@ -762,6 +768,7 @@ impl DayuCore {
                 qid: qid_out,
                 injection_blocks: settled.injection_blocks,
                 stats,
+                lit_balls: outcome.lit_balls,
             })
         }
         .instrument(span)
@@ -873,6 +880,7 @@ impl DayuCore {
                     qid,
                     injection_blocks: Vec::new(),
                     stats: RecallStats::default(),
+                    lit_balls: Vec::new(),
                 });
             }
             let outcome = self
@@ -926,6 +934,7 @@ impl DayuCore {
                 qid,
                 injection_blocks: settled.injection_blocks,
                 stats,
+                lit_balls: outcome.lit_balls,
             })
         }
         .instrument(span)

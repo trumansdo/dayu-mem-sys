@@ -174,12 +174,19 @@ crates/dayu-serve/src/
 
 ---
 
-### S5 · 流动轨迹
+### S5 · 流动轨迹 ✅
 
-- [ ] `trace.rs`：`ActivationTrace` 采集（起始球、点亮路径、相关性、跳数）
-- [ ] 环形保留最近 100 轮 + 落盘 JSONL
-- [ ] `/graph/activation/{request_id}`
-- **验收**：一次 recall 能回放完整点亮路径
+- [x] `RecallOutput` 加 `lit_balls: Vec<LitBall>`（此前被丢弃）
+- [x] `trace.rs`：`ActivationTrace { request_id, query, start_balls, lit_balls[], injected[], depth_histogram, max_depth, elapsed_ms }`
+- [x] `TraceStore`：内存环形 100 轮 + 可选 JSONL 落盘
+- [x] `/graph/activation/{request_id}`、`/graph/activation?n=20`
+- [x] 空结果也记轨迹——「为什么什么都没想起来」同样需要能回放
+- **验收**：32 单元 + 20 集成测试全绿
+
+**为什么只报注入块不够**：起始球、跳数、水量、从哪条管道来，全在 `lit_balls` 里。
+缺了它，「为什么是这几个球」不可解释，调参数只能靠猜。
+
+**落盘失败只记 warn**：轨迹是可观测的辅助，不能因为磁盘满就让召回失败。
 
 ---
 
@@ -249,3 +256,4 @@ crates/dayu-serve/src/
 | 2026-11-13 | S2 | `/admin/*` 四接口 + JSON health + stats/sweep；adapter 同步 |
 | 2026-11-13 | S3 | `/mem/*` 四接口 + `ball_{id}` + 嵌套响应；删除旧接口；adapter 同步 |
 | 2026-11-13 | S4 | 布局算法（投影+PCA+八叉树）+ LayoutCache + `/graph/snapshot` |
+| 2026-11-13 | S5 | `RecallOutput.lit_balls` + TraceStore + `/graph/activation` |
