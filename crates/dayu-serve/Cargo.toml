@@ -27,6 +27,7 @@ clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+dayu-core = { path = "../dayu-core", features = ["test-support"] }
 dayu-embedding = { path = "../dayu-embedding", features = ["test-support"] }
 dayu-testkit = { path = "../dayu-testkit" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }

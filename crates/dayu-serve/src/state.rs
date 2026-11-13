@@ -417,6 +417,38 @@ mod tests {
         assert_eq!(db_file_name("a/b"), "a_b_dayu_mem.tdb");
     }
 
+    /// 端到端：不同 profile 真的落到不同文件，且互不干扰
+    #[tokio::test]
+    async fn different_profiles_open_different_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config {
+            embedding_backend: "test".into(),
+            embedding_dim: Some(16),
+            ..Default::default()
+        };
+        let backend = dayu_core::load_embedding_backend(&cfg).await.unwrap();
+        let reg = Registry::new(
+            Arc::new(cfg),
+            backend,
+            dir.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+
+        reg.state("human").await.unwrap();
+        reg.state("小红").await.unwrap();
+
+        assert!(
+            dir.path().join("human_dayu_mem.tdb").exists(),
+            "缺省 profile 应落到 human_dayu_mem.tdb"
+        );
+        assert!(
+            dir.path().join("小红_dayu_mem.tdb").exists(),
+            "中文 profile 应保留原名，不得抹成下划线"
+        );
+        assert_eq!(reg.profile_names().len(), 2, "两个 profile 各自独立注册");
+    }
+
     #[test]
     fn source_turn_roundtrip() {
         let s = SourceTurn {

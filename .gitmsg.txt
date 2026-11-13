@@ -1,20 +1,7 @@
-refactor(serve)!: namespace 统一为 profile，库文件名 {profile}_dayu_mem.tdb
+test(serve): 端到端验证不同 profile 落到不同库文件
 
-profile 回答「这份记忆属于谁」：
-- 默认 human——所有 agent 共享同一份记忆时用它
-- 也可以是一个角色名（系统提示词写「你是小红」）或对话对象名（会话中说「我与小明对话」）
-- 一个 profile 一个库文件，天然隔离，互不可见
+- different_profiles_open_different_files：用 test 后端起真 Registry，
+  断言 human_dayu_mem.tdb 与 小红_dayu_mem.tdb 各自生成、profile_names() 返回 2
+- dev-dependencies 给 dayu-core 开 test-support，否则 test 后端不可用
 
-改动：
-- NamespaceState → ProfileState，Registry.namespaces → profiles
-- state / reset / db_path / namespace_names → profile 参数与命名
-- HTTP 入参 namespace → profile，保留 serde(alias = "namespace") 兼容旧客户端
-- 库文件名：{store_dir}/{profile}_dayu_mem.tdb（.vec/.wal/.pld.<gen> 由 triviumdb 追加）
-- sanitize 改用 Unicode-aware is_alphanumeric：中文/日文/西里尔名字原样保留，
-  不再被抹成同一串下划线而撞库；空串回落 human
-- consolidation.max_namespaces_per_round → max_profiles_per_round（带 alias）
-
-napi 侧不变：init 的 dbPath 是完整路径，调用方按 `${profile}_dayu_mem.tdb` 拼。
-
-测试：新增 sanitize_keeps_unicode_letters / sanitize_falls_back_to_default_profile /
-db_file_name_has_profile_prefix_and_fixed_suffix，workspace 365 个测试全绿。
+workspace 366 个测试全绿，clippy 0 警告。
