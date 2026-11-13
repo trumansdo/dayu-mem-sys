@@ -59,3 +59,7 @@ models/
 .vscode/
 *.swp
 .gitmsg.txt
+# 前端构建产物
+web/dist
+web/target
+web/node_modules
