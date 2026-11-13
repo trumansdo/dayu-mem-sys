@@ -1,0 +1,222 @@
+# dayu-serve 重构进度
+
+> 目标：把 `dayu-serve` 从「5 个评测接口」扩展为「记忆系统对外服务 + 可视化」，
+> 并按 `ztool/docs/Rust最佳实践文档.md` 的分层清单组织代码。
+
+**起点**：`api.rs` 384 行 + `state.rs` 465 行 + `main.rs` 148 行，共 1256 行，5 个接口。
+**约束**：不兼容旧接口（项目未正式发布）；每阶段独立提交、独立验证。
+
+---
+
+## 一、设计基线
+
+### 1.1 接口划分
+
+| 前缀 | 职责 |
+|:--|:--|
+| `/mem/*` | 业务：记忆的写、读、纠 |
+| `/graph/*` | 只读可观测：图快照、流动轨迹 |
+| `/admin/*` | 运维：健康、重置、巩固、统计 |
+| `/` | SPA（嵌入前端） |
+
+### 1.2 接口表
+
+| 方法 | 路径 | 说明 |
+|:--|:--|:--|
+| `POST` | `/mem/archive` | 存档一轮对话 |
+| `POST` | `/mem/archive_batch` | 批量存档（单事务） |
+| `POST` | `/mem/recall` | 召回，返回业务字段 + 诊断子对象 |
+| `POST` | `/mem/correct` | 纠正（软删/硬删/改文本） |
+| `GET` | `/mem/stats` | 球数、管道数、图版本 |
+| `GET` | `/graph/snapshot` | 图快照（坐标 + 大小 + 状态） |
+| `GET` | `/graph/stream` | SSE 实时流动 |
+| `GET` | `/graph/activation/{request_id}` | 单次召回的完整点亮路径 |
+| `GET` | `/graph/layout/status` | 布局是否就绪 |
+| `GET` | `/admin/health` | JSON 健康检查 |
+| `POST` | `/admin/reset` | 重置 profile |
+| `POST` | `/admin/sweep` | 手动触发合并/归档 |
+
+### 1.3 目录结构（禁 `mod.rs`，按领域分）
+
+```
+crates/dayu-serve/src/
+├── lib.rs           # 库入口（测试可直接构造 Router）
+├── main.rs          # 薄壳：参数 → 预设 → 组装 → 错误渲染
+├── cli.rs           # clap 定义 + Preset 枚举
+├── preset.rs        # 模式预设
+├── server.rs        # 组装 Router、监听、LISTENING 输出
+├── error.rs         # ServeError (thiserror) + IntoResponse
+├── state.rs         # Registry / ProfileState / ArcSwap / LayoutCache
+├── consolidate.rs   # 离线巩固定时任务
+├── layout.rs        # 布局算法（纯函数，可脱离服务跑基准）
+├── trace.rs         # ActivationTrace 采集 + 环形持久化
+├── embedded.rs      # rust-embed + SPA fallback
+└── api/
+    ├── router.rs    # 组装三个子路由
+    ├── mem.rs       # /mem/*
+    ├── graph.rs     # /graph/*
+    ├── admin.rs     # /admin/*
+    └── dto.rs       # BallId ↔ "ball_123"、Content → string
+```
+
+### 1.4 预设
+
+| 预设 | 端口 | 单实例锁 | 前端 | 用途 |
+|:--|:--|:--|:--|:--|
+| `eval` | `127.0.0.1:0` | ❌ | ❌ | 评测并行 |
+| `visual` | `127.0.0.1:7788` | ✅ | ✅ | 可视化调试 |
+| `serve` | `127.0.0.1:7788` | ✅ | ❌ | 长期服务 |
+
+### 1.5 布局算法
+
+```
+随机投影 1024→16（固定种子）
+    → 幂迭代求前 3 主成分（50 次）
+    → 投影到 3D 并归一化
+    → 力导向细化 80 轮（八叉树 Barnes-Hut θ=0.8 + 管道 w 加权引力）
+    → layout.json 缓存（graph_version 失效）
+```
+
+固定种子：同一份图永远长同一个形状，用户能记住球的位置。
+
+---
+
+## 二、阶段进度
+
+### S0 · 测试基线 ✅
+
+- [x] `src/lib.rs` 新增，`api` / `consolidate` / `state` 提为 `pub`
+- [x] `Cargo.toml` 加 `[lib] name = "dayu_serve"`
+- [x] `main.rs` 瘦身为薄壳（`use dayu_serve::{api, consolidate, state::Registry}`）
+- [x] `tests/api.rs`：8 个集成测试锁定现有契约
+  - `health_returns_plain_ok` — 纯文本 `ok`，不是 JSON
+  - `reset_returns_ok`
+  - `store_returns_memory_id` — id 当前是纯数字
+  - `store_batch_returns_memory_ids`
+  - `search_returns_memories_with_diagnostics` — 锁定 `tier`/`is_start`/`hop`/`ball_size`
+  - `search_honours_top_k`
+  - `search_on_empty_store_returns_empty_list_not_error`
+  - `malformed_json_is_rejected`
+- **验收**：`cargo test -p dayu-serve --test api` 8 passed；`cargo test --workspace` 全绿
+
+**S0 发现并修复的 bug**：空库检索返回 `500 "流动：没有起始球"`。
+「没有起始球」是正常状态，不是故障——已改为 200 + 空 `memories`，
+并加测试 `search_on_empty_store_returns_empty_list_not_error` 锁死。
+
+---
+
+### S1 · 拆模块（路由与响应体一字不改）
+
+- [ ] `error.rs`：`ServeError`（`thiserror`）+ `IntoResponse`
+- [ ] `dto.rs`：`BallId ↔ "ball_{id}"`、`Content → string`、`MemoryOut`
+- [ ] `cli.rs`：`Args` + `Preset`
+- [ ] `preset.rs`：预设 → 实际参数
+- [ ] `server.rs`：组装 Router + `LISTENING` 输出
+- [ ] `api.rs` → `api/router.rs` + `api/mem.rs` + `api/graph.rs` + `api/admin.rs`（暂保留旧路径）
+- **验收**：S0 的 8 个测试全绿，接口行为不变
+
+---
+
+### S2 · `/admin/*`
+
+- [ ] `/admin/health` 返回 JSON（`status` / `version` / `uptime_s`）
+- [ ] `/admin/reset`、`/admin/sweep`、`/admin/stats`
+- [ ] 删除旧 `/health`、`/reset`
+- [ ] 同步改 `tests/api.rs` 与 `memory-core-eval/mceval/adapters/dayu.py`
+- **验收**：评测跑通一轮，指标与改前一致（±1%）
+
+---
+
+### S3 · `/mem/*`
+
+- [ ] `/mem/archive`、`/mem/archive_batch`
+- [ ] `/mem/recall`：响应改为 `{request_id, memories[{..., recall:{score,semantic_sim,hop,is_start,tier}, ball:{size,size_effective,lit_count}}], elapsed_ms}`
+- [ ] `/mem/correct`
+- [ ] `/mem/stats`
+- [ ] `memory_id` 编码为 `ball_{id}`
+- [ ] 删除旧 `/store`、`/store_batch`、`/search`
+- **验收**：adapter 同步改完，评测指标不变
+
+---
+
+### S4 · 布局算法（一步到位，不做占位）
+
+- [ ] `layout.rs`：随机投影 + 幂迭代 PCA + 八叉树力导向
+- [ ] 单测：确定性（两次运行坐标一致）、5000 球 < 3s、孤立球不重叠
+- [ ] `state.rs` 加 `LayoutCache`（`ArcSwap` + `graph_version` 失效）
+- [ ] `/graph/snapshot`、`/graph/layout/status`
+- **验收**：5000 球快照 JSON < 5MB，布局耗时 < 3s
+
+---
+
+### S5 · 流动轨迹
+
+- [ ] `trace.rs`：`ActivationTrace` 采集（起始球、点亮路径、相关性、跳数）
+- [ ] 环形保留最近 100 轮 + 落盘 JSONL
+- [ ] `/graph/activation/{request_id}`
+- **验收**：一次 recall 能回放完整点亮路径
+
+---
+
+### S6 · 前端骨架
+
+- [ ] `web/`：Leptos 0.8 **CSR** + `trunk`
+- [ ] `tower-http/serve-dir` 挂 `dist/`
+- [ ] 最小页面：fetch snapshot + 显示球数
+- **验收**：`trunk build` 产出 `dist/`，浏览器能打开
+
+---
+
+### S7 · Three.js 渲染
+
+- [ ] `InstancedMesh` 渲染球与管道
+- [ ] 归一化着色：`size → 半径`、`lit → 亮度`
+- **验收**：5000 球 60fps
+
+---
+
+### S8 · SSE 实时流动
+
+- [ ] `tokio::sync::broadcast` + `axum::response::sse`
+- [ ] 前端 100ms 缓冲合并
+- **验收**：流动过程实时可见
+
+---
+
+### S9 · 单文件嵌入
+
+- [ ] `rust-embed` 嵌入 `dist/`（含 Three.js 本地化，不走 CDN）
+- [ ] `embedded-frontend` feature（默认关）
+- [ ] `--no-frontend` 可关
+- **验收**：单 exe 离线可用，体积 < 20MB
+
+---
+
+### S10 · 交互
+
+- [ ] `Raycaster` 点击拾取
+- [ ] 信息面板（内容、大小、状态、来源）
+- [ ] activation 调试视图（高亮路径）
+- **验收**：点球显示详情与流动路径
+
+---
+
+## 三、全局验收
+
+| 项 | 标准 |
+|:--|:--|
+| `cargo test --workspace` | 全绿 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 |
+| `cargo fmt --check` | 通过 |
+| mceval adapter | 一轮评测跑通，指标 ±1% |
+| 5000 球布局 | < 3s |
+| 单 exe 体积 | < 20MB |
+| 目录合规 | 无 `mod.rs`、无 `utils/common/misc` |
+
+---
+
+## 四、变更日志
+
+| 日期 | 阶段 | 内容 |
+|:--|:--|:--|
+| 2026-11-13 | S0 | `lib.rs` + 8 个集成测试；修复空库检索 500 → 200 空列表 |

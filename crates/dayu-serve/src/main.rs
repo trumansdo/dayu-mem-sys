@@ -6,9 +6,7 @@
 //! 启动成功后向 stdout 打印一行 `LISTENING <port>` 并立即 flush，
 //! harness 靠这一行拿到端口（`--listen 127.0.0.1:0` 由内核分配，避免端口冲突）。
 
-mod api;
-mod consolidate;
-mod state;
+use dayu_serve::{api, consolidate, state::Registry};
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -19,8 +17,6 @@ use anyhow::Context;
 use clap::Parser;
 use dayu_config::ConfigManager;
 use tracing_subscriber::EnvFilter;
-
-use crate::state::Registry;
 
 #[derive(Parser, Debug)]
 #[command(name = "dayu-serve", about = "大禹记忆网络 HTTP 服务")]

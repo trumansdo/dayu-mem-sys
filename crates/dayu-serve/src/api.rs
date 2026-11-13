@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use dayu_core::NewBall;
+use dayu_domain::error::FlowError;
 use dayu_domain::types::{BallId, ContentStatus, TurnId};
 use serde::{Deserialize, Serialize};
 
@@ -308,11 +309,17 @@ async fn search(
     }
     let qvec = reg.embed_cached(&req.query).await.map_err(internal)?;
 
-    let blocks = st
+    // 「没有起始球」是正常状态——查不到相关记忆不是故障。
+    // 把它当 500 会让 harness 无法区分「检索为空」与「服务挂了」。
+    let blocks = match st
         .core
         .recall(&st.storage, &qvec, EVAL_SIGNIFICANCE)
         .await
-        .map_err(internal)?;
+    {
+        Ok(b) => b,
+        Err(dayu_domain::error::CoreError::Flow(FlowError::NoStartingBalls)) => Vec::new(),
+        Err(e) => return Err(internal(e)),
+    };
 
     // 注入块顺序即流动的排序结果；同一球可能出现在多个块里，按首次出现去重。
     // 去重时保留首次命中的档位与跳数——那是这个球「怎么被想起来」的记录。
