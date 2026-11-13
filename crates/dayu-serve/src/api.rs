@@ -46,7 +46,7 @@ async fn health() -> &'static str {
 
 #[derive(Deserialize)]
 struct ResetReq {
-    #[serde(default = "default_profile", alias = "namespace")]
+    #[serde(default = "default_profile")]
     profile: String,
 }
 
@@ -70,7 +70,7 @@ async fn reset(
 
 #[derive(Deserialize)]
 struct StoreReq {
-    #[serde(default = "default_profile", alias = "namespace")]
+    #[serde(default = "default_profile")]
     profile: String,
     turn: TurnIn,
 }
@@ -155,7 +155,7 @@ async fn store(
 
 #[derive(Deserialize)]
 struct StoreBatchReq {
-    #[serde(default = "default_profile", alias = "namespace")]
+    #[serde(default = "default_profile")]
     profile: String,
     turns: Vec<TurnIn>,
 }
@@ -247,7 +247,7 @@ async fn store_batch(
 
 #[derive(Deserialize)]
 struct SearchReq {
-    #[serde(default = "default_profile", alias = "namespace")]
+    #[serde(default = "default_profile")]
     profile: String,
     query: String,
     #[serde(default = "default_top_k")]

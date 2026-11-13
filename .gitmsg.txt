@@ -1,11 +1,10 @@
-refactor(test): 测试与文档统一用 profile 措辞
+refactor!: 删除 namespace 的 serde 兼容别名
 
-- test/config/base.toml、test/memory-eval/run-eval.cjs、PROGRESS.md 的
-  namespace 表述改为 profile
-- consolidate.rs 测试函数 run_round_visits_open_namespaces → run_round_visits_open_profiles
-- dayu-config 注释同步
+项目尚未发布，不存在需要兼容的旧客户端，alias 只会让两个概念长期并存。
 
-保留的 namespace 仅剩两处 serde(alias)（HTTP 入参与 max_profiles_per_round）
-和 docs/12 的兼容说明——它们是给旧客户端用的，不是活概念。
+- api.rs 四个请求结构去掉 alias = "namespace"
+- config.rs 去掉 alias = "max_namespaces_per_round"
+- docs/12 删掉兼容说明
 
+全仓库（除第三方 models/onnxruntime 与历史评测快照）已无 namespace 字样。
 workspace 366 测试全绿，clippy 0 警告。

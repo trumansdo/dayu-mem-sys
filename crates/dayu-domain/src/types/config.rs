@@ -495,7 +495,6 @@ pub struct ConsolidationConfig {
     ///
     /// 评测场景下 profile 可能上百个，全跑一遍要很久。按数量截断，
     /// 剩下的下一轮继续——巩固不是必须一次跑完。
-    #[serde(alias = "max_namespaces_per_round")]
     pub max_profiles_per_round: usize,
     /// 试运行：只统计不落库
     pub dry_run: bool,
