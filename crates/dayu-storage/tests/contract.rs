@@ -154,7 +154,16 @@ async fn increment_ball_size_materializes_decay() {
 
     let now = chrono::Utc::now();
     let mut tx = store.begin_transaction().await.unwrap();
-    tx.increment_ball_size(BallId(1), 1.0, now, 0.0).await.unwrap();
+    // size_gamma = 0 → 不乘饱和因子，只验衰减物化
+    tx.add_ball_water(
+        BallId(1),
+        1.0,
+        true,
+        now,
+        &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 
     let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
@@ -447,5 +456,138 @@ async fn cold_nodes_do_not_pollute_ball_listing() {
         store.list_balls(None).await.unwrap().len(),
         1,
         "冷层节点不能被当成球"
+    );
+}
+
+// ============================================================
+// 并发结算：两次强化都必须落下（`docs/01` 条目 4.1）
+// ============================================================
+
+/// 两个事务都基于同一个旧值开始，先后提交后**两次强化都要在**
+///
+/// 旧实现（settle 阶段算死最终值、commit 直接覆盖）会丢一次：
+/// 两个事务各读 `1.0`，各写 `1.09`，后者覆盖前者。
+///
+/// 新实现只记水量，commit 持锁后读最新值重算 `room`，所以第二次
+/// 会基于 `1.09` 叠加，得到 `1.09 + 0.1 × room(1.09)`。
+#[tokio::test]
+async fn concurrent_reinforcements_both_survive() {
+    let store = new_store(8);
+    let mut b = ball(1, 1.0, 8);
+    b.ball_size_ceiling = 10.0;
+    b.ball_stability = 3650.0;
+    b.last_watered = chrono::Utc::now();
+    seed(&store, vec![b], vec![]).await;
+
+    let now = chrono::Utc::now();
+    let params = WaterParams {
+        size_gamma: 1.0,
+        s_decay_days: 0.0,
+        ..Default::default()
+    };
+
+    // 两个事务「同时」开始：都还没有看到对方的写入
+    let mut tx1 = store.begin_transaction().await.unwrap();
+    let mut tx2 = store.begin_transaction().await.unwrap();
+    tx1.add_ball_water(BallId(1), 0.1, true, now, &params)
+        .await
+        .unwrap();
+    tx2.add_ball_water(BallId(1), 0.1, true, now, &params)
+        .await
+        .unwrap();
+
+    tx1.commit().await.unwrap();
+    let after_a = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let expect_a = 1.0 + 0.1 * 0.9;
+    assert!(
+        (after_a.ball_stored_size - expect_a).abs() < 1e-9,
+        "第一次强化：期望 {expect_a}，实际 {}",
+        after_a.ball_stored_size
+    );
+
+    tx2.commit().await.unwrap();
+    let after_b = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let room_b = 1.0 - expect_a / 10.0;
+    let expect_b = expect_a + 0.1 * room_b;
+    assert!(
+        (after_b.ball_stored_size - expect_b).abs() < 1e-9,
+        "第二次强化必须基于最新值叠加：期望 {expect_b}，实际 {}",
+        after_b.ball_stored_size
+    );
+    assert!(
+        after_b.ball_stored_size > 1.17,
+        "两次强化都要留下痕迹（不能退化成一次）：{}",
+        after_b.ball_stored_size
+    );
+    assert_eq!(after_b.revision, 2, "两次提交各升一次版本");
+}
+
+/// 管道的并发强化同理：两次增量都要在，不能后者覆盖前者
+#[tokio::test]
+async fn concurrent_pipe_strengthen_both_survive() {
+    let store = new_store(8);
+    let a = ball(1, 1.0, 8);
+    let b = ball(2, 1.0, 8);
+    let mut pipe = dayu_testkit::sample_pipe(1, 1, 2, 0.5);
+    pipe.pipe_stability = 3650.0;
+    pipe.last_flowed = chrono::Utc::now();
+    seed(&store, vec![a, b], vec![pipe]).await;
+
+    let now = chrono::Utc::now();
+    let mut tx1 = store.begin_transaction().await.unwrap();
+    let mut tx2 = store.begin_transaction().await.unwrap();
+    tx1.add_pipe_weight(PipeId(1), BallId(1), BallId(2), 0.05, now, 1.0)
+        .await
+        .unwrap();
+    tx2.add_pipe_weight(PipeId(1), BallId(1), BallId(2), 0.05, now, 1.0)
+        .await
+        .unwrap();
+
+    tx1.commit().await.unwrap();
+    tx2.commit().await.unwrap();
+
+    let sub = store
+        .load_subgraph(&[BallId(1), BallId(2)], 1)
+        .await
+        .unwrap();
+    let got = sub.pipes.iter().find(|p| p.id == PipeId(1)).unwrap();
+    assert!(
+        (got.pipe_base_thickness - 0.6).abs() < 1e-6,
+        "两次增量都要在：期望 0.6，实际 {}",
+        got.pipe_base_thickness
+    );
+}
+
+/// 同一个球在**同一事务内**多次加水要累加，而不是后者覆盖前者
+#[tokio::test]
+async fn repeated_water_in_one_tx_accumulates() {
+    let store = new_store(8);
+    let mut b = ball(1, 1.0, 8);
+    b.ball_size_ceiling = 10.0;
+    b.ball_stability = 3650.0;
+    b.last_watered = chrono::Utc::now();
+    seed(&store, vec![b], vec![]).await;
+
+    let now = chrono::Utc::now();
+    let params = WaterParams {
+        size_gamma: 1.0,
+        s_decay_days: 0.0,
+        ..Default::default()
+    };
+    let mut tx = store.begin_transaction().await.unwrap();
+    tx.add_ball_water(BallId(1), 0.1, true, now, &params)
+        .await
+        .unwrap();
+    tx.add_ball_water(BallId(1), 0.1, true, now, &params)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    // 0.2 的水一次性乘 room(1.0)=0.9
+    assert!(
+        (got.ball_stored_size - 1.18).abs() < 1e-9,
+        "同事务内水量应合并后算一次 room：期望 1.18，实际 {}",
+        got.ball_stored_size
     );
 }

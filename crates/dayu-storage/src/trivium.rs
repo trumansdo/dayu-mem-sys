@@ -605,6 +605,10 @@ impl StorageBackend for TriviumStorage {
             db: Arc::clone(&self.db),
             dirty_balls: HashMap::new(),
             dirty_pipes: HashMap::new(),
+            ball_patches: HashMap::new(),
+            pipe_patches: HashMap::new(),
+            water_params: WaterParams::default(),
+            commit_time: None,
             deleted_balls: Vec::new(),
             pending_logs: None,
             pending_snapshots: None,
@@ -651,6 +655,14 @@ struct TriviumTx {
     db: Arc<Mutex<Database<f32>>>,
     dirty_balls: HashMap<BallId, Ball>,
     dirty_pipes: HashMap<PipeId, Pipe>,
+    /// 球字段级补丁（累加型）：commit 持锁后基于**最新值**合并
+    ball_patches: HashMap<BallId, BallPatch>,
+    /// 管道字段级补丁（累加型）
+    pipe_patches: HashMap<PipeId, PipePatch>,
+    /// 结算参数（由 `add_ball_water` 注入）
+    water_params: WaterParams,
+    /// 本事务的合并时刻（取所有 `now` 的最大值，保证衰减基准单调）
+    commit_time: Option<chrono::DateTime<chrono::Utc>>,
     graph_version: Arc<AtomicU64>,
     version_path: Arc<std::path::PathBuf>,
     /// 待物理删除的球（`docs/13` R6），保序以便日志可读
@@ -677,32 +689,24 @@ impl StorageTx for TriviumTx {
         Ok(())
     }
 
-    async fn increment_ball_size(
+    async fn add_ball_water(
         &mut self,
         id: BallId,
-        delta: f64,
+        raw_delta: f64,
+        strengthen: bool,
         now: chrono::DateTime<chrono::Utc>,
-        s_decay_days: f64,
+        params: &WaterParams,
     ) -> Result<(), StorageError> {
-        let ball = self
-            .dirty_balls
-            .get(&id)
-            .cloned()
-            .or_else(|| {
-                self.db
-                    .lock()
-                    .ok()
-                    .and_then(|db| db.get(to_node(id)).ok().flatten())
-                    .and_then(|v| payload_to_ball(v.vector, v.payload))
-            })
-            .ok_or(StorageError::BallNotFound(id))?;
-
-        // 物化：先按衰减折到“现在”，再加增量
-        let effective = ball.size_effective(now, s_decay_days);
-        let mut updated = ball;
-        updated.ball_stored_size = (effective + delta).clamp(0.0, updated.ball_size_ceiling);
-        updated.last_watered = now;
-        self.dirty_balls.insert(id, updated);
+        // 只记变化量：基线、衰减、`room` 全部推到 commit 持锁后算。
+        // 这样两个并发结算各自累加自己的水量，commit 顺序应用时互不覆盖。
+        self.water_params = *params;
+        let patch = self.ball_patches.entry(id).or_default();
+        patch.raw_size += raw_delta;
+        if strengthen {
+            patch.raw_stability += raw_delta;
+        }
+        patch.watered_at = Some(patch.watered_at.map_or(now, |t| t.max(now)));
+        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
         Ok(())
     }
 
@@ -758,48 +762,11 @@ impl StorageTx for TriviumTx {
     }
 
     async fn increment_lit_count(&mut self, id: BallId, cap: usize) -> Result<(), StorageError> {
-        // 先看本事务已改过的球，再回落到库——避免覆盖本事务里的其它修改
-        let ball = self
-            .dirty_balls
-            .get(&id)
-            .cloned()
-            .or_else(|| {
-                self.db
-                    .lock()
-                    .ok()
-                    .and_then(|db| db.get(to_node(id)).ok().flatten())
-                    .and_then(|v| payload_to_ball(v.vector, v.payload))
-            })
-            .ok_or(StorageError::BallNotFound(id))?;
-
-        let mut updated = ball;
-        // 只动 lit_count：不碰 last_watered / size / S。
-        // 条目 25——被路过不等于被强化，刷新 last_watered 会让衰减机制失效。
-        updated.lit_count = updated.lit_count.saturating_add(1).min(cap.max(1) as u64);
-        self.dirty_balls.insert(id, updated);
-        Ok(())
-    }
-
-    async fn update_ball_stability(
-        &mut self,
-        id: BallId,
-        stability: f64,
-    ) -> Result<(), StorageError> {
-        let ball = self
-            .dirty_balls
-            .get(&id)
-            .cloned()
-            .or_else(|| {
-                self.db
-                    .lock()
-                    .ok()
-                    .and_then(|db| db.get(to_node(id)).ok().flatten())
-                    .and_then(|v| payload_to_ball(v.vector, v.payload))
-            })
-            .ok_or(StorageError::BallNotFound(id))?;
-        let mut updated = ball;
-        updated.ball_stability = stability;
-        self.dirty_balls.insert(id, updated);
+        // 只记增量，不读基线——与 `add_ball_water` 同理，避免并发覆盖。
+        // 条目 25：不碰 last_watered / size / S。
+        let patch = self.ball_patches.entry(id).or_default();
+        patch.lit_delta += 1;
+        patch.lit_cap = cap.max(1) as u64;
         Ok(())
     }
 
@@ -808,21 +775,49 @@ impl StorageTx for TriviumTx {
         id: BallId,
         status: BallStatus,
     ) -> Result<(), StorageError> {
-        let ball = self
-            .dirty_balls
-            .get(&id)
-            .cloned()
-            .or_else(|| {
-                self.db
-                    .lock()
-                    .ok()
-                    .and_then(|db| db.get(to_node(id)).ok().flatten())
-                    .and_then(|v| payload_to_ball(v.vector, v.payload))
-            })
-            .ok_or(StorageError::BallNotFound(id))?;
-        let mut updated = ball;
-        updated.status = status;
-        self.dirty_balls.insert(id, updated);
+        // 状态是覆盖语义，但也走 patch：避免把整对象写进 dirty_balls
+        // 而把并发的 size 增量冲掉。
+        self.ball_patches.entry(id).or_default().status = Some(status);
+        Ok(())
+    }
+
+    async fn add_pipe_weight(
+        &mut self,
+        id: PipeId,
+        a: BallId,
+        b: BallId,
+        delta: f64,
+        now: chrono::DateTime<chrono::Utc>,
+        ceiling: f64,
+    ) -> Result<(), StorageError> {
+        let patch = self.pipe_patches.entry(id).or_default();
+        patch.a = Some(a);
+        patch.b = Some(b);
+        patch.raw_weight += delta;
+        patch.weight_ceiling = ceiling;
+        patch.flowed_at = Some(patch.flowed_at.map_or(now, |t| t.max(now)));
+        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
+        Ok(())
+    }
+
+    async fn add_pipe_blocked(
+        &mut self,
+        id: PipeId,
+        a: BallId,
+        b: BallId,
+        count: u32,
+        now: chrono::DateTime<chrono::Utc>,
+        cap: u32,
+        decay_days: f64,
+    ) -> Result<(), StorageError> {
+        let patch = self.pipe_patches.entry(id).or_default();
+        patch.a = Some(a);
+        patch.b = Some(b);
+        patch.blocked_delta += count;
+        patch.blocked_cap = cap;
+        patch.blocked_decay_days = decay_days;
+        patch.blocked_at = Some(patch.blocked_at.map_or(now, |t| t.max(now)));
+        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
         Ok(())
     }
 
@@ -842,11 +837,49 @@ impl StorageTx for TriviumTx {
         Ok(())
     }
 
-    async fn commit(self: Box<Self>) -> Result<(), StorageError> {
+    async fn commit(mut self: Box<Self>) -> Result<(), StorageError> {
         let mut db = self
             .db
             .lock()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+
+        // ---- 先合并字段级补丁（`docs/01` 条目 4.1）----
+        //
+        // 补丁里只有「加了多少水」，没有「结果是多少」。基线、衰减、`room`
+        // 全部用此刻锁内的最新值现算。两个并发结算顺序应用时，第二次会看到
+        // 第一次写回的 size，于是用更小的 `room` 叠加——两次强化都落下。
+        let now = self.commit_time.unwrap_or_else(chrono::Utc::now);
+
+        for (id, patch) in std::mem::take(&mut self.ball_patches) {
+            // 基线：本事务的完整覆盖优先（新建/合并），否则读库最新
+            let base = self.dirty_balls.get(&id).cloned().or_else(|| {
+                db.get(to_node(id))
+                    .ok()
+                    .flatten()
+                    .and_then(|v| payload_to_ball(v.vector, v.payload))
+            });
+            // 球已不存在（被并发删除）：跳过，幂等
+            let Some(mut ball) = base else { continue };
+            ball.apply_patch(&patch, now, &self.water_params);
+            self.dirty_balls.insert(id, ball);
+        }
+
+        for (id, patch) in std::mem::take(&mut self.pipe_patches) {
+            let base = self.dirty_pipes.get(&id).cloned().or_else(|| {
+                let (Some(a), Some(b)) = (patch.a, patch.b) else {
+                    return None;
+                };
+                let (lo, hi) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+                db.get_edges(to_node(lo))
+                    .ok()?
+                    .into_iter()
+                    .find(|e| e.label == PIPE_LABEL && e.target_id == to_node(hi))
+                    .and_then(|e| edge_to_pipe(e.weight, e.metadata))
+            });
+            let Some(mut pipe) = base else { continue };
+            pipe.apply_patch(&patch, now);
+            self.dirty_pipes.insert(id, pipe);
+        }
 
         // 先把计数器推到所有已写入 ID 之上，再落盘。写在前面是为了让
         // 「写入失败」也不会留下一个低于已用 ID 的计数器。
@@ -1116,9 +1149,16 @@ mod tests {
         tx.commit().await.unwrap();
 
         let mut tx = store.begin_transaction().await.unwrap();
-        tx.increment_ball_size(BallId(1), 2.0, chrono::Utc::now(), 0.0)
-            .await
-            .unwrap();
+        // size_gamma = 0 → room^0 = 1，退化为「不乘饱和因子」的纯增量
+        tx.add_ball_water(
+            BallId(1),
+            2.0,
+            true,
+            chrono::Utc::now(),
+            &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
@@ -1135,9 +1175,15 @@ mod tests {
         tx.commit().await.unwrap();
 
         let mut tx = store.begin_transaction().await.unwrap();
-        tx.increment_ball_size(BallId(1), 10.0, chrono::Utc::now(), 0.0)
-            .await
-            .unwrap();
+        tx.add_ball_water(
+            BallId(1),
+            10.0,
+            true,
+            chrono::Utc::now(),
+            &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let got = store.get_ball(BallId(1)).await.unwrap().unwrap();

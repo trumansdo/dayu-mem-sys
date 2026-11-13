@@ -33,6 +33,114 @@ pub struct Ball {
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// schema 版本
     pub schema_version: u32,
+    /// 写版本号（并发控制，`docs/01` 条目 4.1）
+    ///
+    /// 每次落库写入 +1。结算事务在 commit 时比对「读快照时的 revision」与
+    /// 「锁内读到的最新 revision」：不一致说明期间被别人改过，此时不能直接
+    /// 覆盖，必须基于最新值重算增量。
+    #[serde(default)]
+    pub revision: u64,
+}
+
+/// 球结算参数（`docs/01` 条目 2.3 / 2.4）
+///
+/// 从 `Config` 转换一次，结算与物化共用，避免存储层依赖配置类型。
+#[derive(Clone, Copy, Debug)]
+pub struct WaterParams {
+    /// 饱和增长指数：`room^gamma`，1 为线性递减，越小越早饱和
+    pub size_gamma: f64,
+    /// S 自身的时间衰减常数（天），`<= 0` 表示不衰减
+    pub s_decay_days: f64,
+    /// S 上限
+    pub s_max: f64,
+    /// S 增长曲线的半饱和常数
+    pub s_k: f64,
+}
+
+impl Default for WaterParams {
+    fn default() -> Self {
+        Self {
+            size_gamma: 1.0,
+            s_decay_days: 365.0,
+            s_max: 30.0,
+            s_k: 1.0,
+        }
+    }
+}
+
+impl From<&crate::types::config::Config> for WaterParams {
+    fn from(c: &crate::types::config::Config) -> Self {
+        Self {
+            size_gamma: c.size_saturation_gamma,
+            s_decay_days: c.ball_stability_decay_days,
+            s_max: c.ball_stability_max,
+            s_k: c.ball_stability_k,
+        }
+    }
+}
+
+/// 球的字段级补丁（**不存最终值，只存变化量**）
+///
+/// 为什么不能直接存算好的 `Ball`：`size_new = base_eff + delta × room^gamma`
+/// 里的 `base_eff` 和 `room` 都基于「读快照那一刻」的旧值。一旦把它压成
+/// 一个数字写进 dirty map，就再也拆不出「加了多少水」——两个并发结算
+/// 各写各的最终值，后提交的覆盖先提交的，丢更新。
+///
+/// 只存变化量，`commit` 持锁后再读最新值、用最新的 `room` 算一次，
+/// 两次强化的水就都能落下（`docs/01` 条目 4.1「有冲突重读涉及球重算增量」）。
+#[derive(Clone, Debug, Default)]
+pub struct BallPatch {
+    /// 累加的水量（不含 `room` 因子）
+    pub raw_size: f64,
+    /// 累加的稳定化水量（只有强化球才累加）
+    pub raw_stability: f64,
+    /// 点亮次数增量
+    pub lit_delta: u64,
+    /// 点亮次数封顶
+    pub lit_cap: u64,
+    /// 状态覆盖（LWW）
+    pub status: Option<BallStatus>,
+    /// 注水时间（取 max，不能 LWW——倒退会让 idle 变大、多衰减一次）
+    pub watered_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl BallPatch {
+    pub fn is_empty(&self) -> bool {
+        self.raw_size == 0.0
+            && self.raw_stability == 0.0
+            && self.lit_delta == 0
+            && self.status.is_none()
+            && self.watered_at.is_none()
+    }
+}
+
+/// 管道的字段级补丁
+#[derive(Clone, Debug, Default)]
+pub struct PipePatch {
+    /// 端点 A（无向管道，a < b）：按 id 反查边时必须知道两端
+    pub a: Option<BallId>,
+    /// 端点 B
+    pub b: Option<BallId>,
+    /// 累加的粗细增量
+    pub raw_weight: f64,
+    /// 粗细上限
+    pub weight_ceiling: f64,
+    /// 本次被阻挡次数
+    pub blocked_delta: u32,
+    /// 阻挡次数封顶
+    pub blocked_cap: u32,
+    /// 阻挡次数衰减常数（天）
+    pub blocked_decay_days: f64,
+    /// 流动时间（取 max）
+    pub flowed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// 阻挡时间（取 max）
+    pub blocked_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl PipePatch {
+    pub fn is_empty(&self) -> bool {
+        self.raw_weight == 0.0 && self.blocked_delta == 0
+    }
 }
 
 impl Ball {
@@ -71,6 +179,51 @@ impl Ball {
         let s = self.stability_effective(now, s_decay_days).max(1e-6);
         self.ball_stored_size * (-self.idle_days(now) / s).exp()
     }
+
+    /// 应用一个字段级补丁（结算落库时调用，**必须持锁且基于最新值**）
+    ///
+    /// 这是并发安全的关键：补丁里只有「加了多少水」，没有「结果是多少」。
+    /// 基线、衰减、`room` 全部用 `self` 此刻的值现算，所以两个并发结算
+    /// 顺序应用时不会互相覆盖。
+    pub fn apply_patch(
+        &mut self,
+        patch: &BallPatch,
+        now: chrono::DateTime<chrono::Utc>,
+        p: &WaterParams,
+    ) {
+        let s_eff = self.stability_effective(now, p.s_decay_days).max(1e-6);
+        let base_eff = self.ball_stored_size * (-self.idle_days(now) / s_eff).exp();
+
+        if patch.raw_size != 0.0 {
+            let room = (1.0 - base_eff / self.ball_size_ceiling.max(1e-9)).max(0.0);
+            self.ball_stored_size = (base_eff + patch.raw_size * room.powf(p.size_gamma))
+                .clamp(0.0, self.ball_size_ceiling);
+        }
+
+        // S 只用原始水量增长：饱和后 size 停涨，但强化次数仍在累积（条目 15）
+        if patch.raw_stability > 0.0 {
+            self.ball_stability = grow_stability(s_eff, patch.raw_stability, p);
+        }
+
+        if patch.lit_delta > 0 {
+            self.lit_count = self
+                .lit_count
+                .saturating_add(patch.lit_delta)
+                .min(patch.lit_cap.max(1));
+        }
+
+        if let Some(status) = patch.status {
+            self.status = status;
+        }
+
+        // 取 max 而不是 LWW：commit 顺序与 `now` 顺序可能不一致，
+        // 倒退会让 `idle_days` 变大、`size_eff` 被多衰减一次。
+        if let Some(t) = patch.watered_at {
+            self.last_watered = self.last_watered.max(t);
+        }
+
+        self.revision = self.revision.saturating_add(1);
+    }
 }
 
 impl Pipe {
@@ -92,10 +245,53 @@ impl Pipe {
         let days = (now - t).num_seconds().max(0) as f64 / 86_400.0;
         f64::from(self.blocked_pass_count_stored) * (-days / decay_days.max(1e-6)).exp()
     }
+
+    /// 应用一个字段级补丁（结算落库时调用，**必须持锁且基于最新值**）
+    pub fn apply_patch(&mut self, patch: &PipePatch, now: chrono::DateTime<chrono::Utc>) {
+        if patch.raw_weight != 0.0 {
+            // 先物化衰减再加粗（`docs/01` 条目 3.6：w_eff 不落库，只有结算写回 w）
+            let effective = self.effective_thickness(now);
+            let ceiling = if patch.weight_ceiling > 0.0 {
+                patch.weight_ceiling
+            } else {
+                f64::INFINITY
+            };
+            self.pipe_base_thickness = (effective + patch.raw_weight).min(ceiling);
+        }
+        if let Some(t) = patch.flowed_at {
+            self.last_flowed = self.last_flowed.max(t);
+        }
+
+        if patch.blocked_delta > 0 {
+            // 条目 3.15：写回的是「已衰减到当前时刻的值 + 新增量」
+            let decayed = self.blocked_effective(now, patch.blocked_decay_days);
+            let cap = patch.blocked_cap.max(1);
+            self.blocked_pass_count_stored = ((decayed + f64::from(patch.blocked_delta)) as u32).min(cap);
+            if let Some(t) = patch.blocked_at {
+                self.last_blocked_at = Some(self.last_blocked_at.map_or(t, |e| e.max(t)));
+            }
+        }
+
+        self.revision = self.revision.saturating_add(1);
+    }
 }
 
 fn default_ball_stability() -> f64 {
     7.0
+}
+
+/// S 的饱和增长（`docs/03` §4.6）
+///
+/// `S_new = S + (S_max - S) × delta / (delta + k)`
+///
+/// 用 `delta`（原始水量）而非 `size_delta`：饱和后 size 停涨，
+/// 但强化次数仍在累积，否则到顶的球会「停止变牢固」（条目 15）。
+pub fn grow_stability(s: f64, delta: f64, p: &WaterParams) -> f64 {
+    if s >= p.s_max || delta <= 0.0 {
+        return s;
+    }
+    let k = p.s_k.max(1e-9);
+    (s + (p.s_max - s) * delta / (delta + k)).min(p.s_max)
 }
 
 fn default_pipe_stability() -> f64 {
@@ -159,6 +355,9 @@ pub struct Pipe {
     pub source: PipeSource,
     /// 状态
     pub status: PipeStatus,
+    /// 写版本号（并发控制，与 `Ball::revision` 同构）
+    #[serde(default)]
+    pub revision: u64,
 }
 
 /// 流动中点亮球的快照
@@ -292,6 +491,7 @@ mod tests {
             domain: None,
             created_at: last_watered,
             schema_version: 1,
+            revision: 0,
         }
     }
 
@@ -307,6 +507,7 @@ mod tests {
             last_flowed,
             source: PipeSource::NewBall,
             status: PipeStatus::Active,
+            revision: 0,
         }
     }
 

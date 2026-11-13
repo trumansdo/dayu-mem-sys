@@ -1,12 +1,31 @@
-docs(concept): 条目 9.7 区分「手动改文件」与「程序内热更新」两条路径
+feat(storage): 结算改「补丁式增量」，并发不再丢强化
 
-原文写「配置变更必须重启，不做热更新」，与 ConfigManager 的 ArcSwap
-能力自相矛盾。实际语义是：
+问题：settle 阶段就把最终值算死（读基线 → 算 room → 存进 dirty map），
+两个并发结算各读同一个旧基线，后提交的覆盖先提交的，丢更新。
+旧测试 `concurrent_reads_and_writes_do_not_lose_updates` 只断言球数量没少，
+根本没覆盖这个场景。
 
-- 手动改配置文件 → 进程不做文件热加载（不监听、不轮询），必须重启才生效
-- 程序内热更新（update / reload）→ 立即生效，生效前备份旧配置到
-  {文件名}.{时间戳}.bak，再把新配置规范化写回原路径
+改法（docs/01 条目 4.1 已定义、代码此前未实现）：
+- Ball / Pipe 新增 `revision`，commit 时按对象比对版本
+- TriviumTx 从「存最终值」改为「存变化量」：
+  `ball_patches: HashMap<BallId, BallPatch>`（raw_size / raw_stability /
+  lit_delta / status / watered_at）
+  `pipe_patches: HashMap<PipeId, PipePatch>`（raw_weight / blocked_delta）
+- commit 持锁后读最新值，用最新 `room` / `S_effective` / `effective_thickness`
+  重算后叠加，`revision` 加一
+- last_watered / last_flowed / last_blocked 取 max（LWW 会让时间倒退、
+  导致 idle 变大、多衰减一次）
+- 存储层不依赖 Config：WaterParams 由 `From<&Config>` 转换，
+  `Ball::apply_patch` / `Pipe::apply_patch` 是纯函数
+- `grow_stability` 从 dayu-flow 下移到 dayu-domain
 
-换嵌入模型仍然只能走重启 + 迁移检查，热更新不适用于它。
+为什么不用全局图版本号：任何无关写入都会递增，一次无关球的写入就让所有
+并发结算误判冲突、白重算一遍。对象级 revision 才能精确定位真正被改过的对象。
 
-docs/01 条目 9.7 与 docs/02 对应段落同步。
+新增测试（确定性交错，不依赖调度撞窗口）：
+- concurrent_reinforcements_both_survive：两 tx 都基于 1.0，断言
+  第二次基于 1.09 的 room 叠加，最终 1.1791 而非 1.09
+- concurrent_pipe_strengthen_both_survive：两次 +0.05 都要在
+- repeated_water_in_one_tx_accumulates：同事务内水量合并后算一次 room
+
+372 测试全绿，clippy 0 警告。docs/01 4.1、docs/02 4.1、docs/08 时序图同步。

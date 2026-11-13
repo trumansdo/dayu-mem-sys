@@ -421,6 +421,7 @@ async fn archived_ball_is_not_lit_as_intermediate() {
             last_flowed: chrono::Utc::now(),
             source: dayu_domain::types::PipeSource::Manual,
             status: dayu_domain::types::PipeStatus::Active,
+            revision: 0,
         }],
     )
     .await;
@@ -571,6 +572,7 @@ async fn archive_sweep_retires_only_stale_thin_pipes() {
         last_flowed: last,
         source: dayu_domain::types::PipeSource::Manual,
         status: dayu_domain::types::PipeStatus::Active,
+        revision: 0,
     };
 
     seed(

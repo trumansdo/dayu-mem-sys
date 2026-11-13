@@ -431,6 +431,7 @@ impl SettleEngine {
                     last_flowed: now,
                     source: PipeSource::CoActivation,
                     status: PipeStatus::Active,
+                    revision: 0,
                 };
                 tx.upsert_pipe(&pipe).await?;
                 created += 1;
@@ -509,29 +510,17 @@ impl SettleEngine {
                         "球结算"
                     );
                 }
-                tx.increment_ball_size(
+                // 只记水量：`room`、衰减、S 增长全部推到 commit 持锁后算
+                // （`docs/01` 条目 4.1：有冲突重读涉及球重算增量）。
+                // 两个并发结算各自累加自己的 `raw_delta`，不会互相覆盖。
+                tx.add_ball_water(
                     lit.ball_id,
-                    size_delta,
+                    raw_delta,
+                    matches!(tier, BallTier::Strengthened),
                     now,
-                    self.config.ball_stability_decay_days,
+                    &self.water_params(),
                 )
                 .await?;
-                // 稳定度增长：只有**真正被想起**（强化球）才让记忆更牢固。
-                // 印象球 / 路过球拿最低强化值，但不动 S——否则“没想起来”也会留下痕迹。
-                // 饱和增长 + delta 驱动，已隐含“间隔效应”——连续强化时 delta 递减，
-                // 间隔强化时 delta 较大，最终 S 更高（docs/03 §4.6）。
-                if matches!(tier, BallTier::Strengthened)
-                    && let Some(ball) = ball_map.get(&lit.ball_id)
-                {
-                    // 条目 12：先按 idle 时间衰减 S，再增长——否则长期不活动的球
-                    // 用历史峰值 S 继续增长，「记忆淡化」对 S 完全失效。
-                    let s_now = ball.stability_effective(now, self.config.ball_stability_decay_days);
-                    // 用 raw_delta：饱和后 size 停涨，但强化次数仍在累积（条目 15）
-                    let new_s = grow_stability(s_now, raw_delta, &self.config);
-                    // 无条件写回：衰减必须物化，否则 S_stored 永远停在历史峰值，
-                    // 「记忆淡化」对 S 失效。长时间 idle 时 new_s < S_stored 是正确的。
-                    tx.update_ball_stability(lit.ball_id, new_s).await?;
-                }
                 match tier {
                     BallTier::Strengthened => strengthened += 1,
                     BallTier::Impression => impression += 1,
@@ -578,17 +567,25 @@ impl SettleEngine {
 
             if avg_rel >= self.config.min_pipe_reinforce_threshold {
                 let delta = self.config.pipe_strengthen_factor * avg_rel;
-                // 物化：先折到“现在”再加粗，并刷新 last_flowed（docs/07 第五层）。
-                let effective = pipe.effective_thickness(now);
-                let new_weight = (effective + delta).min(self.config.pipe_thickness_ceiling);
-                let mut updated = pipe.clone();
-                updated.pipe_base_thickness = new_weight;
-                updated.last_flowed = now;
-                tx.upsert_pipe(&updated).await?;
+                // 只记增量：物化（先折到“现在”再加粗）与 clamp 在 commit 持锁后做
+                tx.add_pipe_weight(
+                    pipe.id,
+                    pipe.a,
+                    pipe.b,
+                    delta,
+                    now,
+                    self.config.pipe_thickness_ceiling,
+                )
+                .await?;
                 count += 1;
             }
         }
         Ok(count)
+    }
+
+    /// 把 `Config` 里的结算参数打包给存储层（存储层不依赖配置类型）
+    fn water_params(&self) -> WaterParams {
+        WaterParams::from(&*self.config)
     }
 
     /// 记一次“被挡”：`blocked_count += 1`，下次有效阻力降低（docs/03 §3.5）。
@@ -610,11 +607,17 @@ impl SettleEngine {
             let Some(pipe) = sub.pipes.iter().find(|p| p.id == *id) else {
                 continue;
             };
-            let mut updated = pipe.clone();
-            updated.blocked_pass_count_stored =
-                updated.blocked_pass_count_stored.saturating_add(1);
-            updated.last_blocked_at = Some(now);
-            tx.upsert_pipe(&updated).await?;
+            // 先衰减再叠加 + 封顶，在 commit 持锁后做（条目 3.15）
+            tx.add_pipe_blocked(
+                pipe.id,
+                pipe.a,
+                pipe.b,
+                1,
+                now,
+                self.config.blocked_cap as u32,
+                self.config.blocked_decay,
+            )
+            .await?;
             count += 1;
         }
         Ok(count)
@@ -836,20 +839,6 @@ fn mean_query(queries: &[&[f32]]) -> Vec<f32> {
         }
     }
     sum
-}
-
-/// 稳定度增长：`S += (S_max - S) × delta / (delta + k)`（docs/03 §4.6）
-///
-/// - 单调不减：S 一旦增长就不回落
-/// - 饱和：越接近 `S_max` 增长越慢
-/// - delta 驱动：路过球（最低强化值）几乎不增长
-fn grow_stability(s: f64, delta: f64, cfg: &Config) -> f64 {
-    let s_max = cfg.ball_stability_max;
-    if s >= s_max || delta <= 0.0 {
-        return s;
-    }
-    let k = cfg.ball_stability_k.max(1e-9);
-    (s + (s_max - s) * delta / (delta + k)).min(s_max)
 }
 
 /// 粗略 token 估算：中文按字符数，其他字符每 `chars_per_token` 个计 1 token
@@ -1850,12 +1839,13 @@ mod tests {
             delta in 0.0f64..5.0,
         ) {
             let cfg = Config::default();
-            let s1 = grow_stability(s0, delta, &cfg);
+            let p = WaterParams::from(&cfg);
+            let s1 = grow_stability(s0, delta, &p);
             prop_assert!(s1 >= s0 - 1e-12, "S 倒退了：{} → {}（delta={}）", s0, s1, delta);
             prop_assert!(s1 <= cfg.ball_stability_max + 1e-12,
                 "S 超过上限：{} > {}（s0={} delta={}）", s1, cfg.ball_stability_max, s0, delta);
             // 再强化一次仍然单调
-            let s2 = grow_stability(s1, delta, &cfg);
+            let s2 = grow_stability(s1, delta, &p);
             prop_assert!(s2 >= s1 - 1e-12, "第二次强化 S 倒退：{} → {}", s1, s2);
         }
 
@@ -1863,8 +1853,9 @@ mod tests {
         #[test]
         fn zero_delta_never_grows_stability(s0 in 0.0f64..30.0) {
             let cfg = Config::default();
-            prop_assert_eq!(grow_stability(s0, 0.0, &cfg), s0);
-            prop_assert_eq!(grow_stability(s0, -1.0, &cfg), s0);
+            let p = WaterParams::from(&cfg);
+            prop_assert_eq!(grow_stability(s0, 0.0, &p), s0);
+            prop_assert_eq!(grow_stability(s0, -1.0, &p), s0);
         }
     }
 

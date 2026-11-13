@@ -201,17 +201,17 @@ sequenceDiagram
     Core->>Emb: embed(query)
     Emb-->>Core: query_embedding
     Core->>Store: search_by_embedding + load_subgraph
-    Store-->>Core: 子图快照 + 版本号 V_start
+    Store-->>Core: 子图快照（含每球/每管 revision）
     Core->>Flow: run(子图, 起始球, 水量)
     Note over Flow: 纯内存：注水→分配→逐跳判断→点亮
     Flow-->>Settle: 点亮集合 + 路径集合
     Settle->>Settle: 路径相关性→强化值→注入排序
-    Settle->>Store: BEGIN IMMEDIATE + 版本校验
-    alt 版本一致
-        Store-->>Settle: 直接写入增量
-    else 版本冲突
-        Settle->>Store: 重读涉及球/管道，重算增量
-        Store-->>Settle: 写入重算增量
+    Settle->>Store: BEGIN + 提交补丁（只记 raw_delta / delta）
+    Note over Store: 持锁，读最新值，比对 revision
+    alt revision 一致
+        Store-->>Settle: 基于快照值叠加增量
+    else revision 不一致
+        Store-->>Settle: 基于最新值重算 room / S_eff / w_eff 后叠加
     end
     Settle-->>Core: 注入块（完整球，不切割）
     Core-->>TS: Vec~InjectionBlock~

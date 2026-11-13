@@ -364,6 +364,7 @@ pub async fn merge_cluster(
                     last_flowed: now,
                     source: PipeSource::OfflineSimilarity,
                     status: PipeStatus::Active,
+                    revision: 0,
                 };
                 tx.upsert_pipe(&pipe).await?;
                 pipes_created += 1;
@@ -487,6 +488,7 @@ pub async fn similarity_sweep(
                             last_flowed: now,
                             source: PipeSource::OfflineSimilarity,
                             status: PipeStatus::Active,
+                            revision: 0,
                         };
                         tx.upsert_pipe(&pipe).await?;
                         existing.insert(key, pipe);
@@ -761,6 +763,7 @@ mod tests {
             domain: None,
             created_at: Utc::now(),
             schema_version: 1,
+            revision: 0,
         }
     }
 
@@ -1406,6 +1409,7 @@ mod tests {
             last_flowed: Utc::now(),
             source: PipeSource::Manual,
             status: PipeStatus::Active,
+            revision: 0,
         }
     }
 }

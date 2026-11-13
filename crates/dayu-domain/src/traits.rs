@@ -93,36 +93,29 @@ pub trait StorageTx: Send + Sync {
     /// 插入或更新球
     async fn upsert_ball(&mut self, ball: &Ball) -> Result<(), StorageError>;
 
-    /// 原子增量更新球大小（**物化衰减**）
+    /// 累加球水量（**只记变化量，不物化**）
     ///
-    /// 写入值为 `size_effective(now) + delta`，并刷新 `last_watered = now`。
-    /// 不做物化的话，一个衰减到接近零的球被强化后，`size` 会从历史峰值继续累加，
-    /// 等于“衰减从未发生”——违反 docs/07 第五层「衰减必须物化」。
-    /// `s_decay_days` 用于物化前的 `size_effective` 计算（条目 12：
-    /// S 自身也在退化，衰减要用 `S_effective` 而非 `S_stored`）。
-    async fn increment_ball_size(
+    /// 与旧 `increment_ball_size` 的区别：旧版在这里读基线、算 `room`、
+    /// 算出最终 `size` 存进 dirty map；两个并发结算各读同一个旧基线，
+    /// 后提交的覆盖先提交的，丢更新。
+    ///
+    /// 新版只累加 `raw_delta`（水量，不含 `room`），到 `commit` 持锁后
+    /// 再读最新值、用最新的 `room` 算一次（`docs/01` 条目 4.1）。
+    /// `strengthen` 决定是否累加 `raw_stability`——印象球/路过球只加水、不动 S。
+    async fn add_ball_water(
         &mut self,
         id: BallId,
-        delta: f64,
+        raw_delta: f64,
+        strengthen: bool,
         now: chrono::DateTime<chrono::Utc>,
-        s_decay_days: f64,
+        params: &WaterParams,
     ) -> Result<(), StorageError>;
 
     /// 点亮计数 +1（封顶），**不刷新 `last_watered`、不改 size 与 S**（条目 25）
     ///
-    /// 与 `increment_ball_size` 分开：被水流到达 ≠ 被强化。只被点亮没被强化的球
+    /// 与 `add_ball_water` 分开：被水流到达 ≠ 被强化。只被点亮没被强化的球
     /// （相关性没过阈值）如果也刷新 `last_watered`，会「永葆青春」，衰减机制失效。
     async fn increment_lit_count(&mut self, id: BallId, cap: usize) -> Result<(), StorageError>;
-
-    /// 更新球的稳定度 S（衰减时间常数，天）
-    ///
-    /// 与 `increment_ball_size` 分开是因为两者语义不同：
-    /// size 是“现在多强”，S 是“变弱多快”。分开调用可单独观测、单独对照。
-    async fn update_ball_stability(
-        &mut self,
-        id: BallId,
-        stability: f64,
-    ) -> Result<(), StorageError>;
 
     /// 更新球的状态
     ///
@@ -134,8 +127,39 @@ pub trait StorageTx: Send + Sync {
         status: BallStatus,
     ) -> Result<(), StorageError>;
 
-    /// 插入或更新管道
+    /// 插入或更新管道（**完整覆盖**，只用于新建 / 合并 / 重定向）
+    ///
+    /// 结算强化不能走这个——那会让并发结算互相覆盖。强化走
+    /// [`Self::add_pipe_weight`] / [`Self::add_pipe_blocked`]。
     async fn upsert_pipe(&mut self, pipe: &Pipe) -> Result<(), StorageError>;
+
+    /// 累加管道粗细（只记增量，`commit` 持锁后基于最新值物化）
+    ///
+    /// `docs/01` 条目 3.11 要求「原子增量 `w = w + ?`，不用读-改-写」。
+    /// `a` / `b` 是端点（无向管道，`a < b`）：commit 按 id 反查边时需要。
+    #[allow(clippy::too_many_arguments)]
+    async fn add_pipe_weight(
+        &mut self,
+        id: PipeId,
+        a: BallId,
+        b: BallId,
+        delta: f64,
+        now: chrono::DateTime<chrono::Utc>,
+        ceiling: f64,
+    ) -> Result<(), StorageError>;
+
+    /// 累加管道阻挡次数（条目 3.15：先衰减再叠加，`commit` 持锁后执行）
+    #[allow(clippy::too_many_arguments)]
+    async fn add_pipe_blocked(
+        &mut self,
+        id: PipeId,
+        a: BallId,
+        b: BallId,
+        count: u32,
+        now: chrono::DateTime<chrono::Utc>,
+        cap: u32,
+        decay_days: f64,
+    ) -> Result<(), StorageError>;
 
     /// 物理删除球（`docs/13` R6）
     ///

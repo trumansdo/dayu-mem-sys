@@ -126,6 +126,7 @@ pub async fn split_ball(
                 last_flowed: now,
                 source: PipeSource::OfflineSimilarity,
                 status: PipeStatus::Active,
+                revision: 0,
             };
             tx.upsert_pipe(&pipe).await?;
         }

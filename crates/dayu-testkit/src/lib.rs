@@ -139,6 +139,7 @@ pub fn sample_ball(id: u64, size: f64, embedding: Vec<f32>) -> Ball {
         domain: None,
         created_at: Utc::now(),
         schema_version: 1,
+        revision: 0,
     }
 }
 
@@ -187,6 +188,7 @@ pub fn sample_pipe(id: u64, a: u64, b: u64, weight: f64) -> Pipe {
         last_flowed: Utc::now(),
         source: PipeSource::NewBall,
         status: PipeStatus::Active,
+        revision: 0,
     }
 }
 

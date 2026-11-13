@@ -136,6 +136,7 @@ fn build_ball(
         domain: None,
         created_at: now,
         schema_version: 1,
+        revision: 0,
     }
 }
 
@@ -989,6 +990,7 @@ impl DayuCore {
                 last_flowed: now,
                 source: PipeSource::NewBall,
                 status: PipeStatus::Active,
+                revision: 0,
             };
             tx.upsert_pipe(&pipe).await?;
         }
@@ -1168,6 +1170,7 @@ impl DayuCore {
                     last_flowed: now,
                     source: PipeSource::NewBall,
                     status: PipeStatus::Active,
+                    revision: 0,
                 };
                 tx.upsert_pipe(&pipe).await?;
             }
@@ -1266,6 +1269,7 @@ impl DayuCore {
             last_flowed: now,
             source: PipeSource::Manual,
             status: PipeStatus::Active,
+            revision: 0,
         };
         let mut tx = storage.begin_transaction().await?;
         tx.upsert_pipe(&pipe).await?;
@@ -1346,6 +1350,7 @@ impl DayuCore {
                 last_flowed: now,
                 source: PipeSource::Manual,
                 status: PipeStatus::Active,
+                revision: 0,
             };
             tx.upsert_pipe(&pipe).await?;
             known.insert((lo, hi), pipe);
