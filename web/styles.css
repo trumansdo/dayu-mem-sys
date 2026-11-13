@@ -179,6 +179,74 @@ body {
     color: var(--accent);
 }
 
+.btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.btn.primary {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.recall-form {
+    display: flex;
+    gap: 6px;
+}
+
+.input {
+    flex: 1;
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    padding: 5px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+.input:focus {
+    border-color: var(--accent);
+}
+
+.recall-head {
+    color: var(--muted);
+    font-size: 11px;
+    margin: 10px 0 6px;
+}
+
+.memory-item {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-left: 2px solid var(--accent);
+    border-radius: 4px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.memory-item:hover {
+    background: rgba(79, 168, 255, 0.08);
+}
+
+.memory-item .text {
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.memory-item .meta {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 3px;
+}
+
 .empty {
     color: var(--muted);
     font-style: italic;

@@ -43,6 +43,12 @@ extern "C" {
 
     #[wasm_bindgen(js_name = disposeScene)]
     fn dispose_scene();
+
+    #[wasm_bindgen(js_name = highlightBalls)]
+    fn highlight_balls(ball_ids: JsValue, duration_ms: f64);
+
+    #[wasm_bindgen(js_name = clearHighlight)]
+    fn clear_highlight();
 }
 
 /// 初始化场景
@@ -83,4 +89,21 @@ pub fn resize(canvas: &web_sys::HtmlCanvasElement) {
 #[allow(dead_code)]
 pub fn dispose() {
     dispose_scene();
+}
+
+/// 高亮一批球
+///
+/// `duration_ms = 0` 表示一直保留，直到下一次 [`clear`]。
+#[allow(dead_code)]
+pub fn highlight(ids: &[String], duration_ms: f64) {
+    match serde_wasm_bindgen::to_value(ids) {
+        Ok(v) => highlight_balls(v, duration_ms),
+        Err(e) => leptos::logging::error!("高亮数据序列化失败：{e}"),
+    }
+}
+
+/// 清除高亮
+#[allow(dead_code)]
+pub fn clear() {
+    clear_highlight();
 }

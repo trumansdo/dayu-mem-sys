@@ -7,6 +7,8 @@
     <link data-trunk rel="css" href="styles.css" />
     <!-- Three.js 本体：本地复制，不走 CDN——离线环境也要能打开 -->
     <link data-trunk rel="copy-file" href="node_modules/three/build/three.module.js" />
+    <!-- 注：`js/scene.js` 不需要显式复制——wasm-bindgen 的 `module = "/js/scene.js"`
+         会自动把它作为 snippet 拷进 `snippets/<crate>-<hash>/js/`。 -->
     <link data-trunk rel="rust" data-wasm-opt="z" />
 </head>
 <body>

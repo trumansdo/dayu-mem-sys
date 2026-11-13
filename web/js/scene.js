@@ -18,6 +18,10 @@ let camera = null;
 let ballMesh = null;
 /** @type {THREE.LineSegments | null} */
 let pipeLines = null;
+/** @type {THREE.InstancedMesh | null} */
+let glowMesh = null;
+/** 上一帧的球数据，高亮时需要用它的坐标 */
+let lastBalls = [];
 /** @type {number | null} */
 let rafId = null;
 
@@ -80,6 +84,7 @@ export function initScene(canvas) {
  */
 export function setGraph(balls, pipes) {
     if (!scene) return;
+    lastBalls = balls;
 
     // --- 球 ---
     if (ballMesh) {
@@ -153,23 +158,62 @@ export function setGraph(balls, pipes) {
 }
 
 /**
- * 高亮一次召回的路径。
+ * 高亮一次召回的球。
+ *
+ * 用独立的 InstancedMesh 叠一层光晕，而不是改 `instanceColor`：
+ * 改颜色需要记住原色再恢复，高亮/取消/再高亮的交错调用很容易漏恢复，
+ * 叠一层则只需清空重建。
+ *
  * @param {string[]} ballIds 要高亮的球
- * @param {number} [durationMs]
+ * @param {number} [durationMs] 自动清除的时长；0 表示一直保留
  */
-export function highlightBalls(ballIds, durationMs = 1600) {
+export function highlightBalls(ballIds, durationMs = 0) {
     if (!scene) return;
+    clearGlow();
+
     const ids = new Set(ballIds);
-    const marks = [];
-    scene.traverse((o) => {
-        if (o.isMesh && o.userData.ballId && ids.has(o.userData.ballId)) {
-            marks.push(o);
-        }
+    const picked = lastBalls.filter((b) => ids.has(b.id));
+    if (picked.length === 0) return;
+
+    const maxSize = Math.max(...lastBalls.map((b) => b.size_effective), 1e-6);
+    const geom = new THREE.SphereGeometry(1, 12, 10);
+    const mat = new THREE.MeshBasicMaterial({
+        color: 0x7fe3ff,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
     });
-    // 高亮实现留给 S10 的拾取/调试视图，这里先只做时间占位，
-    // 避免引入一套临时的闪烁逻辑又被替换。
-    void marks;
-    void durationMs;
+    glowMesh = new THREE.InstancedMesh(geom, mat, picked.length);
+
+    const m = new THREE.Matrix4();
+    picked.forEach((b, i) => {
+        // 比本体大 60%，形成光晕而不是遮盖
+        const r = (0.012 + 0.05 * Math.sqrt(b.size_effective / maxSize)) * 1.6;
+        m.makeScale(r, r, r);
+        m.setPosition(b.x, b.y, b.z);
+        glowMesh.setMatrixAt(i, m);
+    });
+    glowMesh.instanceMatrix.needsUpdate = true;
+    scene.add(glowMesh);
+
+    if (durationMs > 0) {
+        setTimeout(clearGlow, durationMs);
+    }
+}
+
+/** 清除高亮层 */
+export function clearHighlight() {
+    clearGlow();
+}
+
+function clearGlow() {
+    if (glowMesh) {
+        if (scene) scene.remove(glowMesh);
+        glowMesh.geometry.dispose();
+        glowMesh.material.dispose();
+        glowMesh = null;
+    }
 }
 
 /** 释放所有 GPU 资源 */
@@ -178,6 +222,8 @@ export function disposeScene() {
         cancelAnimationFrame(rafId);
         rafId = null;
     }
+    clearGlow();
+    lastBalls = [];
     if (ballMesh) {
         ballMesh.geometry.dispose();
         ballMesh.material.dispose();

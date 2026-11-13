@@ -23,6 +23,33 @@ pub fn App() -> impl IntoView {
     let (traces, set_traces) = signal(Vec::<api::ActivationTrace>::new());
     let (health, set_health) = signal(Option::<api::Health>::None);
     let (tick, set_tick) = signal(0u32);
+    let (query, set_query) = signal(String::new());
+    let (recall, set_recall) = signal(Option::<api::RecallResp>::None);
+    let (recalling, set_recalling) = signal(false);
+
+    // 召回动作要同时被输入框回车和按钮点击复用。
+    // 存进 `StoredValue` 而不是裸闭包：闭包捕获了多个 signal，裸闭包不满足 Copy，
+    // 无法在多个 handler 里共享。
+    let do_recall = StoredValue::new(move || {
+        let q = query.get_untracked();
+        if q.trim().is_empty() || recalling.get_untracked() {
+            return;
+        }
+        set_recalling.set(true);
+        leptos::task::spawn_local(async move {
+            match api::recall(&q, 10).await {
+                Ok(r) => {
+                    // 高亮持久保留：用户需要对着结果看图上哪几颗球亮了
+                    let ids: Vec<String> =
+                        r.memories.iter().map(|m| m.memory_id.clone()).collect();
+                    scene::highlight(&ids, 0.0);
+                    set_recall.set(Some(r));
+                }
+                Err(e) => leptos::logging::error!("召回失败：{e}"),
+            }
+            set_recalling.set(false);
+        });
+    });
 
     // SSE 订阅：流动与图变化都直接推过来，不用轮询
     Effect::new(move |_| {
@@ -157,6 +184,75 @@ pub fn App() -> impl IntoView {
                             }.into_any()
                         }
                         _ => view! { <div class="empty">"暂无数据"</div> }.into_any(),
+                    }}
+                </Section>
+
+                <Section title="召回测试">
+                    <div class="recall-form">
+                        <input
+                            class="input"
+                            type="text"
+                            placeholder="问一句，看能想起什么…"
+                            prop:value=move || query.get()
+                            on:input=move |ev| set_query.set(event_target_value(&ev))
+                            on:keydown=move |ev| {
+                                if ev.key() == "Enter" {
+                                    do_recall.with_value(|f| f());
+                                }
+                            }
+                        />
+                        <button
+                            class="btn primary"
+                            disabled=move || recalling.get()
+                            on:click=move |_| do_recall.with_value(|f| f())
+                        >
+                            {move || if recalling.get() { "召回中…" } else { "召回" }}
+                        </button>
+                    </div>
+
+                    {move || match recall.get() {
+                        None => view! { <div class="empty">"还没问过"</div> }.into_any(),
+                        Some(r) if r.memories.is_empty() => view! {
+                            <div class="empty">
+                                {format!("没有想起任何东西（{} ms）", r.elapsed_ms)}
+                            </div>
+                        }.into_any(),
+                        Some(r) => {
+                            let head = format!(
+                                "{} 条 / {} ms / {}",
+                                r.memories.len(),
+                                r.elapsed_ms,
+                                &r.request_id[..8.min(r.request_id.len())],
+                            );
+                            let items = r.memories.clone();
+                            view! {
+                                <div class="recall-head">{head}</div>
+                                <For
+                                    each=move || items.clone()
+                                    key=|m| m.memory_id.clone()
+                                    children=move |m| {
+                                        let id = m.memory_id.clone();
+                                        let text = m.content.clone();
+                                        let meta = format!(
+                                            "{} / {}跳 / sim {:.3} / 强度 {:.2}",
+                                            m.recall.tier,
+                                            m.recall.hop,
+                                            m.recall.semantic_sim,
+                                            m.ball.size_effective,
+                                        );
+                                        view! {
+                                            <div
+                                                class="memory-item"
+                                                on:click=move |_| scene::highlight(&[id.clone()], 0.0)
+                                            >
+                                                <div class="text">{text}</div>
+                                                <div class="meta">{meta}</div>
+                                            </div>
+                                        }
+                                    }
+                                />
+                            }.into_any()
+                        }
                     }}
                 </Section>
 

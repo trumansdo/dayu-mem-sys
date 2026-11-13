@@ -69,6 +69,45 @@ pub struct ActivationTrace {
     pub elapsed_ms: u64,
 }
 
+/// 一次召回的诊断
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RecallDiag {
+    pub score: f64,
+    pub semantic_sim: f64,
+    pub hop: usize,
+    pub is_start: bool,
+    pub tier: String,
+}
+
+/// 球自身的状态
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct BallDiag {
+    pub size: f64,
+    pub size_effective: f64,
+    pub lit_count: u64,
+}
+
+/// 一条被注入的记忆
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct MemoryOut {
+    pub memory_id: String,
+    pub content: String,
+    pub session_id: Option<String>,
+    pub turn_idx: Option<i64>,
+    pub session_idx: Option<i64>,
+    pub status: String,
+    pub recall: RecallDiag,
+    pub ball: BallDiag,
+}
+
+/// `/mem/recall` 的响应
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RecallResp {
+    pub request_id: String,
+    pub memories: Vec<MemoryOut>,
+    pub elapsed_ms: u64,
+}
+
 /// 健康检查
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Health {
@@ -122,9 +161,41 @@ async fn get_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, ApiErro
         .map_err(|e| ApiError(format!("解析 {url} 响应失败：{e}")))
 }
 
+async fn post_json<B: serde::Serialize, T: for<'de> Deserialize<'de>>(
+    path: &str,
+    body: &B,
+) -> Result<T, ApiError> {
+    let url = format!("{}{}", base_url(), path);
+    let resp = gloo_net::http::Request::post(&url)
+        .json(body)
+        .map_err(|e| ApiError(format!("序列化请求失败：{e}")))?
+        .send()
+        .await
+        .map_err(|e| ApiError(format!("请求 {url} 失败：{e}")))?;
+    if !resp.ok() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(ApiError(format!("{url} 返回 {status}：{text}")));
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|e| ApiError(format!("解析 {url} 响应失败：{e}")))
+}
+
 /// 拉健康检查
 pub async fn health() -> Result<Health, ApiError> {
     get_json("/admin/health").await
+}
+
+/// 召回：问一句，拿回被注入的记忆
+///
+/// 不用 GET 是因为 query 可能很长，且未来会带 `as_of_date` 等参数。
+pub async fn recall(query: &str, top_k: usize) -> Result<RecallResp, ApiError> {
+    post_json(
+        "/mem/recall",
+        &serde_json::json!({ "query": query, "top_k": top_k }),
+    )
+    .await
 }
 
 /// 拉图快照
