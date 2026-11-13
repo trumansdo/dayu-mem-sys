@@ -321,6 +321,22 @@ LoCoMo `sample=20`、`stratified`、`seed=0`、`link_weight=0.8`，同参数两�
 四个 category 的分解也逐项相同（66.7/66.7/100/25.0/20.0 对应 @1）。
 **S0–S10 重构零行为变化**，远优于 ±1% 标准。
 
+大样本（`sample=100`，同参数）单次跑通：
+
+| n | 耗时 | R@1 | R@5 | R@10 |
+|:--|:--|:--|:--|:--|
+| 20 | 511s | 40.0% | 80.0% | 90.0% |
+| 100 | 1163s | 42.0% | 64.0% | 78.0% |
+
+n=20 与 n=100 的 R@5/R@10 差异**不是回归**：n=20 的 stratified 抽样
+恰好偏向容易题（`category_3` n=1、`category_1` n=3），n=100 的 category 分布
+更接近真实比例（`category_4` 43 题、`category_5` 23 题）。
+
+**n=100 未能做新旧对比**：重构前 commit `8b90ba6` 的 `dayu-serve` 没有
+`/admin/health`（该接口是 S2 才加的），当前 mceval adapter 启动时探测它，
+旧二进制直接 404。所以一致性证据只来自 n=20（新旧同参数、逐项相同），
+n=100 仅证明大样本可跑通。
+
 注：`test/memory-eval/run-eval.cjs` 与 `README.md` 在本机被一条 Deny ACL 锁住
 （`Authenticated Users` 被拒 `ReadData/ExecuteFile`，连 `SYSTEM`/`Administrators`
 的 `ExecuteFile` 也被拒），非管理员无法读取、修改或删除。本次验收从
@@ -348,3 +364,4 @@ LoCoMo `sample=20`、`stratified`、`seed=0`、`link_weight=0.8`，同参数两�
 | 2026-11-13 | S10 | Raycaster 拾取 + `/graph/ball/{id}` 详情 + 侧栏面板；构建改手工 wasm-bindgen |
 | 2026-11-13 | 验收 | 415 测试全绿、clippy 0 警告、5000 球布局 0.77s、`types/mod.rs` → `types.rs` |
 | 2026-11-13 | 验收 | mceval 一致性：同参数两次 R@1/5/10 完全一致（40/80/90），重构零行为变化 |
+| 2026-11-14 | 验收 | LoCoMo n=100 跑通：R@1 42.0% / R@5 64.0% / R@10 78.0%（1163s）|
