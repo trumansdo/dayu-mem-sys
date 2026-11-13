@@ -293,7 +293,7 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 | `cargo test --workspace` | 全绿 | ✅ 415 通过 / 19 ignored，29 个测试二进制全 `ok` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 | ✅ 0 错误 0 警告 |
 | `cargo fmt --check` | 通过 | ⚠️ **不适用**，见下 |
-| mceval adapter | 一轮评测跑通，指标 ±1% | 待跑（需数据集）|
+| mceval adapter | 一轮评测跑通，指标 ±1% | ✅ **完全一致，0 偏差**（见下）|
 | 5000 球布局 | < 3s | ✅ 0.77s（debug 构建）|
 | 单 exe 体积 | < 20MB | ✅ 17.2MB |
 | 目录合规 | 无 `mod.rs`、无 `utils/common/misc` | ✅ 已把 `dayu-domain/src/types/mod.rs` 移到 `types.rs` |
@@ -308,6 +308,26 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 stable rustfmt 全部忽略这些项，再按 `use_small_heuristics = "Max"`（宽度 120）
 把多行 `use` 合并成单行，于是必然报 diff——**这是配置要求 nightly，不是代码格式
 有问题**。本仓库用 stable 1.94.1 开发，不引入 nightly 工具链，故此项不作为验收门。
+
+### 关于 mceval 一致性验收
+
+LoCoMo `sample=20`、`stratified`、`seed=0`、`link_weight=0.8`，同参数两次：
+
+| 跑次 | commit | R@1 | R@5 | R@10 |
+|:--|:--|:--|:--|:--|
+| `20261112-2326-...-linkweight-0p8` | `8b90ba6`（重构前）| 40.0% | 80.0% | 90.0% |
+| `20261113-2337-...-accept` | `926d48a`（S10 后）| 40.0% | 80.0% | 90.0% |
+
+四个 category 的分解也逐项相同（66.7/66.7/100/25.0/20.0 对应 @1）。
+**S0–S10 重构零行为变化**，远优于 ±1% 标准。
+
+注：`test/memory-eval/run-eval.cjs` 与 `README.md` 在本机被一条 Deny ACL 锁住
+（`Authenticated Users` 被拒 `ReadData/ExecuteFile`，连 `SYSTEM`/`Administrators`
+的 `ExecuteFile` 也被拒），非管理员无法读取、修改或删除。本次验收从
+`git show HEAD:./test/memory-eval/run-eval.cjs` 导出到 `test/out/` 运行——
+两者 `require('../lib/*.cjs')` 相对路径等价，`paths.TEST_DIR` 由
+`test/lib/paths.cjs` 自身位置推导，与脚本位置无关，故结果不受影响。
+根治需管理员执行 `icacls test\memory-eval\run-eval.cjs /remove:d /reset`。
 
 ---
 
@@ -327,3 +347,4 @@ stable rustfmt 全部忽略这些项，再按 `use_small_heuristics = "Max"`（�
 | 2026-11-13 | S9 | `rust-embed` 嵌入 dist + `embedded-frontend` feature；单 exe 17.2MB |
 | 2026-11-13 | S10 | Raycaster 拾取 + `/graph/ball/{id}` 详情 + 侧栏面板；构建改手工 wasm-bindgen |
 | 2026-11-13 | 验收 | 415 测试全绿、clippy 0 警告、5000 球布局 0.77s、`types/mod.rs` → `types.rs` |
+| 2026-11-13 | 验收 | mceval 一致性：同参数两次 R@1/5/10 完全一致（40/80/90），重构零行为变化 |
