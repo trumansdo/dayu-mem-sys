@@ -20,6 +20,8 @@ logs/
 
 # 本地真实配置含密钥，禁止入库（模板见 test/config/http.example.toml）
 test/config/http.toml
+# 可视化工具的本地配置：个人模型路径/密钥放这里，`config/default.toml` 入库当模板
+config/local.toml
 
 # ---- 数据集：派生产物，由 test/gen-dataset.cjs 从人工语料生成 ----
 # 源（入库）：test/corpus.cjs + test/lib/corpus.cjs + test/gen-dataset.cjs

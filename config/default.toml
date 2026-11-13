@@ -1,0 +1,21 @@
+# 可视化默认配置
+#
+# `dayu-serve --preset visual` 找不到本文件就起不来（默认路径 `config/default.toml`）。
+# 这里只写「必须显式给」的字段：`Config` 上带 `#[serde(default)]`，
+# 缺失字段一律回落到 `Config::default()`（见 crates/dayu-domain/src/types/config.rs）。
+#
+# 换模型或换服务：直接改下面三行；有密钥或本机绝对路径的，复制成
+# `config/local.toml` 再改——那个文件名已在 .gitignore 里。
+#
+# 嵌入后端取值：
+#   "http"  — OpenAI 兼容接口（LM Studio / Ollama / vLLM，需 http feature）
+#   "onnx"  — 本地 ONNX 模型（需 onnx feature，另需 embedding_model_path 与
+#             embedding_tokenizer_path）
+#
+# `embedding_dim` 留空即由后端自己报告维度：http 会发一次探测请求（带冷加载重试），
+# onnx 直接读模型输出形状。不要在这里硬写维度，除非要「锁模型」。
+
+embedding_backend = "http"
+embedding_api_base = "http://127.0.0.1:1234/v1"
+embedding_api_key = "lm-studio"
+embedding_api_model = "text-embedding-qwen3-embedding-0.6b"
