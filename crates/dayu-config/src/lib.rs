@@ -660,7 +660,7 @@ max_profiles_per_round = 4
 
     #[test]
     fn consolidation_defaults_are_disabled() {
-        // 评测场景下 namespace 数 = 样本数，默认开着会把评测拖慢
+        // profile 数 = 样本数，默认开着会把评测拖慢
         assert!(!Config::default().consolidation.enabled);
     }
 

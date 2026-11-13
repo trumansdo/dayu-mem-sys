@@ -205,7 +205,7 @@ mod tests {
 
     /// 一轮巩固能把四个 sweep 都跑一遍，不 panic、不报错
     #[tokio::test]
-    async fn run_round_visits_open_namespaces() {
+    async fn run_round_visits_open_profiles() {
         let (reg, _dir) = registry(true);
         seed_ns(&reg, "ns-a", 3).await;
         seed_ns(&reg, "ns-b", 2).await;

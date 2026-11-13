@@ -5,7 +5,7 @@
 //
 //   config.toml     本次运行实际使用的完整配置（单文件，服务只读它）
 //   serve.log       dayu-serve 的 stdout + stderr
-//   store/          各 namespace 的 TriviumDB 文件
+//   store/          各 profile 的 TriviumDB 文件
 //   result.json     mceval 产出的逐题结果（文件名由 mceval 决定，见 meta.json）
 //   meta.json       参数、git 提交、耗时、产物清单
 //

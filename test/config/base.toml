@@ -152,8 +152,8 @@ dry_run = false
 # 由 dayu-serve 常驻进程自己按间隔跑，不依赖任何 agent 客户端活着。
 # 顺序固定：merge → split → similarity → archive。
 #
-# 默认关闭：评测时 namespace 数 = 样本数（100–500），
-# 一轮巩固遍历全部 namespace 会把评测拖慢。生产环境才打开。
+# 默认关闭：评测时 profile 数 = 样本数（100–500），
+# 一轮巩固遍历全部 profile 会把评测拖慢。生产环境才打开。
 # ============================================================
 
 [consolidation]
@@ -162,6 +162,6 @@ enabled = false
 interval_secs = 3600
 # 空闲多久才算「没人用」（秒）。必须小于 interval_secs
 idle_secs = 300
-# 一轮最多处理多少个 namespace，剩下的下一轮继续
+# 一轮最多处理多少个 profile，剩下的下一轮继续
 max_profiles_per_round = 8
 dry_run = false

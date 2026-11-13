@@ -1,7 +1,11 @@
-test(serve): 端到端验证不同 profile 落到不同库文件
+refactor(test): 测试与文档统一用 profile 措辞
 
-- different_profiles_open_different_files：用 test 后端起真 Registry，
-  断言 human_dayu_mem.tdb 与 小红_dayu_mem.tdb 各自生成、profile_names() 返回 2
-- dev-dependencies 给 dayu-core 开 test-support，否则 test 后端不可用
+- test/config/base.toml、test/memory-eval/run-eval.cjs、PROGRESS.md 的
+  namespace 表述改为 profile
+- consolidate.rs 测试函数 run_round_visits_open_namespaces → run_round_visits_open_profiles
+- dayu-config 注释同步
 
-workspace 366 个测试全绿，clippy 0 警告。
+保留的 namespace 仅剩两处 serde(alias)（HTTP 入参与 max_profiles_per_round）
+和 docs/12 的兼容说明——它们是给旧客户端用的，不是活概念。
+
+workspace 366 测试全绿，clippy 0 警告。

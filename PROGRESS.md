@@ -263,7 +263,7 @@ cargo test --workspace --all-features
 
 ### 17.2 已知待办（本轮之前挂着的）
 
-- 离线巩固增量游标：按 `graph_version` 跳过未变更 namespace（m09707 已批准，未做）
+- 离线巩固增量游标：按 `graph_version` 跳过未变更 profile（m09707 已批准，未做）
 
 ### 17.3 审查记录（进行中）
 
@@ -388,7 +388,7 @@ TriviumDB 的维度在 `Database::open(path, dim)` 时确定，之后不可变
 | `crates/dayu-cli/src/main.rs` | `reembed --to`、`meta adopt`、`meta show` |
 | `crates/dayu-domain/src/types/config.rs` | `embedding_model_id`（空 = 不校验）、`embedding_normalized` |
 
-接入点：CLI 三个 sweep 命令、serve 的 namespace 打开、napi 的 init 全部改走
+接入点：CLI 三个 sweep 命令、serve 的 profile 打开、napi 的 init 全部改走
 `open_store`。绕过它就绕过指纹校验。
 
 ### 18.5 验证
@@ -462,11 +462,11 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 ### 2. 离线巩固没有增量游标（性能，非正确性）
 
-`dayu-serve` 的定时任务每轮对每个 namespace **全量扫描**（`offline_max_balls`
+`dayu-serve` 的定时任务每轮对每个 profile **全量扫描**（`offline_max_balls`
 截断）。5000 球的库每轮都从头扫：`merge` 的并查集 + `split` 的批量嵌入，
 单轮开销不小，且扫过的球没变，这轮算的内聚度和上轮一样。
 
-计划中的解法：按 `graph_version` 跳过整个 namespace——版本号没变说明这轮
+计划中的解法：按 `graph_version` 跳过整个 profile——版本号没变说明这轮
 没有任何写入，三步都白跑。改动很小，等定时调度跑一段时间、看到真实单轮
 耗时后再加。
 
@@ -498,8 +498,8 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 | 项 | 取舍 | 理由 |
 |:--|:--|:--|
 | `sort_exponent_b = 0` | 注入排序只看相关性，不乘 `size_effective` | 大小已通过补充机制影响过流动结果，再乘一次是把同一信号算两遍 |
-| 巩固默认关闭 | `consolidation.enabled = false` | 评测时 namespace 数 = 样本数，遍历会把评测拖慢 |
-| 只巩固「打开过」的 namespace | `namespace_names()` 不主动创建 | 否则评测时上百个库全部打开，内存和文件锁占满 |
+| 巩固默认关闭 | `consolidation.enabled = false` | 评测时 profile 数 = 样本数，遍历会把评测拖慢 |
+| 只巩固「打开过」的 profile | `profile_names()` 不主动创建 | 否则评测时上百个库全部打开，内存和文件锁占满 |
 | 分裂不自动触发 | 由离线巩固调用，不挂写入路径 | 内聚度是 O(n²)，写一次算一次不可接受 |
 
 ---
