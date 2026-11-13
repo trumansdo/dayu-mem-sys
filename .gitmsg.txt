@@ -1,17 +1,12 @@
-feat(config): 热更新时备份旧配置并重新生成配置文件
+docs(concept): 条目 9.7 区分「手动改文件」与「程序内热更新」两条路径
 
-reload / update 生效前先把磁盘上的现有配置备份为
-{文件名}.{YYYYMMDD-HHMMSS}.bak（同一秒内重复追加 -1 -2），
-再用 toml::to_string_pretty 规范化写回原路径。
+原文写「配置变更必须重启，不做热更新」，与 ConfigManager 的 ArcSwap
+能力自相矛盾。实际语义是：
 
-- ConfigManager 记住 from_file 的路径；update 无路径时只改内存并告警
-- 写盘走 .tmp + rename，Windows 上先删目标再改名（有备份兜底）
-- 备份保留用户手写的注释与字段顺序，写回的是规范化输出
-  —— 注释会在热更新后消失，这是「重新生成」的代价
+- 手动改配置文件 → 进程不做文件热加载（不监听、不轮询），必须重启才生效
+- 程序内热更新（update / reload）→ 立即生效，生效前备份旧配置到
+  {文件名}.{时间戳}.bak，再把新配置规范化写回原路径
 
-新增测试：
-- hot_update_backs_up_previous_file：备份内容是旧配置、原文件是新配置
-- hot_update_without_file_only_updates_memory
-- backup_names_do_not_collide_within_same_second
+换嵌入模型仍然只能走重启 + 迁移检查，热更新不适用于它。
 
-workspace 369 测试全绿，clippy 0 警告。
+docs/01 条目 9.7 与 docs/02 对应段落同步。
