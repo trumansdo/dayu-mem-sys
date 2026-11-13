@@ -136,3 +136,71 @@ pub async fn snapshot(profile: &str, limit: usize) -> Result<Snapshot, ApiError>
 pub async fn recent_activations(n: usize) -> Result<Vec<ActivationTrace>, ApiError> {
     get_json(&format!("/graph/activation?n={n}")).await
 }
+
+/// 一次流动的摘要（SSE 推送）
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct FlowSummary {
+    pub request_id: String,
+    pub query: String,
+    pub start_count: usize,
+    pub lit_count: usize,
+    pub max_depth: usize,
+    pub injected_count: usize,
+    pub elapsed_ms: u64,
+}
+
+/// 图变化事件（SSE 推送）
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct GraphChanged {
+    pub graph_version: u64,
+    pub reason: String,
+}
+
+/// 订阅 SSE 事件流
+///
+/// 返回 `EventSource`，调用方负责在不需要时 `close()`。
+/// 用 `EventSource` 而不是 fetch + ReadableStream：浏览器原生重连，
+/// 服务重启后前端会自动恢复，不用自己写退避重试。
+pub fn subscribe_events(
+    on_flow: impl Fn(FlowSummary) + 'static,
+    on_graph_changed: impl Fn(GraphChanged) + 'static,
+) -> Result<web_sys::EventSource, ApiError> {
+    use wasm_bindgen::JsCast;
+
+    let url = format!("{}/graph/stream", base_url());
+    let es = web_sys::EventSource::new(&url)
+        .map_err(|e| ApiError(format!("EventSource 创建失败：{e:?}")))?;
+
+    // 命名事件需要 addEventListener，onmessage 只收无名事件
+    let flow_cb = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+        move |ev: web_sys::MessageEvent| {
+            let Some(text) = ev.data().as_string() else {
+                return;
+            };
+            match serde_json::from_str::<FlowSummary>(&text) {
+                Ok(s) => on_flow(s),
+                Err(e) => leptos::logging::warn!("flow 事件解析失败：{e}"),
+            }
+        },
+    );
+    es.add_event_listener_with_callback("flow", flow_cb.as_ref().unchecked_ref())
+        .ok();
+    flow_cb.forget(); // 与 EventSource 同生命周期，不主动释放
+
+    let changed_cb = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+        move |ev: web_sys::MessageEvent| {
+            let Some(text) = ev.data().as_string() else {
+                return;
+            };
+            match serde_json::from_str::<GraphChanged>(&text) {
+                Ok(c) => on_graph_changed(c),
+                Err(e) => leptos::logging::warn!("graph_changed 解析失败：{e}"),
+            }
+        },
+    );
+    es.add_event_listener_with_callback("graph_changed", changed_cb.as_ref().unchecked_ref())
+        .ok();
+    changed_cb.forget();
+
+    Ok(es)
+}

@@ -16,6 +16,7 @@ use axum::{Json, Router};
 use dayu_core::correction::CorrectionOp;
 use dayu_core::NewBall;
 use dayu_domain::error::{CoreError, FlowError};
+use dayu_domain::traits::StorageBackend;
 use dayu_domain::types::{BallId, BallStatus, ContentId, QueryId, TurnId};
 use serde::{Deserialize, Serialize};
 
@@ -244,6 +245,14 @@ async fn archive(
         st.set_last_ball(&t.session_id, id);
     }
 
+    // 图结构变了：通知 SSE 订阅者重拉快照
+    if let Ok(version) = st.storage.graph_version().await {
+        reg.publish(crate::event::GraphEvent::GraphChanged {
+            graph_version: version,
+            reason: "archive",
+        });
+    }
+
     Ok(Json(ArchiveResp {
         memory_id: dto::encode_ball_id(id),
         action: "created",
@@ -329,6 +338,13 @@ async fn archive_batch(
         for (t, id) in req.turns.iter().zip(ids.iter()) {
             st.set_last_ball(&t.session_id, *id);
         }
+    }
+
+    if let Ok(version) = st.storage.graph_version().await {
+        reg.publish(crate::event::GraphEvent::GraphChanged {
+            graph_version: version,
+            reason: "archive_batch",
+        });
     }
 
     Ok(Json(ArchiveBatchResp {
@@ -455,9 +471,23 @@ async fn recall(
         request_id.clone(),
         req.query.clone(),
         &output.lit_balls,
-        injected,
+        injected.clone(),
         elapsed_ms,
     ));
+    reg.publish(crate::event::GraphEvent::Flow(crate::event::FlowSummary {
+        request_id: request_id.clone(),
+        query: req.query.clone(),
+        start_count: output.stats.start_count,
+        lit_count: output.stats.lit_count,
+        max_depth: output
+            .lit_balls
+            .iter()
+            .map(|l| l.depth)
+            .max()
+            .unwrap_or(0),
+        injected_count: injected.len(),
+        elapsed_ms,
+    }));
 
     Ok(Json(RecallResp {
         request_id,
@@ -521,6 +551,13 @@ async fn correct(
             .map_err(ServeError::internal)?
             .map(|b| ball_status_str(b.status))
     };
+
+    if let Ok(version) = st.storage.graph_version().await {
+        reg.publish(crate::event::GraphEvent::GraphChanged {
+            graph_version: version,
+            reason: "correct",
+        });
+    }
 
     Ok(Json(CorrectResp {
         ok: true,

@@ -30,6 +30,8 @@ anyhow = "1"
 thiserror.workspace = true
 arc-swap = "1"
 tower-http = { version = "0.6", features = ["fs"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-core = "0.3"
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

@@ -24,6 +24,35 @@ pub fn App() -> impl IntoView {
     let (health, set_health) = signal(Option::<api::Health>::None);
     let (tick, set_tick) = signal(0u32);
 
+    // SSE 订阅：流动与图变化都直接推过来，不用轮询
+    Effect::new(move |_| {
+        let set_state_sse = set_state;
+        let set_traces_sse = set_traces;
+        let set_tick_sse = set_tick;
+        let es = api::subscribe_events(
+            move |flow| {
+                // 新流动：拉一次轨迹列表（含完整路径），比在事件里传全量便宜
+                leptos::task::spawn_local(async move {
+                    if let Ok(t) = api::recent_activations(20).await {
+                        set_traces_sse.set(t);
+                    }
+                });
+                let _ = flow;
+            },
+            move |changed| {
+                // 图结构变了：重拉快照
+                leptos::logging::log!("图变化：v{} ({})", changed.graph_version, changed.reason);
+                let _ = set_state_sse;
+                set_tick_sse.update(|t| *t += 1);
+            },
+        );
+        // 组件卸载时关闭；这里页面是单例，泄漏一个连接不影响，
+        // 但仍显式 drop 以便 trunk serve 热重载时不堆积。
+        if let Ok(es) = es {
+            let _ = &es;
+        }
+    });
+
     // 首次加载 + 每次 tick 刷新
     Effect::new(move |_| {
         let _ = tick.get();

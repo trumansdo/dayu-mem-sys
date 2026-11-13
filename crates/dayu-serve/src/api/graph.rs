@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::{Json, Router};
 use dayu_domain::traits::StorageBackend;
@@ -28,6 +29,7 @@ pub fn routes() -> Router<Arc<Registry>> {
         .route("/graph/layout/status", get(layout_status))
         .route("/graph/activation/{request_id}", get(activation))
         .route("/graph/activation", get(recent_activations))
+        .route("/graph/stream", get(stream))
 }
 
 fn default_profile() -> String {
@@ -204,6 +206,51 @@ async fn layout_status(
 struct StatsQuery {
     #[serde(default = "default_profile")]
     profile: String,
+}
+
+// ============================================================
+// /graph/stream（SSE）
+// ============================================================
+
+/// 实时事件流
+///
+/// 只推「发生了什么」的最小信息，不推完整图快照——
+/// 每次事件推全量图会让 5000 球的会话每秒传几十 MB。
+/// 前端收到 `graph_changed` 后自己决定要不要重拉。
+///
+/// `KeepAlive` 每 15s 发一次注释行：中间的代理和浏览器会掐掉
+/// 长时间无数据的连接。
+async fn stream(
+    State(reg): State<Arc<Registry>>,
+) -> Sse<impl futures_core::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    use tokio_stream::wrappers::BroadcastStream;
+    use tokio_stream::StreamExt;
+
+    reg.touch();
+    let rx = reg.subscribe();
+    let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
+        Ok(ev) => {
+            let name = ev.name();
+            match serde_json::to_string(&ev) {
+                Ok(json) => Some(Ok(Event::default().event(name).data(json))),
+                Err(e) => {
+                    tracing::warn!(error = %e, "事件序列化失败，跳过");
+                    None
+                }
+            }
+        }
+        // 客户端跟不上导致丢消息：不是错误，继续推后续事件
+        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(n)) => {
+            tracing::debug!(skipped = n, "SSE 客户端落后，丢弃旧事件");
+            None
+        }
+    });
+
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(std::time::Duration::from_secs(15))
+            .text("keep-alive"),
+    )
 }
 
 // ============================================================

@@ -12,3 +12,4 @@ pub mod server;
 pub mod state;
 pub mod layout;
 pub mod trace;
+pub mod event;

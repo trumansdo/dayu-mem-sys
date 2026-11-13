@@ -112,7 +112,15 @@ pub struct Registry {
     started_at: std::time::Instant,
     /// 流动轨迹（内存环形 + 可选落盘）
     traces: crate::trace::TraceStore,
+    /// 图事件广播（SSE 用）
+    ///
+    /// `broadcast` 而不是 `watch`：每次流动都是一个独立事件，
+    /// 慢客户端只丢自己的旧消息，不影响别人。
+    events: tokio::sync::broadcast::Sender<crate::event::GraphEvent>,
 }
+
+/// 广播容量：一次可视化会话里流动不密集，128 足够覆盖瞬时积压
+const EVENT_BUFFER: usize = 128;
 
 impl Registry {
     pub fn new(
@@ -160,6 +168,10 @@ impl Registry {
             mock_clock,
             started_at: std::time::Instant::now(),
             traces: crate::trace::TraceStore::in_memory(),
+            events: {
+                let (tx, _) = tokio::sync::broadcast::channel(EVENT_BUFFER);
+                tx
+            },
         })
     }
 
@@ -210,6 +222,19 @@ impl Registry {
     /// 轨迹存储
     pub fn traces(&self) -> &crate::trace::TraceStore {
         &self.traces
+    }
+
+    /// 订阅图事件（SSE）
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<crate::event::GraphEvent> {
+        self.events.subscribe()
+    }
+
+    /// 广播一个事件
+    ///
+    /// 没有订阅者时返回 `Err`——这不是错误，只是没人在看，
+    /// 所以刻意忽略返回值。
+    pub fn publish(&self, event: crate::event::GraphEvent) {
+        let _ = self.events.send(event);
     }
 
     /// 进程已运行秒数

@@ -66,3 +66,6 @@ web/node_modules
 
 # trunk 锁文件
 web/dist/.trunk-lock
+
+# 临时提交信息文件
+/.commit-msg.txt

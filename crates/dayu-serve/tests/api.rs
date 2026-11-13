@@ -579,3 +579,29 @@ async fn frontend_is_served_when_configured() {
     let (status, _) = call(make_router(), "GET", "/admin/health", None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+// ============================================================
+// /graph/stream（SSE）
+// ============================================================
+
+#[tokio::test]
+async fn graph_stream_returns_event_stream() {
+    let router = make_router();
+    let resp = router
+        .oneshot(
+            Request::builder()
+                .uri("/graph/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(ct.starts_with("text/event-stream"), "content-type 应为 SSE：{ct}");
+}
