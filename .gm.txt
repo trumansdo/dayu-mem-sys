@@ -1,0 +1,23 @@
+feat(serve): S4 图布局算法 + /graph/snapshot
+
+布局一步到位，不做占位坐标：
+
+1. 随机投影 1024→16（SplitMix64 固定种子，自己实现而非 rand——
+   投影矩阵必须跨平台跨版本完全一致，依赖换实现坐标就漂）
+2. 幂迭代 PCA 求前 3 主成分（50 次 + 收缩）
+3. 力导向细化 80 轮：斥力用八叉树 Barnes-Hut（θ=0.8），
+   引力按管道 w 加权（强关联靠近，符合管道语义）
+4. 归一化到单位球
+
+接口：
+- GET /graph/snapshot       {layout_version, layout_ms, truncated,
+                             balls[{id,x,y,z,size,size_effective,lit_count,status}],
+                             pipes[{a,b,w}], aggregates}
+  limit 截断优先保留 Active——归档球挤掉活跃球会让图看起来全是死的
+- GET /graph/layout/status  {ready, ball_count, layout_ms, layout_version, graph_version}
+
+缓存：ProfileState 加 ArcSwapOption<Layout> + layout_version，
+graph_version 变则失效。布局跑在 spawn_blocking——纯 CPU 计算会阻塞 executor。
+
+7 个单测（含确定性、5000 球 <3s）+ 4 个集成测试。
+测试：28 单元 + 17 集成全绿；clippy 0 警告。

@@ -157,13 +157,20 @@ crates/dayu-serve/src/
 
 ---
 
-### S4 · 布局算法（一步到位，不做占位）
+### S4 · 布局算法（一步到位，不做占位）✅
 
-- [ ] `layout.rs`：随机投影 + 幂迭代 PCA + 八叉树力导向
-- [ ] 单测：确定性（两次运行坐标一致）、5000 球 < 3s、孤立球不重叠
-- [ ] `state.rs` 加 `LayoutCache`（`ArcSwap` + `graph_version` 失效）
-- [ ] `/graph/snapshot`、`/graph/layout/status`
-- **验收**：5000 球快照 JSON < 5MB，布局耗时 < 3s
+- [x] `layout.rs`：随机投影（SplitMix64 固定种子）→ 幂迭代 PCA（50 次）→ 力导向（80 轮，八叉树 Barnes-Hut θ=0.8）
+- [x] 7 个单测：空输入、单球、**确定性**、单位球约束、维度不一致跳过、空 embedding 跳过、**5000 球 < 3s**
+- [x] `ProfileState` 加 `layout: ArcSwapOption<Layout>` + `layout_version: AtomicU64`
+- [x] `/graph/snapshot`（`limit` 截断优先保留 Active）、`/graph/layout/status`
+- [x] 4 个集成测试：节点边数、两次快照一致、limit、ready 状态
+- **验收**：5000 球布局 0.83s（含全部测试）；17 集成测试全绿
+
+**为什么自己实现 SplitMix64 而不是用 `rand`**：投影矩阵必须跨平台跨版本完全一致，依赖库换实现就会让所有坐标漂移。
+
+**为什么布局跑在 `spawn_blocking`**：纯 CPU 计算，直接在 async 任务里跑会阻塞整个 executor。
+
+**布局里没有的球给确定性占位坐标**（`ball_id` 哈希），不是随机——随机会让前端每次刷新都看到球在跳。
 
 ---
 
@@ -241,3 +248,4 @@ crates/dayu-serve/src/
 | 2026-11-13 | S1 | 拆 `error`/`dto`/`cli`/`preset`/`server`/`api/*`；`main.rs` 60 行薄壳 |
 | 2026-11-13 | S2 | `/admin/*` 四接口 + JSON health + stats/sweep；adapter 同步 |
 | 2026-11-13 | S3 | `/mem/*` 四接口 + `ball_{id}` + 嵌套响应；删除旧接口；adapter 同步 |
+| 2026-11-13 | S4 | 布局算法（投影+PCA+八叉树）+ LayoutCache + `/graph/snapshot` |

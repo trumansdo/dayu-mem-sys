@@ -30,6 +30,13 @@ pub struct ProfileState {
     pub storage: TriviumStorage,
     /// 每个 session 最后写入的球：用于把同一会话的相邻回合连成管道
     last_ball: Mutex<HashMap<String, BallId>>,
+    /// 图布局缓存。`graph_version` 变则失效重算。
+    ///
+    /// 用 `ArcSwap` 而非 `RwLock`：布局结果只读、整体替换，
+    /// 读侧永远不用等锁，写侧一次原子换指针。
+    layout: arc_swap::ArcSwapOption<crate::layout::Layout>,
+    /// 缓存对应的图版本号
+    layout_version: std::sync::atomic::AtomicU64,
 }
 
 impl ProfileState {
@@ -39,6 +46,25 @@ impl ProfileState {
             .lock()
             .ok()
             .and_then(|mut m| m.remove(session_id))
+    }
+
+    /// 取缓存的布局（版本不匹配时返回 `None`）
+    pub fn cached_layout(&self, version: u64) -> Option<Arc<crate::layout::Layout>> {
+        if self
+            .layout_version
+            .load(std::sync::atomic::Ordering::Acquire)
+            != version
+        {
+            return None;
+        }
+        self.layout.load_full()
+    }
+
+    /// 写入布局缓存
+    pub fn store_layout(&self, version: u64, layout: crate::layout::Layout) {
+        self.layout.store(Some(Arc::new(layout)));
+        self.layout_version
+            .store(version, std::sync::atomic::Ordering::Release);
     }
 
     pub fn set_last_ball(&self, session_id: &str, id: BallId) {
@@ -228,6 +254,8 @@ impl Registry {
             core,
             storage,
             last_ball: Mutex::new(HashMap::new()),
+            layout: arc_swap::ArcSwapOption::empty(),
+            layout_version: std::sync::atomic::AtomicU64::new(u64::MAX),
         });
         guard.insert(profile.to_string(), Arc::clone(&st));
         Ok(st)

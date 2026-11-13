@@ -354,3 +354,93 @@ async fn correct_rejects_malformed_target() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+// ============================================================
+// /graph/*
+// ============================================================
+
+#[tokio::test]
+async fn graph_snapshot_returns_nodes_and_edges() {
+    let router = make_router();
+    let turns: Vec<Value> = (0..5)
+        .map(|i| turn("s1", i, &format!("第 {i} 条")))
+        .collect();
+    call(
+        router.clone(),
+        "POST",
+        "/mem/archive_batch",
+        Some(json!({ "turns": turns })),
+    )
+    .await;
+
+    let (status, body) = call(router, "GET", "/graph/snapshot", None).await;
+    assert_eq!(status, StatusCode::OK, "snapshot 失败：{body}");
+    let balls = body["balls"].as_array().expect("balls 缺失");
+    assert_eq!(balls.len(), 5);
+    assert_eq!(body["pipes"].as_array().unwrap().len(), 4);
+    assert_eq!(body["aggregates"]["ball_total"], json!(5));
+    assert_eq!(body["truncated"], json!(false));
+    assert!(body["layout_version"].as_u64().unwrap() > 0);
+
+    // 每个球必须有三维坐标，且都在单位球内
+    for b in balls {
+        for k in ["x", "y", "z"] {
+            let v = b[k].as_f64().expect("坐标缺失");
+            assert!(v.abs() <= 1.0001, "坐标超出单位球：{v}");
+        }
+        assert!(b["id"].as_str().unwrap().starts_with("ball_"));
+    }
+}
+
+#[tokio::test]
+async fn graph_snapshot_is_stable_across_calls() {
+    // 同一张图两次快照的坐标必须一致——布局是确定性的。
+    let router = make_router();
+    call(
+        router.clone(),
+        "POST",
+        "/mem/archive_batch",
+        Some(json!({
+            "turns": (0..6).map(|i| turn("s1", i, &format!("第 {i} 条"))).collect::<Vec<_>>()
+        })),
+    )
+    .await;
+
+    let (_, a) = call(router.clone(), "GET", "/graph/snapshot", None).await;
+    let (_, b) = call(router, "GET", "/graph/snapshot", None).await;
+    assert_eq!(a["balls"], b["balls"], "同一图两次快照坐标应一致");
+}
+
+#[tokio::test]
+async fn graph_snapshot_honours_limit() {
+    let router = make_router();
+    call(
+        router.clone(),
+        "POST",
+        "/mem/archive_batch",
+        Some(json!({
+            "turns": (0..10).map(|i| turn("s1", i, &format!("第 {i} 条"))).collect::<Vec<_>>()
+        })),
+    )
+    .await;
+
+    let (status, body) = call(router, "GET", "/graph/snapshot?limit=3", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["balls"].as_array().unwrap().len(), 3);
+    assert_eq!(body["truncated"], json!(true));
+}
+
+#[tokio::test]
+async fn graph_layout_status_reports_readiness() {
+    let router = make_router();
+    // 布局未算时 ready=false
+    let (status, body) = call(router.clone(), "GET", "/graph/layout/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ready"], json!(false));
+
+    // 触发一次 snapshot 后布局就绪
+    call(router.clone(), "GET", "/graph/snapshot", None).await;
+    let (_, body) = call(router, "GET", "/graph/layout/status", None).await;
+    assert_eq!(body["ready"], json!(true));
+    assert_eq!(body["layout_version"], body["graph_version"]);
+}

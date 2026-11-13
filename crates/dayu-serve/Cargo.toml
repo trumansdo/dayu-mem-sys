@@ -28,6 +28,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true }
 anyhow = "1"
 thiserror.workspace = true
+arc-swap = "1"
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

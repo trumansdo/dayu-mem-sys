@@ -1,15 +1,281 @@
 //! `/graph/*`：只读可观测
 //!
-//! S1 阶段为空壳——先占位，S4 实现布局与快照后才挂载路由。
-//! 保留模块是为了让 `api.rs` 的子模块声明稳定，后续阶段只改这个文件。
+//! 两个关注点分开：
+//! - `/graph/snapshot` 给可视化：球坐标、大小、状态
+//! - `/graph/layout/status` 给前端判断「要不要等布局算完」
+//!
+//! 布局按 `graph_version` 缓存：图没变就不重算。5000 球一次布局约 1–2s，
+//! 每次请求都算会让前端每次刷新都卡住。
 
 use std::sync::Arc;
 
-use axum::Router;
+use axum::extract::{Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use dayu_domain::traits::StorageBackend;
+use dayu_domain::types::{Ball, BallId, BallStatus, Pipe};
+use serde::{Deserialize, Serialize};
 
+use crate::api::dto;
+use crate::error::{ServeError, ServeResult};
+use crate::layout::Layout;
 use crate::state::Registry;
 
-/// 组装 `/graph` 路由（暂空）
+/// 组装 `/graph` 路由
 pub fn routes() -> Router<Arc<Registry>> {
     Router::new()
+        .route("/graph/snapshot", get(snapshot))
+        .route("/graph/layout/status", get(layout_status))
+}
+
+fn default_profile() -> String {
+    crate::state::DEFAULT_PROFILE.to_string()
+}
+
+#[derive(Deserialize)]
+struct SnapshotQuery {
+    #[serde(default = "default_profile")]
+    profile: String,
+    /// 最多返回多少个球（0 = 不限）。可视化只需要能画出来的量级，
+    /// 全量返回会让 10 万球的图传 50MB JSON。
+    #[serde(default)]
+    limit: usize,
+}
+
+#[derive(Serialize)]
+struct BallNode {
+    id: String,
+    x: f64,
+    y: f64,
+    z: f64,
+    /// 存储大小
+    size: f64,
+    /// 衰减后有效大小
+    size_effective: f64,
+    /// 被点亮次数（可视化里映射为亮度）
+    lit_count: u64,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct PipeEdge {
+    a: String,
+    b: String,
+    /// 管道粗细（可视化里映射为线宽）
+    w: f64,
+}
+
+#[derive(Serialize)]
+struct Aggregates {
+    ball_total: usize,
+    ball_active: usize,
+    ball_archived: usize,
+    pipe_count: usize,
+}
+
+#[derive(Serialize)]
+struct SnapshotResp {
+    profile: String,
+    /// 布局版本号：前端靠它判断要不要重拉
+    layout_version: u64,
+    /// 布局耗时（毫秒）
+    layout_ms: u64,
+    /// 是否被 `limit` 截断
+    truncated: bool,
+    balls: Vec<BallNode>,
+    pipes: Vec<PipeEdge>,
+    aggregates: Aggregates,
+}
+
+/// 图快照
+///
+/// 坐标来自布局缓存；缓存版本与 `graph_version` 不一致时重算。
+/// 重算在 `spawn_blocking` 里跑——布局是 CPU 密集的纯计算，
+/// 直接在 async 任务里跑会阻塞整个 executor。
+async fn snapshot(
+    State(reg): State<Arc<Registry>>,
+    Query(q): Query<SnapshotQuery>,
+) -> ServeResult<Json<SnapshotResp>> {
+    reg.touch();
+    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+
+    let version = st
+        .storage
+        .graph_version()
+        .await
+        .map_err(ServeError::internal)?;
+
+    let layout = match st.cached_layout(version) {
+        Some(l) => l,
+        None => {
+            let balls = st
+                .core
+                .list_balls(&st.storage, None)
+                .await
+                .map_err(ServeError::internal)?;
+            let pipes = st
+                .core
+                .list_pipes(&st.storage)
+                .await
+                .map_err(ServeError::internal)?;
+            let computed = tokio::task::spawn_blocking(move || crate::layout::compute(&balls, &pipes))
+                .await
+                .map_err(ServeError::internal)?;
+            st.store_layout(version, computed);
+            st.cached_layout(version)
+                .ok_or_else(|| ServeError::internal("布局缓存写入后读取失败"))?
+        }
+    };
+
+    // 快照需要的球与管道（只读一次，供聚合与渲染共用）
+    let balls = st
+        .core
+        .list_balls(&st.storage, None)
+        .await
+        .map_err(ServeError::internal)?;
+    let pipes = st
+        .core
+        .list_pipes(&st.storage)
+        .await
+        .map_err(ServeError::internal)?;
+
+    let (balls, truncated) = apply_limit(balls, q.limit);
+    let now = chrono::Utc::now();
+    let decay_days = st.core.config().ball_stability_decay_days;
+
+    let nodes = build_nodes(&balls, &layout, now, decay_days);
+    let edges = build_edges(&pipes);
+    let aggregates = Aggregates {
+        ball_total: layout.ball_count,
+        ball_active: balls.iter().filter(|b| b.status == BallStatus::Active).count(),
+        ball_archived: balls
+            .iter()
+            .filter(|b| b.status == BallStatus::Archived)
+            .count(),
+        pipe_count: pipes.len(),
+    };
+
+    Ok(Json(SnapshotResp {
+        profile: q.profile,
+        layout_version: version,
+        layout_ms: layout.duration_ms,
+        truncated,
+        balls: nodes,
+        pipes: edges,
+        aggregates,
+    }))
+}
+
+#[derive(Serialize)]
+struct LayoutStatusResp {
+    ready: bool,
+    ball_count: usize,
+    layout_ms: u64,
+    layout_version: u64,
+    /// 当前图的版本号；与 `layout_version` 不一致说明布局已过期
+    graph_version: u64,
+}
+
+async fn layout_status(
+    State(reg): State<Arc<Registry>>,
+    Query(q): Query<StatsQuery>,
+) -> ServeResult<Json<LayoutStatusResp>> {
+    reg.touch();
+    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+    let graph_version = st
+        .storage
+        .graph_version()
+        .await
+        .map_err(ServeError::internal)?;
+    let cached = st.cached_layout(graph_version);
+
+    Ok(Json(LayoutStatusResp {
+        ready: cached.is_some(),
+        ball_count: cached.as_ref().map(|l| l.ball_count).unwrap_or(0),
+        layout_ms: cached.as_ref().map(|l| l.duration_ms).unwrap_or(0),
+        layout_version: if cached.is_some() { graph_version } else { 0 },
+        graph_version,
+    }))
+}
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    #[serde(default = "default_profile")]
+    profile: String,
+}
+
+// ============================================================
+// 组装
+// ============================================================
+
+/// 按 `limit` 截断球列表
+///
+/// 截断时优先保留 `Active`——归档球在可视化里是灰的，
+/// 挤掉活跃球会让图看起来「全是死的」。
+fn apply_limit(mut balls: Vec<Ball>, limit: usize) -> (Vec<Ball>, bool) {
+    if limit == 0 || balls.len() <= limit {
+        return (balls, false);
+    }
+    balls.sort_by_key(|b| (b.status != BallStatus::Active, std::cmp::Reverse(b.lit_count)));
+    balls.truncate(limit);
+    (balls, true)
+}
+
+fn build_nodes(
+    balls: &[Ball],
+    layout: &Layout,
+    now: chrono::DateTime<chrono::Utc>,
+    decay_days: f64,
+) -> Vec<BallNode> {
+    balls
+        .iter()
+        .map(|b| {
+            // 布局里没有的球（维度不一致被跳过）给一个确定性的占位坐标，
+            // 而不是随机——随机会让前端每次刷新都看到球在跳。
+            let pos = layout.positions.get(&b.id).copied().unwrap_or_else(|| {
+                let h = b.id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                let f = |shift: u32| {
+                    let x = ((h >> shift) & 0xFFFF) as f64 / 65535.0;
+                    x * 2.0 - 1.0
+                };
+                [f(0), f(16), f(32)]
+            });
+            BallNode {
+                id: dto::encode_ball_id(b.id),
+                x: pos[0],
+                y: pos[1],
+                z: pos[2],
+                size: b.ball_stored_size,
+                size_effective: b.size_effective(now, decay_days),
+                lit_count: b.lit_count,
+                status: ball_status_str(b.status),
+            }
+        })
+        .collect()
+}
+
+fn build_edges(pipes: &[Pipe]) -> Vec<PipeEdge> {
+    pipes
+        .iter()
+        .map(|p| PipeEdge {
+            a: dto::encode_ball_id(p.a),
+            b: dto::encode_ball_id(p.b),
+            w: p.pipe_base_thickness,
+        })
+        .collect()
+}
+
+fn ball_status_str(s: BallStatus) -> &'static str {
+    match s {
+        BallStatus::Active => "active",
+        BallStatus::Archived => "archived",
+        BallStatus::Contested => "contested",
+        BallStatus::Deleted => "deleted",
+    }
+}
+
+/// 未使用但保留：布局输入需要 `BallId` 集合时用
+#[allow(dead_code)]
+fn ball_ids(balls: &[Ball]) -> Vec<BallId> {
+    balls.iter().map(|b| b.id).collect()
 }
