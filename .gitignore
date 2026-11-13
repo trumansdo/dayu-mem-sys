@@ -63,3 +63,6 @@ models/
 web/dist
 web/target
 web/node_modules
+
+# trunk 锁文件
+web/dist/.trunk-lock
