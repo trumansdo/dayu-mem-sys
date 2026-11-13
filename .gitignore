@@ -58,3 +58,4 @@ models/
 .idea/
 .vscode/
 *.swp
+.gitmsg.txt

@@ -4,5 +4,9 @@
 //! 以便集成测试可以直接构造 `Router` 而不必拉起真实监听端口。
 
 pub mod api;
+pub mod cli;
 pub mod consolidate;
+pub mod error;
+pub mod preset;
+pub mod server;
 pub mod state;

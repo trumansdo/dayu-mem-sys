@@ -12,7 +12,7 @@ use axum::http::{Request, StatusCode};
 use dayu_domain::types::Config;
 use dayu_embedding::test::TestEmbeddingBackend;
 use dayu_serve::{api, state::Registry};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const DIM: usize = 64;
@@ -27,32 +27,30 @@ fn make_router() -> axum::Router {
     let dir = tempfile::tempdir().expect("tempdir");
     // tempdir 在函数返回时被删；Registry 只需要目录存在即可建库，
     // 测试进程内文件句柄由 Registry 持有，删目录不影响已打开的库。
-    let reg = Registry::new(config, backend, dir.path().to_path_buf(), Some(0.8))
-        .expect("registry 构造失败");
+    let reg = Registry::new(config, backend, dir.path().to_path_buf(), Some(0.8)).expect("registry 构造失败");
     api::router(Arc::new(reg))
 }
 
-async fn call(
-    router: axum::Router,
-    method: &str,
-    uri: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
+async fn call(router: axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(method)
         .uri(uri)
         .header("content-type", "application/json");
     let req = match body {
-        Some(v) => req.body(Body::from(v.to_string())).unwrap(),
+        Some(v) => req
+            .body(Body::from(v.to_string()))
+            .unwrap(),
         None => req.body(Body::empty()).unwrap(),
     };
-    let resp = router.oneshot(req).await.expect("请求失败");
+    let resp = router
+        .oneshot(req)
+        .await
+        .expect("请求失败");
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
         .await
         .expect("读取响应体失败");
-    let value = serde_json::from_slice(&bytes)
-        .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&bytes) }));
+    let value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&bytes) }));
     (status, value)
 }
 
@@ -74,7 +72,9 @@ async fn health_returns_plain_ok() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 1024)
+        .await
+        .unwrap();
     assert_eq!(&body[..], b"ok");
 }
 
@@ -107,15 +107,11 @@ fn turn(session: &str, idx: i64, content: &str) -> Value {
 #[tokio::test]
 async fn store_returns_memory_id() {
     let router = make_router();
-    let (status, body) = call(
-        router,
-        "POST",
-        "/store",
-        Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") })),
-    )
-    .await;
+    let (status, body) = call(router, "POST", "/store", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
     assert_eq!(status, StatusCode::OK);
-    let id = body["memory_id"].as_str().expect("memory_id 缺失");
+    let id = body["memory_id"]
+        .as_str()
+        .expect("memory_id 缺失");
     assert!(!id.is_empty(), "memory_id 不能为空");
     // 当前实现是纯数字字符串；改为 `ball_<id>` 时这条断言会提醒同步 adapter。
     assert!(id.parse::<u64>().is_ok(), "memory_id 应为纯数字：{id}");
@@ -137,7 +133,9 @@ async fn store_batch_returns_memory_ids() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let ids = body["memory_ids"].as_array().expect("memory_ids 缺失");
+    let ids = body["memory_ids"]
+        .as_array()
+        .expect("memory_ids 缺失");
     assert_eq!(ids.len(), 2, "两条 turn 应产生两个 id");
 }
 
@@ -146,24 +144,18 @@ async fn search_returns_memories_with_diagnostics() {
     let router = make_router();
     // 先存一条，再查同一段文本——TestEmbeddingBackend 对相同文本给出相同向量，
     // 余弦必为 1，这条球一定是起始球。
-    let (_, stored) = call(
-        router.clone(),
-        "POST",
-        "/store",
-        Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") })),
-    )
-    .await;
-    let stored_id = stored["memory_id"].as_str().unwrap().to_string();
+    let (_, stored) =
+        call(router.clone(), "POST", "/store", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
+    let stored_id = stored["memory_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
-    let (status, body) = call(
-        router,
-        "POST",
-        "/search",
-        Some(json!({ "query": "用户喜欢 Rust", "top_k": 5 })),
-    )
-    .await;
+    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "用户喜欢 Rust", "top_k": 5 }))).await;
     assert_eq!(status, StatusCode::OK);
-    let memories = body["memories"].as_array().expect("memories 缺失");
+    let memories = body["memories"]
+        .as_array()
+        .expect("memories 缺失");
     assert!(!memories.is_empty(), "应至少命中一条");
 
     let hit = memories
@@ -175,11 +167,14 @@ async fn search_returns_memories_with_diagnostics() {
     assert_eq!(hit["tier"].as_str(), Some("clear"), "余弦 1.0 应为 clear 档");
     assert_eq!(hit["is_start"], json!(true), "余弦 1.0 必为起始球");
     assert_eq!(hit["hop"], json!(0), "起始球跳数为 0");
+    assert!(hit["score"].as_f64().unwrap() > 0.99, "相同文本的余弦应接近 1");
     assert!(
-        hit["score"].as_f64().unwrap() > 0.99,
-        "相同文本的余弦应接近 1"
+        hit["ball_size"]
+            .as_f64()
+            .unwrap()
+            > 0.0,
+        "ball_size 应为正"
     );
-    assert!(hit["ball_size"].as_f64().unwrap() > 0.0, "ball_size 应为正");
     assert_eq!(hit["session_id"].as_str(), Some("s1"));
     assert_eq!(hit["turn_idx"], json!(0));
 }
@@ -190,23 +185,13 @@ async fn search_honours_top_k() {
     let turns: Vec<Value> = (0..8)
         .map(|i| turn("s1", i, &format!("第 {i} 条对话内容")))
         .collect();
-    call(
-        router.clone(),
-        "POST",
-        "/store_batch",
-        Some(json!({ "turns": turns })),
-    )
-    .await;
+    call(router.clone(), "POST", "/store_batch", Some(json!({ "turns": turns }))).await;
 
-    let (status, body) = call(
-        router,
-        "POST",
-        "/search",
-        Some(json!({ "query": "对话", "top_k": 3 })),
-    )
-    .await;
+    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "对话", "top_k": 3 }))).await;
     assert_eq!(status, StatusCode::OK, "search 失败：{body}");
-    let memories = body["memories"].as_array().expect("memories 缺失");
+    let memories = body["memories"]
+        .as_array()
+        .expect("memories 缺失");
     assert!(memories.len() <= 3, "top_k=3 时最多返回 3 条");
 }
 
@@ -215,16 +200,12 @@ async fn search_on_empty_store_returns_empty_list_not_error() {
     // 「没有起始球」是正常状态：空库检索应得 200 + 空数组，
     // 而不是 500。harness 靠这个区分「没找到」与「服务挂了」。
     let router = make_router();
-    let (status, body) = call(
-        router,
-        "POST",
-        "/search",
-        Some(json!({ "query": "任何东西", "top_k": 5 })),
-    )
-    .await;
+    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "任何东西", "top_k": 5 }))).await;
     assert_eq!(status, StatusCode::OK, "空库检索不应报错：{body}");
     assert_eq!(
-        body["memories"].as_array().map(|a| a.len()),
+        body["memories"]
+            .as_array()
+            .map(|a| a.len()),
         Some(0),
         "空库应返回空列表"
     );
@@ -243,10 +224,9 @@ async fn malformed_json_is_rejected() {
         .header("content-type", "application/json")
         .body(Body::from("{not json"))
         .unwrap();
-    let resp = router.oneshot(req).await.unwrap();
-    assert!(
-        resp.status().is_client_error(),
-        "非法 JSON 应为 4xx，实际 {}",
-        resp.status()
-    );
+    let resp = router
+        .oneshot(req)
+        .await
+        .unwrap();
+    assert!(resp.status().is_client_error(), "非法 JSON 应为 4xx，实际 {}", resp.status());
 }

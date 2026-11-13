@@ -105,15 +105,18 @@ crates/dayu-serve/src/
 
 ---
 
-### S1 · 拆模块（路由与响应体一字不改）
+### S1 · 拆模块（路由与响应体一字不改）✅
 
-- [ ] `error.rs`：`ServeError`（`thiserror`）+ `IntoResponse`
-- [ ] `dto.rs`：`BallId ↔ "ball_{id}"`、`Content → string`、`MemoryOut`
-- [ ] `cli.rs`：`Args` + `Preset`
-- [ ] `preset.rs`：预设 → 实际参数
-- [ ] `server.rs`：组装 Router + `LISTENING` 输出
-- [ ] `api.rs` → `api/router.rs` + `api/mem.rs` + `api/graph.rs` + `api/admin.rs`（暂保留旧路径）
-- **验收**：S0 的 8 个测试全绿，接口行为不变
+- [x] `error.rs`：`ServeError`（`thiserror`）+ `IntoResponse` + 状态码映射单测
+- [x] `api/dto.rs`：`BallId ↔ "ball_{id}"`、`primary_content`（S3 才接入响应体）
+- [x] `cli.rs`：`Args` + `Preset` + `parse_link_weight`（含单测）
+- [x] `preset.rs`：预设 → 实际参数（含单测：eval/visual/覆盖/非法地址）
+- [x] `server.rs`：监听 + `LISTENING` 输出 + 优雅退出
+- [x] `api.rs` → 只做组装；`api/mem.rs`（store/store_batch/search）、`api/admin.rs`（health/reset）、`api/graph.rs`（空壳）
+- [x] `main.rs` 瘦身为 60 行薄壳
+- **验收**：21 单元 + 8 集成测试全绿；`--help` 输出正确；clippy 0 警告
+
+**注意**：`memory_id` 仍是纯数字，S3 才切 `ball_{id}`——S1 的目标是「搬家不改行为」。
 
 ---
 
@@ -220,3 +223,4 @@ crates/dayu-serve/src/
 | 日期 | 阶段 | 内容 |
 |:--|:--|:--|
 | 2026-11-13 | S0 | `lib.rs` + 8 个集成测试；修复空库检索 500 → 200 空列表 |
+| 2026-11-13 | S1 | 拆 `error`/`dto`/`cli`/`preset`/`server`/`api/*`；`main.rs` 60 行薄壳 |
