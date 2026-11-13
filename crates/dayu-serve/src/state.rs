@@ -82,6 +82,8 @@ pub struct Registry {
     clock: Arc<dyn dayu_domain::traits::Clock>,
     /// 假时钟的具体类型（`trait object` 无法 downcast，另存一份便于设置）
     mock_clock: Option<Arc<dayu_domain::traits::MockClock>>,
+    /// 进程启动时刻：`/admin/health` 用它报 uptime
+    started_at: std::time::Instant,
 }
 
 impl Registry {
@@ -128,6 +130,7 @@ impl Registry {
             last_request_at: AtomicI64::new(now_unix()),
             clock,
             mock_clock,
+            started_at: std::time::Instant::now(),
         })
     }
 
@@ -173,6 +176,11 @@ impl Registry {
             .read()
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// 进程已运行秒数
+    pub fn uptime_secs(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
     }
 
     pub fn dim(&self) -> usize {

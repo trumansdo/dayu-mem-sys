@@ -55,39 +55,73 @@ async fn call(router: axum::Router, method: &str, uri: &str, body: Option<Value>
 }
 
 // ============================================================
-// /health
+// /admin/health
 // ============================================================
 
 #[tokio::test]
-async fn health_returns_plain_ok() {
-    // 契约：harness 探测状态码即可，响应体是纯文本 `ok`，不是 JSON。
+async fn admin_health_returns_json() {
+    // JSON 而非纯文本：监控需要区分「进程活着」与「嵌入后端就绪」。
     let router = make_router();
-    let resp = router
-        .oneshot(
-            Request::builder()
-                .uri("/health")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), 1024)
-        .await
-        .unwrap();
-    assert_eq!(&body[..], b"ok");
+    let (status, body) = call(router, "GET", "/admin/health", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], json!("ok"));
+    assert_eq!(body["dim"], json!(DIM), "dim 应等于后端实际维度");
+    assert!(body["version"].as_str().is_some(), "version 缺失");
+    assert!(body["uptime_secs"].as_u64().is_some(), "uptime_secs 缺失");
 }
 
 // ============================================================
-// /reset
+// /admin/reset
 // ============================================================
 
 #[tokio::test]
-async fn reset_returns_ok() {
+async fn admin_reset_returns_ok() {
     let router = make_router();
-    let (status, body) = call(router, "POST", "/reset", Some(json!({}))).await;
+    let (status, body) = call(router, "POST", "/admin/reset", Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], json!(true));
+}
+
+// ============================================================
+// /admin/stats
+// ============================================================
+
+#[tokio::test]
+async fn admin_stats_reports_counts() {
+    let router = make_router();
+    let turns: Vec<Value> = (0..3)
+        .map(|i| turn("s1", i, &format!("第 {i} 条")))
+        .collect();
+    call(
+        router.clone(),
+        "POST",
+        "/store_batch",
+        Some(json!({ "turns": turns })),
+    )
+    .await;
+
+    let (status, body) = call(router, "GET", "/admin/stats", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ball_total"], json!(3));
+    assert_eq!(body["ball_active"], json!(3));
+    assert_eq!(body["ball_archived"], json!(0));
+    // 同 session 三回合 → 两条管道
+    assert_eq!(body["pipe_count"], json!(2));
+    assert!(body["graph_version"].as_u64().unwrap() > 0, "图版本应递增");
+}
+
+// ============================================================
+// /admin/sweep
+// ============================================================
+
+#[tokio::test]
+async fn admin_sweep_runs_and_reports() {
+    let router = make_router();
+    let (status, body) = call(router, "POST", "/admin/sweep", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "sweep 失败：{body}");
+    for k in ["merged", "split", "pipes_added", "archived", "errors"] {
+        assert!(body[k].as_u64().is_some(), "{k} 缺失");
+    }
 }
 
 // ============================================================

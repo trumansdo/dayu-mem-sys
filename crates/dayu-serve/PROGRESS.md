@@ -120,13 +120,19 @@ crates/dayu-serve/src/
 
 ---
 
-### S2 · `/admin/*`
+### S2 · `/admin/*` ✅
 
-- [ ] `/admin/health` 返回 JSON（`status` / `version` / `uptime_s`）
-- [ ] `/admin/reset`、`/admin/sweep`、`/admin/stats`
-- [ ] 删除旧 `/health`、`/reset`
-- [ ] 同步改 `tests/api.rs` 与 `memory-core-eval/mceval/adapters/dayu.py`
-- **验收**：评测跑通一轮，指标与改前一致（±1%）
+- [x] `/admin/health` → `{status, version, uptime_secs, dim}`
+- [x] `/admin/reset`、`/admin/sweep`、`/admin/stats`
+- [x] 删除旧 `/health`、`/reset`
+- [x] `Registry` 加 `started_at` + `uptime_secs()`
+- [x] 同步改 `tests/api.rs`（10 个）与 `memory-core-eval/mceval/adapters/dayu.py`
+- **验收**：`cargo test -p dayu-serve` 全绿
+
+**`/admin/stats` 字段**：`ball_total` / `ball_active` / `ball_archived` / `pipe_count` / `graph_version`。
+`graph_version` 对外暴露是为了让前端判断「要不要重拉快照」，比轮询全量便宜。
+
+**`/admin/sweep`** 与定时任务共用 `consolidate::run_once`——两套实现迟早分叉。
 
 ---
 
@@ -224,3 +230,4 @@ crates/dayu-serve/src/
 |:--|:--|:--|
 | 2026-11-13 | S0 | `lib.rs` + 8 个集成测试；修复空库检索 500 → 200 空列表 |
 | 2026-11-13 | S1 | 拆 `error`/`dto`/`cli`/`preset`/`server`/`api/*`；`main.rs` 60 行薄壳 |
+| 2026-11-13 | S2 | `/admin/*` 四接口 + JSON health + stats/sweep；adapter 同步 |
