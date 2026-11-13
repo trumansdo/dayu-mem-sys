@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>大禹记忆网络</title>
+    <link rel="stylesheet" href="/styles-658880111e78da17.css" integrity="sha384-/Q9sMeAVR4lTX2sXp6/wMeQcz/c+NveVDcVHbNtQMh2CK1zJ7ay2eGohryf1sO/W"/>
+    
+<script type="module">
+import init, * as bindings from '/dayu-web-c0128257d30018cc.js';
+const wasm = await init({ module_or_path: '/dayu-web-d96f65ae48de8c7b_bg.wasm' });
+
+
+window.wasmBindings = bindings;
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+<link rel="modulepreload" href="/dayu-web-c0128257d30018cc.js" crossorigin="anonymous" integrity="sha384-/T3QOenphbgdA1Mn8lzoUWHal6ejoykcHHqArORcKKcjL3EVI2kpa8VDPbx96bF+"><link rel="preload" href="/dayu-web-d96f65ae48de8c7b_bg.wasm" crossorigin="anonymous" integrity="sha384-P0VUtXBMuOZLevoxvSOekD6GNwuFVtp0js8qI7ADHdck692UYjgB2tcfVcc7e4FB" as="fetch" type="application/wasm"></head>
+<body>
+    <div id="app"></div>
+</body>
+</html>

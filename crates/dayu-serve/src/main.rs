@@ -3,6 +3,7 @@
 //! 本文件只做三件事：解析参数 → 装配依赖 → 交给 `server::run`。
 //! 业务逻辑都在库（`lib.rs` 导出的模块）里，以便集成测试直接构造 `Router`。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -46,5 +47,7 @@ async fn main() -> anyhow::Result<()> {
     // 离线巩固的定时调度（`consolidation.enabled = false` 时直接返回 None）
     let _consolidator = consolidate::spawn(Arc::clone(&reg));
 
-    server::run(reg, resolved.listen).await
+    // 前端资源目录：预设开启前端时挂 `web/dist`
+    let frontend = resolved.frontend.then(|| PathBuf::from("web/dist"));
+    server::run(reg, resolved.listen, frontend).await
 }

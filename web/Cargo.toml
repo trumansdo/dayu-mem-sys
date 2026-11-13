@@ -1,0 +1,33 @@
+[package]
+name = "dayu-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立 workspace：这个 crate 只编译到 wasm32，加进主 workspace 会让
+# `cargo build --workspace` 尝试用 host target 编译它而失败。
+[workspace]
+
+[dependencies]
+leptos = { version = "0.8", features = ["csr"] }
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlCanvasElement",
+    "Performance",
+] }
+gloo-net = { version = "0.6", features = ["http"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

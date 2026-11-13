@@ -28,7 +28,7 @@ fn make_router() -> axum::Router {
     // tempdir 在函数返回时被删；Registry 只需要目录存在即可建库，
     // 测试进程内文件句柄由 Registry 持有，删目录不影响已打开的库。
     let reg = Registry::new(config, backend, dir.path().to_path_buf(), Some(0.8)).expect("registry 构造失败");
-    api::router(Arc::new(reg))
+    api::router(Arc::new(reg), None)
 }
 
 async fn call(router: axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -529,4 +529,53 @@ async fn recent_activations_lists_newest_first() {
     assert_eq!(arr.len(), 2);
     assert_eq!(arr[0]["request_id"], r2["request_id"], "新的在前");
     assert_eq!(arr[1]["request_id"], r1["request_id"]);
+}
+
+// ============================================================
+// 前端静态资源
+// ============================================================
+
+#[tokio::test]
+async fn frontend_is_served_when_configured() {
+    // 建一个临时 dist，验证 SPA 回落：未命中的路径返回 index.html
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<html>dayu</html>").unwrap();
+
+    let config = Arc::new(dayu_domain::types::Config::default());
+    let backend = Arc::new(TestEmbeddingBackend::new(DIM));
+    let store = tempfile::tempdir().unwrap();
+    let reg = Registry::new(
+        config,
+        backend,
+        store.path().to_path_buf(),
+        Some(0.8),
+    )
+    .unwrap();
+    let router = api::router(Arc::new(reg), Some(dir.path().to_path_buf()));
+
+    // 根路径
+    let resp = router
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("dayu"));
+
+    // 未命中的前端路由回落到 index.html（不是 404）
+    let resp = router
+        .oneshot(
+            Request::builder()
+                .uri("/some/spa/route")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "SPA 路由应回落到 index.html");
+
+    // API 仍可用
+    let (status, _) = call(make_router(), "GET", "/admin/health", None).await;
+    assert_eq!(status, StatusCode::OK);
 }

@@ -1,0 +1,190 @@
+/* 深色底 + 高对比：球靠亮度表达"被点亮程度"，
+   浅色背景会把亮度差异压扁。 */
+:root {
+    --bg: #0a0c10;
+    --panel: rgba(18, 22, 30, 0.92);
+    --border: #232a36;
+    --text: #d8dee9;
+    --muted: #7b8798;
+    --accent: #4fa8ff;
+    --warn: #ffb454;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    overflow: hidden;
+}
+
+#app {
+    display: flex;
+    height: 100vh;
+}
+
+/* 画布区 */
+#stage {
+    flex: 1;
+    position: relative;
+    min-width: 0;
+}
+
+#stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* 侧栏 */
+#panel {
+    width: 320px;
+    flex: none;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.panel-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.panel-header h1 {
+    font-size: 14px;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.panel-header .version {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.panel-body {
+    padding: 12px 14px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.section {
+    margin-bottom: 18px;
+}
+
+.section-title {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 8px;
+}
+
+.kv {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 0;
+}
+
+.kv .k {
+    color: var(--muted);
+}
+
+.kv .v {
+    font-variant-numeric: tabular-nums;
+}
+
+.stat-big {
+    font-size: 22px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+.status-dot.ok {
+    background: #4ade80;
+    box-shadow: 0 0 6px #4ade80;
+}
+
+.status-dot.err {
+    background: #f87171;
+    box-shadow: 0 0 6px #f87171;
+}
+
+.status-dot.wait {
+    background: var(--warn);
+    box-shadow: 0 0 6px var(--warn);
+}
+
+.trace-item {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    transition: border-color 0.15s;
+}
+
+.trace-item:hover {
+    border-color: var(--accent);
+}
+
+.trace-item .q {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.trace-item .meta {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 2px;
+}
+
+.btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.empty {
+    color: var(--muted);
+    font-style: italic;
+    padding: 8px 0;
+}
+
+.loading {
+    color: var(--warn);
+}

@@ -190,12 +190,24 @@ crates/dayu-serve/src/
 
 ---
 
-### S6 · 前端骨架
+### S6 · 前端骨架 ✅
 
-- [ ] `web/`：Leptos 0.8 **CSR** + `trunk`
-- [ ] `tower-http/serve-dir` 挂 `dist/`
-- [ ] 最小页面：fetch snapshot + 显示球数
-- **验收**：`trunk build` 产出 `dist/`，浏览器能打开
+- [x] `web/`：Leptos 0.8.23 **CSR**，独立 workspace（不进主 workspace）
+- [x] `web/src/api.rs`：`/admin/health`、`/graph/snapshot`、`/graph/activation?n=` 的 DTO 与请求封装
+- [x] `web/src/app.rs`：连接状态、图规模、最近流动列表、刷新按钮
+- [x] `tower-http/serve-dir` + SPA 回落（`ServeFile::index.html`）
+- [x] `preset::Visual` 自动挂 `web/dist`，`Eval`/`Serve` 不挂
+- **验收**：`trunk build` 产出 `dist/`（3.7MB wasm）；21 集成测试全绿（含 SPA 回落）
+
+**环境坑（已解决）**：
+
+| 问题 | 原因 | 解法 |
+|:--|:--|:--|
+| `cargo install trunk` 失败 | trunk 0.22.1 要 rustc ≥ 1.96.1，本机 1.94.1 | 用预编译二进制 |
+| wasm-bindgen 下载超时 | GitHub 直连不通 | 走 `v4.gh-proxy.org` 代理 |
+| `failed to find __wbindgen_externref_table_dealloc` | Rust 1.94 的 wasm 链接器默认段回收，把该符号删了 | `web/.cargo/config.toml` 加 `-C link-arg=--no-gc-sections` |
+
+升级到 rustc ≥ 1.96 后可重新评估是否还需要 `--no-gc-sections`。
 
 ---
 
@@ -257,3 +269,4 @@ crates/dayu-serve/src/
 | 2026-11-13 | S3 | `/mem/*` 四接口 + `ball_{id}` + 嵌套响应；删除旧接口；adapter 同步 |
 | 2026-11-13 | S4 | 布局算法（投影+PCA+八叉树）+ LayoutCache + `/graph/snapshot` |
 | 2026-11-13 | S5 | `RecallOutput.lit_balls` + TraceStore + `/graph/activation` |
+| 2026-11-13 | S6 | Leptos CSR 前端骨架 + ServeDir + SPA 回落 |

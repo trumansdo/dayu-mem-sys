@@ -1,0 +1,11 @@
+# 这个 crate 只编译到 wasm32，RUSTFLAGS 不会污染主 workspace。
+#
+# `--no-gc-sections` 是必需的：Rust 1.94 的 wasm 链接器默认开启段回收，
+# 会把 `__wbindgen_externref_table_dealloc` 当成未引用符号删掉，
+# 而 wasm-bindgen CLI 0.2.130 启动时强制要求它存在，缺失就报
+# `failed to find the __wbindgen_externref_table_dealloc function`。
+# 关掉段回收后符号保留，CLI 正常处理。
+#
+# 升级到 rustc ≥ 1.96 后可重新评估是否还需要这一行。
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--no-gc-sections"]

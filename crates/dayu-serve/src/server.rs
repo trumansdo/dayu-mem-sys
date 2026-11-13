@@ -6,6 +6,7 @@
 
 use std::io::Write;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -14,7 +15,11 @@ use crate::api;
 use crate::state::Registry;
 
 /// 启动 HTTP 服务并阻塞直到收到中断信号
-pub async fn run(reg: Arc<Registry>, addr: SocketAddr) -> anyhow::Result<()> {
+pub async fn run(
+    reg: Arc<Registry>,
+    addr: SocketAddr,
+    frontend: Option<PathBuf>,
+) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("绑定 {addr} 失败"))?;
@@ -22,7 +27,10 @@ pub async fn run(reg: Arc<Registry>, addr: SocketAddr) -> anyhow::Result<()> {
 
     announce_ready(port)?;
 
-    axum::serve(listener, api::router(reg))
+    if let Some(dist) = &frontend {
+        tracing::info!("前端资源：{}", dist.display());
+    }
+    axum::serve(listener, api::router(reg, frontend))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("HTTP 服务异常退出")?;
