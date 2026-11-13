@@ -15,11 +15,12 @@ tokenizers = { workspace = true, optional = true }
 ndarray = { workspace = true, optional = true }
 reqwest = { version = "0.12", features = ["json"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
+tokio = { workspace = true, features = ["time"], optional = true }
 
 [features]
 default = []
 onnx = ["ort", "tokenizers", "ndarray"]
-http = ["reqwest", "serde"]
+http = ["reqwest", "serde", "tokio"]
 test-support = []
 
 [dev-dependencies]

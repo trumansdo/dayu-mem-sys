@@ -5,10 +5,25 @@
 //! 仅在 `http` feature 启用时编译。
 
 use async_trait::async_trait;
-use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::error::EmbeddingError;
+use dayu_domain::traits::EmbeddingBackend;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// 探测维度时的最大尝试次数
+///
+/// 本地推理服务（LM Studio / Ollama）首次调用会触发模型冷加载：模型没进显存
+/// 之前服务直接返回 400 `Failed to load model`，而不是排队等加载完。
+/// 重试是唯一能让服务自愈的办法——多等几秒，比启动失败让人去手动 curl 一次强。
+const PROBE_MAX_ATTEMPTS: u32 = 6;
+
+/// 探测重试间隔（固定）
+///
+/// 固定间隔而不是指数退避：冷加载耗时集中在 3~10 秒，指数退避前几次间隔太短
+/// （请求本身已经要几百毫秒），后期间隔太长（用户以为卡死）。
+/// 6 次 × 3 秒 ≈ 15 秒窗口，足够 0.6B 级嵌入模型完成加载。
+const PROBE_BACKOFF: Duration = Duration::from_secs(3);
 
 /// HTTP 嵌入后端
 ///
@@ -46,19 +61,21 @@ impl HttpBackend {
     ///
     /// 向服务发一次最小请求（单条短文本），用返回向量长度作为维度。
     /// 配置未指定 `embedding_dim` 时由 init 阶段调用。
+    ///
+    /// 失败会重试（见 `PROBE_MAX_ATTEMPTS`）：本地推理服务的模型是懒加载的，
+    /// 首次请求往往直接 400，重试几次等模型进显存即可成功。
     pub async fn probe_dimension(
         api_base: &str,
         api_key: &str,
         model: &str,
     ) -> Result<usize, EmbeddingError> {
         let probe = Self::new(api_base, api_key, model, 0);
-        let emb = probe.embed("维度探测").await?;
-        if emb.is_empty() {
-            return Err(EmbeddingError::InferenceFailed(
-                "probe 返回空向量，无法确定维度".into(),
-            ));
-        }
-        Ok(emb.len())
+        probe_with_retry(
+            || probe.embed("维度探测"),
+            PROBE_MAX_ATTEMPTS,
+            PROBE_BACKOFF,
+        )
+        .await
     }
 
     /// 执行 HTTP 嵌入请求
@@ -109,6 +126,145 @@ impl HttpBackend {
         }
 
         Ok(embeddings)
+    }
+}
+
+/// 带重试的探测循环
+///
+/// 与传输层解耦：`attempt` 只负责“发一次请求并返回向量”，重试策略在这里。
+/// 这样测试可以注入假请求（无需起 HTTP 服务），也不用把重试逻辑复制一遍。
+async fn probe_with_retry<F, Fut>(
+    mut attempt: F,
+    max_attempts: u32,
+    backoff: Duration,
+) -> Result<usize, EmbeddingError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<f32>, EmbeddingError>>,
+{
+    let mut last_err = EmbeddingError::InferenceFailed("probe 未执行".into());
+
+    for attempt_no in 1..=max_attempts {
+        match attempt().await {
+            Ok(emb) if !emb.is_empty() => {
+                if attempt_no > 1 {
+                    tracing::info!(attempt = attempt_no, dim = emb.len(), "嵌入维度探测成功");
+                }
+                return Ok(emb.len());
+            }
+            Ok(_) => {
+                last_err =
+                    EmbeddingError::InferenceFailed("probe 返回空向量，无法确定维度".into());
+            }
+            Err(e) => last_err = e,
+        }
+
+        if attempt_no < max_attempts {
+            tracing::warn!(
+                attempt = attempt_no,
+                max = max_attempts,
+                wait_ms = backoff.as_millis() as u64,
+                error = %last_err,
+                "嵌入维度探测失败，可能是模型冷加载中，稍后重试"
+            );
+            tokio::time::sleep(backoff).await;
+        }
+    }
+
+    Err(EmbeddingError::InferenceFailed(format!(
+        "探测 {max_attempts} 次仍失败（最后一次：{last_err}）"
+    )))
+}
+
+#[cfg(test)]
+mod probe_retry_tests {
+    use super::*;
+
+    fn vec_of_dim(dim: usize) -> Vec<f32> {
+        vec![0.0; dim]
+    }
+
+    #[tokio::test]
+    async fn succeeds_first_try_without_retry() {
+        let mut calls = 0;
+        let dim = probe_with_retry(
+            || {
+                calls += 1;
+                async { Ok(vec_of_dim(1024)) }
+            },
+            6,
+            Duration::from_millis(1),
+        )
+        .await
+        .expect("首次成功");
+        assert_eq!(dim, 1024);
+        assert_eq!(calls, 1, "首次成功不应重试");
+    }
+
+    #[tokio::test]
+    async fn retries_until_model_becomes_ready() {
+        let mut calls = 0;
+        let dim = probe_with_retry(
+            || {
+                calls += 1;
+                let n = calls;
+                async move {
+                    // 模拟 LM Studio 冷加载：前 3 次 400
+                    if n <= 3 {
+                        Err(EmbeddingError::InferenceFailed(
+                            "http 400: Failed to load model".into(),
+                        ))
+                    } else {
+                        Ok(vec_of_dim(1024))
+                    }
+                }
+            },
+            6,
+            Duration::from_millis(1),
+        )
+        .await
+        .expect("第 4 次应成功");
+        assert_eq!(dim, 1024);
+        assert_eq!(calls, 4);
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_max_attempts() {
+        let mut calls = 0;
+        let err = probe_with_retry(
+            || {
+                calls += 1;
+                async {
+                    Err::<Vec<f32>, _>(EmbeddingError::InferenceFailed(
+                        "http 400: Failed to load model".into(),
+                    ))
+                }
+            },
+            4,
+            Duration::from_millis(1),
+        )
+        .await
+        .expect_err("应当耗尽重试");
+        assert_eq!(calls, 4, "应当正好尝试 max_attempts 次");
+        let msg = err.to_string();
+        assert!(msg.contains("探测 4 次仍失败"), "错误信息应带次数：{msg}");
+    }
+
+    #[tokio::test]
+    async fn empty_vector_is_treated_as_failure() {
+        let mut calls = 0;
+        let err = probe_with_retry(
+            || {
+                calls += 1;
+                async { Ok(Vec::<f32>::new()) }
+            },
+            3,
+            Duration::from_millis(1),
+        )
+        .await
+        .expect_err("空向量不能当成功");
+        assert_eq!(calls, 3);
+        assert!(err.to_string().contains("空向量"));
     }
 }
 

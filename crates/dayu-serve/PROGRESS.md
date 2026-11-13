@@ -337,17 +337,42 @@ n=20 与 n=100 的 R@5/R@10 差异**不是回归**：n=20 的 stratified 抽样
 旧二进制直接 404。所以一致性证据只来自 n=20（新旧同参数、逐项相同），
 n=100 仅证明大样本可跑通。
 
-注：`test/memory-eval/run-eval.cjs` 与 `README.md` 在本机被一条 Deny ACL 锁住
+注：`test/memory-eval/run-eval.cjs` 与 `README.md` 曾在本机被一条 Deny ACL 锁住
 （`Authenticated Users` 被拒 `ReadData/ExecuteFile`，连 `SYSTEM`/`Administrators`
-的 `ExecuteFile` 也被拒），非管理员无法读取、修改或删除。本次验收从
-`git show HEAD:./test/memory-eval/run-eval.cjs` 导出到 `test/out/` 运行——
-两者 `require('../lib/*.cjs')` 相对路径等价，`paths.TEST_DIR` 由
-`test/lib/paths.cjs` 自身位置推导，与脚本位置无关，故结果不受影响。
-根治需管理员执行 `icacls test\memory-eval\run-eval.cjs /remove:d /reset`。
+的 `ExecuteFile` 也被拒）。已用管理员终端 `icacls <file> /reset` 重置为继承权限，
+现在可直接运行 `node test/memory-eval/run-eval.cjs`。
 
 ---
 
-## 四、变更日志
+## 四、嵌入后端冷加载重试
+
+本地推理服务（LM Studio / Ollama）的模型是懒加载的：模型没进显存之前，
+`/v1/embeddings` 直接返回 `400 Failed to load model`，而不是排队等加载完。
+
+后果是 `dayu-serve` 启动时的维度探测一次失败就整个起不来：
+
+```
+Error: 加载嵌入后端失败
+Caused by: 配置：HTTP 嵌入维度探测失败: 推理失败：http 400 Bad Request:
+           {"error":"Failed to load model ..."}
+```
+
+修法（`crates/dayu-embedding/src/http.rs`）：
+
+- 新增 `probe_with_retry`：探测失败重试，6 次 × 3 秒 ≈ 15 秒窗口。
+- 重试用**固定间隔**而非指数退避：冷加载耗时集中在 3–10 秒，指数退避前几次
+  间隔太短（单次请求已要几百毫秒）、后期间隔太长（用户以为卡死）。
+- 重试逻辑与传输层解耦（闭包注入），因此可以不起 HTTP 服务直接单测。
+- 空向量同样视为失败并重试——空向量与「模型没加载好」是同一类故障。
+
+只对探测重试，不对每次 `embed` 重试：探测成功即意味着模型已进显存，
+后续请求走热路径；给每条 embed 都加重试只会把真实故障拖成超时。
+
+4 个单测覆盖：首次成功不重试、前 3 次失败第 4 次成功、耗尽重试、空向量失败。
+
+---
+
+## 五、变更日志
 
 | 日期 | 阶段 | 内容 |
 |:--|:--|:--|
@@ -365,3 +390,4 @@ n=100 仅证明大样本可跑通。
 | 2026-11-13 | 验收 | 415 测试全绿、clippy 0 警告、5000 球布局 0.77s、`types/mod.rs` → `types.rs` |
 | 2026-11-13 | 验收 | mceval 一致性：同参数两次 R@1/5/10 完全一致（40/80/90），重构零行为变化 |
 | 2026-11-14 | 验收 | LoCoMo n=100 跑通：R@1 42.0% / R@5 64.0% / R@10 78.0%（1163s）|
+| 2026-11-14 | 修复 | 嵌入维度探测加重试（6×3s），治本地推理服务模型冷加载导致的启动失败 |
