@@ -33,6 +33,9 @@ tower-http = { version = "0.6", features = ["fs"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 futures-core = "0.3"
 clap = { version = "4", features = ["derive"] }
+# 仅 `embedded-frontend` 时编译：把 web/dist 嵌进二进制
+rust-embed = { version = "8", optional = true }
+mime_guess = { version = "2", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
@@ -47,3 +50,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sig
 default = ["http"]
 http = ["dayu-core/http"]
 onnx = ["dayu-core/onnx"]
+# 单文件嵌入：开后在编译期把 web/dist 塞进二进制（需先 trunk build）
+embedded-frontend = ["dep:rust-embed", "dep:mime_guess"]
+# 确定性嵌入后端（无需模型文件）；只给本地调试/冒烟用，不进默认特性
+test-support = ["dayu-core/test-support"]

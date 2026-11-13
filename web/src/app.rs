@@ -26,6 +26,18 @@ pub fn App() -> impl IntoView {
     let (query, set_query) = signal(String::new());
     let (recall, set_recall) = signal(Option::<api::RecallResp>::None);
     let (recalling, set_recalling) = signal(false);
+    let (detail, set_detail) = signal(Option::<api::BallDetail>::None);
+
+    // 图上点球 → 拉详情
+    let on_pick = Callback::new(move |id: String| {
+        scene::highlight(&[id.clone()], 0.0);
+        leptos::task::spawn_local(async move {
+            match api::ball_detail(&id).await {
+                Ok(d) => set_detail.set(Some(d)),
+                Err(e) => leptos::logging::error!("拉球详情失败：{e}"),
+            }
+        });
+    });
 
     // 召回动作要同时被输入框回车和按钮点击复用。
     // 存进 `StoredValue` 而不是裸闭包：闭包捕获了多个 signal，裸闭包不满足 Copy，
@@ -118,7 +130,7 @@ pub fn App() -> impl IntoView {
                         </div>
                     </div>
                 }.into_any(),
-                Load::Ready(s) => view! { <Stage snapshot=s /> }.into_any(),
+                Load::Ready(s) => view! { <Stage snapshot=s on_pick=on_pick /> }.into_any(),
             }}
         </div>
 
@@ -184,6 +196,65 @@ pub fn App() -> impl IntoView {
                             }.into_any()
                         }
                         _ => view! { <div class="empty">"暂无数据"</div> }.into_any(),
+                    }}
+                </Section>
+
+                <Section title="选中的球">
+                    {move || match detail.get() {
+                        None => view! {
+                            <div class="empty">"点图上的球看详情"</div>
+                        }.into_any(),
+                        Some(d) => {
+                            let head = format!(
+                                "{} / 强度 {:.2} / 点亮 {} 次",
+                                d.status, d.size_effective, d.lit_count
+                            );
+                            let body = if d.contents.len() > 1 {
+                                d.contents.join(" ⏎ ")
+                            } else {
+                                d.content.clone()
+                            };
+                            let nums = format!(
+                                "存储 {:.3} / 上限 {:.1} / 稳定度 {:.0}天",
+                                d.size, d.size_ceiling, d.stability_days
+                            );
+                            let times = format!(
+                                "建于 {} / 末次注水 {}",
+                                &d.created_at[..10.min(d.created_at.len())],
+                                &d.last_watered[..10.min(d.last_watered.len())],
+                            );
+                            let pipes = d.pipes.clone();
+                            let pipe_count = pipes.len();
+                            let shown: Vec<_> = pipes.into_iter().take(8).collect();
+                            view! {
+                                <div class="recall-head">{head}</div>
+                                <div class="ball-content">{body}</div>
+                                <div class="meta">{nums}</div>
+                                <div class="meta">{times}</div>
+                                {d.domain.clone().map(|dm| view! {
+                                    <div class="meta">{format!("领域：{dm}")}</div>
+                                })}
+                                <div class="recall-head">
+                                    {format!("关联 {pipe_count} 条（显示最强 {} 条）", shown.len())}
+                                </div>
+                                <For
+                                    each=move || shown.clone()
+                                    key=|p| p.peer.clone()
+                                    children=move |p| {
+                                        let peer = p.peer.clone();
+                                        let label = format!("w {:.3}  {}", p.w, p.peer_preview);
+                                        view! {
+                                            <div
+                                                class="memory-item compact"
+                                                on:click=move |_| scene::highlight(&[peer.clone()], 0.0)
+                                            >
+                                                <div class="text">{label}</div>
+                                            </div>
+                                        }
+                                    }
+                                />
+                            }.into_any()
+                        }
                     }}
                 </Section>
 
@@ -311,7 +382,7 @@ fn Section(title: &'static str, children: Children) -> impl IntoView {
 /// 初始化放在 `Effect` 里而不是 `on_mount`：数据可能在画布挂载前就到了，
 /// `Effect` 会在两者都就绪后重跑一次。
 #[component]
-fn Stage(snapshot: api::Snapshot) -> impl IntoView {
+fn Stage(snapshot: api::Snapshot, on_pick: Callback<String>) -> impl IntoView {
     let canvas_ref = NodeRef::<html::Canvas>::new();
     let initialized = StoredValue::new(false);
 
@@ -324,6 +395,8 @@ fn Stage(snapshot: api::Snapshot) -> impl IntoView {
             return;
         }
         scene::init(&canvas);
+        // 拾取回调跟着场景初始化一起注册，只注一次
+        scene::set_pick_callback(move |id| on_pick.run(id));
         initialized.set_value(true);
     });
 

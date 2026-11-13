@@ -4,12 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>大禹记忆网络</title>
-    <link data-trunk rel="css" href="styles.css" />
-    <!-- Three.js 本体：本地复制，不走 CDN——离线环境也要能打开 -->
-    <link data-trunk rel="copy-file" href="node_modules/three/build/three.module.js" />
-    <!-- 注：`js/scene.js` 不需要显式复制——wasm-bindgen 的 `module = "/js/scene.js"`
-         会自动把它作为 snippet 拷进 `snippets/<crate>-<hash>/js/`。 -->
-    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module">
+        // 不用打包器：`wasm-bindgen --target web` 的输出本身就是 ESM，
+        // 浏览器直接 import 即可。少一层工具链就少一处版本冲突。
+        import init from './dayu-web.js';
+        init().catch((e) => {
+            document.body.innerHTML =
+                '<pre style="color:#f66;padding:20px">wasm 初始化失败：' + e + '</pre>';
+        });
+    </script>
 </head>
 <body>
     <div id="app"></div>

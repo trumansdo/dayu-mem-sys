@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use tower_http::services::{ServeDir, ServeFile};
 
 use crate::state::Registry;
 
@@ -34,11 +33,22 @@ pub fn router(reg: Arc<Registry>, frontend: Option<PathBuf>) -> Router {
 
     match frontend {
         Some(dist) => {
-            let index = dist.join("index.html");
-            // SPA 回落：`/graph/xxx` 这类前端路由没有对应文件，
-            // 必须返回 index.html 让前端接管，而不是 404。
-            let serve = ServeDir::new(&dist).fallback(ServeFile::new(index));
-            api.fallback_service(serve)
+            // 嵌入模式下 `dist` 只是一个「要不要挂前端」的开关，
+            // 真正的文件已经在编译期进了二进制。
+            #[cfg(feature = "embedded-frontend")]
+            {
+                let _ = dist;
+                api.fallback(crate::embedded::serve)
+            }
+            #[cfg(not(feature = "embedded-frontend"))]
+            {
+                use tower_http::services::{ServeDir, ServeFile};
+                let index = dist.join("index.html");
+                // SPA 回落：`/graph/xxx` 这类前端路由没有对应文件，
+                // 必须返回 index.html 让前端接管，而不是 404。
+                let serve = ServeDir::new(&dist).fallback(ServeFile::new(index));
+                api.fallback_service(serve)
+            }
         }
         None => api,
     }

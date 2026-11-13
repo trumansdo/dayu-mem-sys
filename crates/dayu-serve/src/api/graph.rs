@@ -26,6 +26,7 @@ use crate::state::Registry;
 pub fn routes() -> Router<Arc<Registry>> {
     Router::new()
         .route("/graph/snapshot", get(snapshot))
+        .route("/graph/ball/{id}", get(ball_detail))
         .route("/graph/layout/status", get(layout_status))
         .route("/graph/activation/{request_id}", get(activation))
         .route("/graph/activation", get(recent_activations))
@@ -167,6 +168,111 @@ async fn snapshot(
         balls: nodes,
         pipes: edges,
         aggregates,
+    }))
+}
+
+#[derive(Serialize)]
+struct PipeRef {
+    /// 对端球 id
+    peer: String,
+    /// 对端内容摘要（前 40 字）
+    peer_preview: String,
+    w: f64,
+}
+
+#[derive(Serialize)]
+struct BallDetailResp {
+    id: String,
+    /// 主内容（`content_list` 首条）
+    content: String,
+    /// 全部内容条目（合并后的球会有多条）
+    contents: Vec<String>,
+    size: f64,
+    size_ceiling: f64,
+    size_effective: f64,
+    stability_days: f64,
+    lit_count: u64,
+    status: &'static str,
+    domain: Option<String>,
+    created_at: String,
+    last_watered: String,
+    /// 关联管道，按粗细降序
+    pipes: Vec<PipeRef>,
+}
+
+/// 单球详情
+///
+/// 点击拾取用。管道按粗细降序——一个球可能有几百条边，
+/// 前端只展示前几条最强的关联，弱关联没信息量。
+async fn ball_detail(
+    State(reg): State<Arc<Registry>>,
+    Path(raw_id): Path<String>,
+    Query(q): Query<StatsQuery>,
+) -> ServeResult<Json<BallDetailResp>> {
+    reg.touch();
+    let id = dto::decode_ball_id(&raw_id)
+        .ok_or_else(|| ServeError::ProfileNotFound(format!("非法球 id：{raw_id}")))?;
+    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+
+    let ball = st
+        .core
+        .get_ball(&st.storage, id)
+        .await
+        .map_err(ServeError::internal)?
+        .ok_or_else(|| ServeError::ProfileNotFound(format!("球不存在：{raw_id}")))?;
+
+    let pipes = st
+        .core
+        .list_pipes(&st.storage)
+        .await
+        .map_err(ServeError::internal)?;
+
+    // 对端摘要需要内容，而 `list_pipes` 只给 id。一次性取全部球建索引，
+    // 比每条边单独 `get_ball` 少几百次往返。
+    let all = st
+        .core
+        .list_balls(&st.storage, None)
+        .await
+        .map_err(ServeError::internal)?;
+    let preview = |bid: BallId| -> String {
+        all.iter()
+            .find(|b| b.id == bid)
+            .map(|b| dto::primary_content(&b.content_list))
+            .unwrap_or_default()
+    };
+
+    let mut refs: Vec<PipeRef> = pipes
+        .iter()
+        .filter(|p| p.a == id || p.b == id)
+        .map(|p| {
+            let peer = if p.a == id { p.b } else { p.a };
+            let text = preview(peer);
+            PipeRef {
+                peer: dto::encode_ball_id(peer),
+                peer_preview: text.chars().take(40).collect(),
+                w: p.pipe_base_thickness,
+            }
+        })
+        .collect();
+    refs.sort_by(|x, y| y.w.total_cmp(&x.w));
+
+    let now = chrono::Utc::now();
+    let decay_days = st.core.config().ball_stability_decay_days;
+
+    Ok(Json(BallDetailResp {
+        id: dto::encode_ball_id(ball.id),
+        content: dto::primary_content(&ball.content_list),
+        contents: ball.content_list.iter().map(|c| c.text.clone()).collect(),
+        size: ball.ball_stored_size,
+        size_ceiling: ball.ball_size_ceiling,
+        size_effective: ball.size_effective(now, decay_days),
+        stability_days: ball.ball_stability,
+        lit_count: ball.lit_count,
+        status: ball_status_str(ball.status),
+        domain: ball.domain.clone(),
+        created_at: ball.created_at.to_rfc3339(),
+        last_watered: ball.last_watered.to_rfc3339(),
+        pipes: refs,
     }))
 }
 

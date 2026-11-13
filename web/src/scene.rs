@@ -8,7 +8,6 @@
 
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
-
 /// 传给 JS 的球数据
 #[derive(Serialize)]
 pub struct BallIn {
@@ -49,6 +48,9 @@ extern "C" {
 
     #[wasm_bindgen(js_name = clearHighlight)]
     fn clear_highlight();
+
+    #[wasm_bindgen(js_name = onPick)]
+    fn on_pick(cb: &js_sys::Function);
 }
 
 /// 初始化场景
@@ -106,4 +108,16 @@ pub fn highlight(ids: &[String], duration_ms: f64) {
 #[allow(dead_code)]
 pub fn clear() {
     clear_highlight();
+}
+
+/// 注册点击拾取回调
+///
+/// 回调是 `Fn(String)` 而不是把整张图传回 Rust：点击只需要一个 id，
+/// 详情从 `/api/balls/{id}` 拉，避免在 JS 与 wasm 之间来回序列化大对象。
+pub fn set_pick_callback(cb: impl Fn(String) + 'static) {
+    let closure = Closure::<dyn Fn(String)>::new(cb);
+    on_pick(closure.as_ref().unchecked_ref());
+    // 回调存活到页面卸载：场景本身也是单例，泄漏一个有界闭包可以接受。
+    // 若将来要支持注销，把 closure 存进 `thread_local` 并在那里 `drop`。
+    closure.forget();
 }

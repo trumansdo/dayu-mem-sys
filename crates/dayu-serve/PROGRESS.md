@@ -229,27 +229,60 @@ crates/dayu-serve/src/
 
 ### S8 · SSE 实时流动
 
-- [ ] `tokio::sync::broadcast` + `axum::response::sse`
-- [ ] 前端 100ms 缓冲合并
+- [x] `tokio::sync::broadcast` + `axum::response::sse`
+- [x] 前端 100ms 缓冲合并
 - **验收**：流动过程实时可见
+
+实测：`/api/graph/events` 长连接保持；事件名 `flow` / `graph_changed` 分流。
+前端用 100ms 定时器把同一批事件合成一次渲染，避免每帧 `setGraph` 重建 `InstancedMesh`。
 
 ---
 
 ### S9 · 单文件嵌入
 
-- [ ] `rust-embed` 嵌入 `dist/`（含 Three.js 本地化，不走 CDN）
-- [ ] `embedded-frontend` feature（默认关）
-- [ ] `--no-frontend` 可关
+- [x] `rust-embed` 嵌入 `dist/`（含 Three.js 本地化，不走 CDN）
+- [x] `embedded-frontend` feature（默认关）
+- [x] `--no-frontend` 可关
 - **验收**：单 exe 离线可用，体积 < 20MB
+
+实测（`cargo build -p dayu-serve --release`）：
+
+| 构建 | 体积 |
+|:--|:--|
+| 无嵌入 | 12,055,040 |
+| 有嵌入 | 17,206,784 |
+| 增量 | 5,151,744（原始 `dist/` 5,352,613，brotli 压缩后 96%）|
+
+单 exe 17.2MB < 20MB，达标。实测 `--preset visual` 启动后，
+`/`、`/three.module.js`、`/dayu-web-*.wasm`、`/snippets/*/js/scene.js`、
+`/styles-*.css` 全部 200 且字节数与磁盘文件完全一致。
+
+注：`folder = "../../web/dist"` 的基准是 crate 根（`crates/dayu-serve/`），
+不是进程工作目录——`cargo` 在哪儿调用都解析到同一处。
+
+`dist/` 没构建时嵌入的是空目录，`serve` 返回 503 并提示怎么构建，
+而不是 404 让人以为是路径写错。
 
 ---
 
 ### S10 · 交互
 
-- [ ] `Raycaster` 点击拾取
-- [ ] 信息面板（内容、大小、状态、来源）
-- [ ] activation 调试视图（高亮路径）
+- [x] `Raycaster` 点击拾取
+- [x] 信息面板（内容、大小、状态、来源）
+- [x] activation 调试视图（高亮路径）——召回结果点击即高亮对应球
 - **验收**：点球显示详情与流动路径
+
+后端 `/api/graph/ball/{id}`：一次返回内容全条目、`size` / `size_effective` /
+`ball_size_ceiling` / `ball_stability` / `lit_count` / 时间戳，以及按 `w` 降序的
+关联管道（含对端内容摘要）。前端点球 → 高亮 → 拉详情 → 侧栏渲染，
+关联列表点对端即跳过去。
+
+**为什么后端算 `size_effective`**：时间衰减要用 `now`，前端时钟可能不准，
+且衰减公式在后端只有一份实现，避免两边算出不同数值。
+
+**构建链变更**：本机没装 `trunk`，改为 `web/build.sh`（`cargo build --target
+wasm32-unknown-unknown` + `wasm-bindgen --target web`），`index.html` 变成普通
+HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 
 ---
 
@@ -279,3 +312,6 @@ crates/dayu-serve/src/
 | 2026-11-13 | S5 | `RecallOutput.lit_balls` + TraceStore + `/graph/activation` |
 | 2026-11-13 | S6 | Leptos CSR 前端骨架 + ServeDir + SPA 回落 |
 | 2026-11-13 | S7 | Three.js InstancedMesh 渲染 + 轨道控制 + wasm 绑定 |
+| 2026-11-13 | S8 | `broadcast` + SSE `/graph/events`；前端 100ms 合帧 |
+| 2026-11-13 | S9 | `rust-embed` 嵌入 dist + `embedded-frontend` feature；单 exe 17.2MB |
+| 2026-11-13 | S10 | Raycaster 拾取 + `/graph/ball/{id}` 详情 + 侧栏面板；构建改手工 wasm-bindgen |

@@ -25,6 +25,14 @@ let lastBalls = [];
 /** @type {number | null} */
 let rafId = null;
 
+// 拾取：实例索引 → 球 id 的映射，以及外部回调
+/** @type {string[]} */
+let ballIds = [];
+/** @type {((id: string) => void) | null} */
+let pickCallback = null;
+/** @type {{x:number, y:number}} */
+const downPos = { x: 0, y: 0 };
+
 // 相机轨道状态（自实现，避免多引一份 OrbitControls）
 const orbit = {
     theta: 0.6,
@@ -124,6 +132,10 @@ export function setGraph(balls, pipes) {
         ballMesh.instanceMatrix.needsUpdate = true;
         if (ballMesh.instanceColor) ballMesh.instanceColor.needsUpdate = true;
         scene.add(ballMesh);
+        // 实例索引与 balls 下标一一对应，拾取时靠它反查
+        ballIds = balls.map((b) => b.id);
+    } else {
+        ballIds = [];
     }
 
     // --- 管道 ---
@@ -243,6 +255,14 @@ export function disposeScene() {
 }
 
 /**
+ * 注册点击拾取回调。传 `null` 取消。
+ * @param {((id: string) => void) | null} cb
+ */
+export function onPick(cb) {
+    pickCallback = cb;
+}
+
+/**
  * 画布尺寸变化时调用。
  * @param {HTMLCanvasElement} canvas
  */
@@ -275,6 +295,8 @@ function bindInteraction(canvas) {
         orbit.dragging = true;
         orbit.lastX = e.clientX;
         orbit.lastY = e.clientY;
+        downPos.x = e.clientX;
+        downPos.y = e.clientY;
         canvas.setPointerCapture(e.pointerId);
     });
 
@@ -293,6 +315,11 @@ function bindInteraction(canvas) {
     canvas.addEventListener('pointerup', (e) => {
         orbit.dragging = false;
         canvas.releasePointerCapture(e.pointerId);
+        // 位移小于阈值视为点击而非拖拽：拖拽旋转时不该触发选中
+        const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+        if (moved < 4) {
+            pickAt(canvas, e.clientX, e.clientY);
+        }
     });
 
     canvas.addEventListener(
@@ -304,4 +331,32 @@ function bindInteraction(canvas) {
         },
         { passive: false }
     );
+}
+
+/**
+ * 屏幕坐标 → 场景拾取
+ *
+ * `InstancedMesh` 的 `intersectObject` 只返回 `instanceId`，
+ * 靠 `ballIds` 反查真实 id。
+ */
+function pickAt(canvas, clientX, clientY) {
+    if (!ballMesh || !camera || !renderer) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+
+    const hits = ray.intersectObject(ballMesh, false);
+    if (hits.length === 0) return;
+
+    const idx = hits[0].instanceId;
+    if (idx == null) return;
+    const id = ballIds[idx];
+    if (id && pickCallback) {
+        pickCallback(id);
+    }
 }

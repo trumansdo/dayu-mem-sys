@@ -13,3 +13,7 @@ pub mod state;
 pub mod layout;
 pub mod trace;
 pub mod event;
+
+/// 单文件嵌入的前端资源（`embedded-frontend` feature 开启时才有）
+#[cfg(feature = "embedded-frontend")]
+pub mod embedded;

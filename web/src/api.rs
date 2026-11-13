@@ -208,6 +208,37 @@ pub async fn recent_activations(n: usize) -> Result<Vec<ActivationTrace>, ApiErr
     get_json(&format!("/graph/activation?n={n}")).await
 }
 
+/// 一条关联管道（球详情里用）
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct PipeRef {
+    pub peer: String,
+    pub peer_preview: String,
+    pub w: f64,
+}
+
+/// 单球详情
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct BallDetail {
+    pub id: String,
+    pub content: String,
+    pub contents: Vec<String>,
+    pub size: f64,
+    pub size_ceiling: f64,
+    pub size_effective: f64,
+    pub stability_days: f64,
+    pub lit_count: u64,
+    pub status: String,
+    pub domain: Option<String>,
+    pub created_at: String,
+    pub last_watered: String,
+    pub pipes: Vec<PipeRef>,
+}
+
+/// 拉单球详情（点击拾取用）
+pub async fn ball_detail(id: &str) -> Result<BallDetail, ApiError> {
+    get_json(&format!("/graph/ball/{id}")).await
+}
+
 /// 一次流动的摘要（SSE 推送）
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct FlowSummary {

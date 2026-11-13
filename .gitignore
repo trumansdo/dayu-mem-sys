@@ -69,3 +69,4 @@ web/dist/.trunk-lock
 
 # 临时提交信息文件
 /.commit-msg.txt
+.git_msg.tmp

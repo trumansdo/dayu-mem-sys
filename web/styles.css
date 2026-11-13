@@ -247,6 +247,32 @@ body {
     margin-top: 3px;
 }
 
+.memory-item.compact {
+    padding: 4px 8px;
+    border-left-color: var(--border);
+}
+
+.memory-item.compact .text {
+    -webkit-line-clamp: 1;
+}
+
+.ball-content {
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 4px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
+.meta {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.6;
+}
+
 .empty {
     color: var(--muted);
     font-style: italic;
