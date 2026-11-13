@@ -136,15 +136,24 @@ crates/dayu-serve/src/
 
 ---
 
-### S3 · `/mem/*`
+### S3 · `/mem/*` ✅
 
-- [ ] `/mem/archive`、`/mem/archive_batch`
-- [ ] `/mem/recall`：响应改为 `{request_id, memories[{..., recall:{score,semantic_sim,hop,is_start,tier}, ball:{size,size_effective,lit_count}}], elapsed_ms}`
-- [ ] `/mem/correct`
-- [ ] `/mem/stats`
-- [ ] `memory_id` 编码为 `ball_{id}`
-- [ ] 删除旧 `/store`、`/store_batch`、`/search`
-- **验收**：adapter 同步改完，评测指标不变
+- [x] `/mem/archive` → `{memory_id: "ball_N", action: "created"}`
+- [x] `/mem/archive_batch` → `{memory_ids[], elapsed_ms}`
+- [x] `/mem/recall` → `{request_id, memories[{业务字段, recall:{score,semantic_sim,hop,is_start,tier}, ball:{size,size_effective,lit_count}}], elapsed_ms}`
+- [x] `/mem/correct` → `{ok, correction_type, reversible, status}`
+  用 `#[serde(tag = "action")]` 内部标签枚举，解析期就拒绝非法组合
+- [x] `memory_id` 统一编码 `ball_{id}`（`dto::decode_ball_id` 兼容裸数字）
+- [x] 删除旧 `/store`、`/store_batch`、`/search`
+- [x] adapter 同步：`/mem/archive_batch`、`/mem/recall`、嵌套字段解析
+- **验收**：13 集成测试全绿
+
+**响应分三层的理由**：业务方只关心「拿回哪些记忆」，评测方关心「为什么是这些」。
+混在同一层，业务方读起来噪音大，评测方改起来牵一发动全身。
+
+**`request_id` = `QueryId`**：`/graph/activation/{request_id}` 靠它反查完整点亮路径（S5）。
+
+**`score` 当前 = 语义相似度**，S5 接入 `ActivationTrace` 后改为 `path_relevance`。
 
 ---
 
@@ -231,3 +240,4 @@ crates/dayu-serve/src/
 | 2026-11-13 | S0 | `lib.rs` + 8 个集成测试；修复空库检索 500 → 200 空列表 |
 | 2026-11-13 | S1 | 拆 `error`/`dto`/`cli`/`preset`/`server`/`api/*`；`main.rs` 60 行薄壳 |
 | 2026-11-13 | S2 | `/admin/*` 四接口 + JSON health + stats/sweep；adapter 同步 |
+| 2026-11-13 | S3 | `/mem/*` 四接口 + `ball_{id}` + 嵌套响应；删除旧接口；adapter 同步 |

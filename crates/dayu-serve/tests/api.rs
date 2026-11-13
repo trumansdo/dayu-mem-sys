@@ -95,7 +95,7 @@ async fn admin_stats_reports_counts() {
     call(
         router.clone(),
         "POST",
-        "/store_batch",
+        "/mem/archive_batch",
         Some(json!({ "turns": turns })),
     )
     .await;
@@ -141,14 +141,17 @@ fn turn(session: &str, idx: i64, content: &str) -> Value {
 #[tokio::test]
 async fn store_returns_memory_id() {
     let router = make_router();
-    let (status, body) = call(router, "POST", "/store", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
+    let (status, body) = call(router, "POST", "/mem/archive", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
     assert_eq!(status, StatusCode::OK);
     let id = body["memory_id"]
         .as_str()
         .expect("memory_id 缺失");
     assert!(!id.is_empty(), "memory_id 不能为空");
-    // 当前实现是纯数字字符串；改为 `ball_<id>` 时这条断言会提醒同步 adapter。
-    assert!(id.parse::<u64>().is_ok(), "memory_id 应为纯数字：{id}");
+    assert!(
+        id.starts_with("ball_") && id[5..].parse::<u64>().is_ok(),
+        "memory_id 应为 ball_<u64>：{id}"
+    );
+    assert_eq!(body["action"], json!("created"));
 }
 
 #[tokio::test]
@@ -157,7 +160,7 @@ async fn store_batch_returns_memory_ids() {
     let (status, body) = call(
         router,
         "POST",
-        "/store_batch",
+        "/mem/archive_batch",
         Some(json!({
             "turns": [
                 turn("s1", 0, "用户喜欢 Rust"),
@@ -179,13 +182,13 @@ async fn search_returns_memories_with_diagnostics() {
     // 先存一条，再查同一段文本——TestEmbeddingBackend 对相同文本给出相同向量，
     // 余弦必为 1，这条球一定是起始球。
     let (_, stored) =
-        call(router.clone(), "POST", "/store", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
+        call(router.clone(), "POST", "/mem/archive", Some(json!({ "turn": turn("s1", 0, "用户喜欢 Rust") }))).await;
     let stored_id = stored["memory_id"]
         .as_str()
         .unwrap()
         .to_string();
 
-    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "用户喜欢 Rust", "top_k": 5 }))).await;
+    let (status, body) = call(router, "POST", "/mem/recall", Some(json!({ "query": "用户喜欢 Rust", "top_k": 5 }))).await;
     assert_eq!(status, StatusCode::OK);
     let memories = body["memories"]
         .as_array()
@@ -198,16 +201,25 @@ async fn search_returns_memories_with_diagnostics() {
         .expect("刚存的球必须在结果里");
 
     // 诊断字段是评测侧唯一能观测「联想有没有生效」的窗口，逐个锁定。
-    assert_eq!(hit["tier"].as_str(), Some("clear"), "余弦 1.0 应为 clear 档");
-    assert_eq!(hit["is_start"], json!(true), "余弦 1.0 必为起始球");
-    assert_eq!(hit["hop"], json!(0), "起始球跳数为 0");
-    assert!(hit["score"].as_f64().unwrap() > 0.99, "相同文本的余弦应接近 1");
+    assert_eq!(
+        hit["recall"]["tier"].as_str(),
+        Some("clear"),
+        "余弦 1.0 应为 clear 档"
+    );
+    assert_eq!(
+        hit["recall"]["is_start"],
+        json!(true),
+        "余弦 1.0 必为起始球"
+    );
+    assert_eq!(hit["recall"]["hop"], json!(0), "起始球跳数为 0");
     assert!(
-        hit["ball_size"]
-            .as_f64()
-            .unwrap()
-            > 0.0,
-        "ball_size 应为正"
+        hit["recall"]["semantic_sim"].as_f64().unwrap() > 0.99,
+        "相同文本的余弦应接近 1"
+    );
+    assert_eq!(hit["status"].as_str(), Some("active"));
+    assert!(
+        hit["ball"]["size_effective"].as_f64().unwrap() > 0.0,
+        "size_effective 应为正"
     );
     assert_eq!(hit["session_id"].as_str(), Some("s1"));
     assert_eq!(hit["turn_idx"], json!(0));
@@ -219,9 +231,9 @@ async fn search_honours_top_k() {
     let turns: Vec<Value> = (0..8)
         .map(|i| turn("s1", i, &format!("第 {i} 条对话内容")))
         .collect();
-    call(router.clone(), "POST", "/store_batch", Some(json!({ "turns": turns }))).await;
+    call(router.clone(), "POST", "/mem/archive_batch", Some(json!({ "turns": turns }))).await;
 
-    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "对话", "top_k": 3 }))).await;
+    let (status, body) = call(router, "POST", "/mem/recall", Some(json!({ "query": "对话", "top_k": 3 }))).await;
     assert_eq!(status, StatusCode::OK, "search 失败：{body}");
     let memories = body["memories"]
         .as_array()
@@ -234,7 +246,7 @@ async fn search_on_empty_store_returns_empty_list_not_error() {
     // 「没有起始球」是正常状态：空库检索应得 200 + 空数组，
     // 而不是 500。harness 靠这个区分「没找到」与「服务挂了」。
     let router = make_router();
-    let (status, body) = call(router, "POST", "/search", Some(json!({ "query": "任何东西", "top_k": 5 }))).await;
+    let (status, body) = call(router, "POST", "/mem/recall", Some(json!({ "query": "任何东西", "top_k": 5 }))).await;
     assert_eq!(status, StatusCode::OK, "空库检索不应报错：{body}");
     assert_eq!(
         body["memories"]
@@ -254,7 +266,7 @@ async fn malformed_json_is_rejected() {
     let router = make_router();
     let req = Request::builder()
         .method("POST")
-        .uri("/store")
+        .uri("/mem/archive")
         .header("content-type", "application/json")
         .body(Body::from("{not json"))
         .unwrap();
@@ -263,4 +275,82 @@ async fn malformed_json_is_rejected() {
         .await
         .unwrap();
     assert!(resp.status().is_client_error(), "非法 JSON 应为 4xx，实际 {}", resp.status());
+}
+
+// ============================================================
+// /mem/correct
+// ============================================================
+
+#[tokio::test]
+async fn correct_negate_marks_contested() {
+    let router = make_router();
+    let (_, stored) = call(
+        router.clone(),
+        "POST",
+        "/mem/archive",
+        Some(json!({ "turn": turn("s1", 0, "用户住在杭州") })),
+    )
+    .await;
+    let id = stored["memory_id"].as_str().unwrap().to_string();
+
+    let (status, body) = call(
+        router,
+        "POST",
+        "/mem/correct",
+        Some(json!({
+            "target": id,
+            "action": "negate",
+            "severity": 0.8,
+            "reason": "用户说记错了",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "correct 失败：{body}");
+    assert_eq!(body["ok"], json!(true));
+    assert_eq!(body["status"].as_str(), Some("contested"));
+}
+
+#[tokio::test]
+async fn correct_forget_hard_removes_ball() {
+    let router = make_router();
+    let (_, stored) = call(
+        router.clone(),
+        "POST",
+        "/mem/archive",
+        Some(json!({ "turn": turn("s1", 0, "要忘掉的事") })),
+    )
+    .await;
+    let id = stored["memory_id"].as_str().unwrap().to_string();
+
+    let (status, body) = call(
+        router.clone(),
+        "POST",
+        "/mem/correct",
+        Some(json!({
+            "target": id,
+            "action": "forget",
+            "hard": true,
+            "reason": "用户要求彻底删除",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "correct 失败：{body}");
+    assert!(body["status"].is_null(), "硬删后不应有状态");
+
+    // 硬删后统计里不该再有这个球
+    let (_, stats) = call(router, "GET", "/admin/stats", None).await;
+    assert_eq!(stats["ball_total"], json!(0), "硬删后球数应为 0");
+}
+
+#[tokio::test]
+async fn correct_rejects_malformed_target() {
+    let router = make_router();
+    let (status, _) = call(
+        router,
+        "POST",
+        "/mem/correct",
+        Some(json!({ "target": "not-an-id", "action": "negate", "severity": 0.5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

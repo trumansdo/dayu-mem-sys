@@ -1,0 +1,26 @@
+feat(serve): S3 /mem/* 业务接口，响应分层
+
+接口从「评测专用」转为「对外服务」，一次改到位（不保留旧路径）：
+
+- POST /mem/archive        {memory_id: "ball_N", action: "created"}
+- POST /mem/archive_batch  {memory_ids[], elapsed_ms}
+- POST /mem/recall         {request_id, memories[...], elapsed_ms}
+- POST /mem/correct        {ok, correction_type, reversible, status}
+
+响应分三层：
+  顶层    业务字段（content / session_id / turn_idx / status）
+  recall  这次召回的诊断（score / semantic_sim / hop / is_start / tier）
+  ball    球自身状态（size / size_effective / lit_count）
+
+混在同一层的代价：业务方读起来噪音大，评测方改起来牵一发动全身。
+
+其他决定：
+- memory_id 统一 ball_{id}，decode 兼容裸数字
+- /mem/correct 用 #[serde(tag = "action")] 内部标签枚举，
+  解析期拒绝非法组合（如 negate 却没给 severity）
+- request_id = QueryId，供 /graph/activation/{id} 反查点亮路径
+- 删除 /store /store_batch /search
+
+adapter 同步：/mem/archive_batch、/mem/recall、嵌套字段解析。
+
+测试：21 单元 + 13 集成全绿；clippy 0 警告。
