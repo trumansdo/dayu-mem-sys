@@ -25,6 +25,14 @@ const PROBE_MAX_ATTEMPTS: u32 = 6;
 /// 6 次 × 3 秒 ≈ 15 秒窗口，足够 0.6B 级嵌入模型完成加载。
 const PROBE_BACKOFF: Duration = Duration::from_secs(3);
 
+/// 运行期嵌入请求遇到模型冷加载时的重试次数
+///
+/// 本地推理服务有 idle TTL（LM Studio 默认约 60 分钟），空闲后会把模型踢出显存。
+/// 下一条请求会重新冷加载，又返回 400——长跑的服务一定会撞上。
+/// 比探测少得多（探测是启动阶段可等，运行期每条请求都拖 9 秒不行）。
+const EMBED_MAX_ATTEMPTS: u32 = 3;
+const EMBED_BACKOFF: Duration = Duration::from_secs(3);
+
 /// HTTP 嵌入后端
 ///
 /// 通过 OpenAI 兼容 API 调用远程嵌入模型。
@@ -71,15 +79,21 @@ impl HttpBackend {
     ) -> Result<usize, EmbeddingError> {
         let probe = Self::new(api_base, api_key, model, 0);
         probe_with_retry(
-            || probe.embed("维度探测"),
+            || probe.embed_once("维度探测"),
             PROBE_MAX_ATTEMPTS,
             PROBE_BACKOFF,
         )
         .await
     }
 
-    /// 执行 HTTP 嵌入请求
-    async fn request_embeddings(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
+    /// 执行一次 HTTP 嵌入请求（不重试）
+    ///
+    /// 重试由调用方决定：`request_embeddings` 对冷加载做运行期兜底，
+    /// `probe_with_retry` 自己管探测重试。两层分开，避免 6×3 次退避叠成上百秒。
+    async fn request_embeddings_once(
+        &self,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbeddingError> {
         if texts.is_empty() {
             return Ok(vec![]);
         }
@@ -127,6 +141,68 @@ impl HttpBackend {
 
         Ok(embeddings)
     }
+
+    /// 单条嵌入（不重试），供探测循环使用
+    async fn embed_once(&self, text: &str) -> Result<Vec<f32>, EmbeddingError> {
+        self.request_embeddings_once(&[text.to_string()])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| EmbeddingError::InferenceFailed("no embedding produced".into()))
+    }
+
+    /// 执行 HTTP 嵌入请求（带冷加载兜底重试）
+    ///
+    /// 只在「模型被卸载/正在加载」这类可恢复错误上重试。其他错误立即返回，
+    /// 免得把配置写错、鉴权失败也拖成十几秒才报错。
+    async fn request_embeddings(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
+        let mut last_err: Option<EmbeddingError> = None;
+
+        for attempt_no in 1..=EMBED_MAX_ATTEMPTS {
+            match self.request_embeddings_once(texts).await {
+                Ok(v) => {
+                    if attempt_no > 1 {
+                        tracing::info!(attempt = attempt_no, count = v.len(), "嵌入请求在模型重新加载后成功");
+                    }
+                    return Ok(v);
+                }
+                Err(e) if is_retryable(&e) && attempt_no < EMBED_MAX_ATTEMPTS => {
+                    tracing::warn!(
+                        attempt = attempt_no,
+                        max = EMBED_MAX_ATTEMPTS,
+                        wait_ms = EMBED_BACKOFF.as_millis() as u64,
+                        error = %e,
+                        "嵌入请求失败（模型可能被空闲卸载），稍后重试"
+                    );
+                    tokio::time::sleep(EMBED_BACKOFF).await;
+                    last_err = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| {
+            EmbeddingError::InferenceFailed("嵌入请求重试耗尽".into())
+        }))
+    }
+}
+
+/// 这个错误值不值得重试
+///
+/// 本地推理服务的冷加载错误长得不一样，但都含“加载模型”语义：
+/// - LM Studio：`400 {"error":"Failed to load model ... Error: Error loading model."}`
+/// - Ollama：`503 {"error":"model ... is loading"}`
+///
+/// 只匹配这几种子串，不能用笼统的 `contains("load")`——`payload too large` 也含 load。
+fn is_retryable(e: &EmbeddingError) -> bool {
+    let EmbeddingError::InferenceFailed(msg) = e else {
+        return false;
+    };
+    let low = msg.to_lowercase();
+    low.contains("failed to load model")
+        || low.contains("error loading model")
+        || low.contains("model is loading")
+        || low.contains("http 503")
 }
 
 /// 带重试的探测循环
@@ -265,6 +341,42 @@ mod probe_retry_tests {
         .expect_err("空向量不能当成功");
         assert_eq!(calls, 3);
         assert!(err.to_string().contains("空向量"));
+    }
+}
+
+#[cfg(test)]
+mod retryable_tests {
+    use super::*;
+
+    fn failed(msg: &str) -> EmbeddingError {
+        EmbeddingError::InferenceFailed(msg.to_string())
+    }
+
+    #[test]
+    fn lm_studio_cold_start_is_retryable() {
+        assert!(is_retryable(&failed(
+            "http 400 Bad Request: {\"error\":\"Failed to load model \\\"qwen3\\\". Error: Error loading model.\"}"
+        )));
+    }
+
+    #[test]
+    fn ollama_loading_is_retryable() {
+        assert!(is_retryable(&failed("http 503: {\"error\":\"model is loading\"}")));
+        assert!(is_retryable(&failed("http 503 Service Unavailable")));
+    }
+
+    #[test]
+    fn payload_too_large_is_not_retryable() {
+        // “load” 出现在 payload 里，但这是永久错误，重试无意义
+        assert!(!is_retryable(&failed("http 400: payload too large")));
+    }
+
+    #[test]
+    fn auth_and_config_errors_are_not_retryable() {
+        assert!(!is_retryable(&failed("http 401: invalid api key")));
+        assert!(!is_retryable(&failed(
+            "http 404: {\"error\":\"model not found\"}"
+        )));
     }
 }
 

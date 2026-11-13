@@ -365,10 +365,25 @@ Caused by: 配置：HTTP 嵌入维度探测失败: 推理失败：http 400 Bad R
 - 重试逻辑与传输层解耦（闭包注入），因此可以不起 HTTP 服务直接单测。
 - 空向量同样视为失败并重试——空向量与「模型没加载好」是同一类故障。
 
-只对探测重试，不对每次 `embed` 重试：探测成功即意味着模型已进显存，
-后续请求走热路径；给每条 embed 都加重试只会把真实故障拖成超时。
+两层重试，职责分开，互不叠加：
 
-4 个单测覆盖：首次成功不重试、前 3 次失败第 4 次成功、耗尽重试、空向量失败。
+| 层 | 位置 | 次数×间隔 | 目的 |
+|:--|:--|:--|:--|
+| 启动探测 | `probe_with_retry` | 6 × 3s | 冷启动等模型进显存 |
+| 运行期 | `request_embeddings` | 3 × 3s | idle TTL 卸载后的第一条请求 |
+
+`request_embeddings_once` 不带重试，探测循环直接调它，所以最坏是 6×3s，
+而不是 6×3×3×3s 的乘法叠加。
+
+运行期重试**只对可恢复错误**生效（`is_retryable`）：LM Studio 的
+`Failed to load model`、Ollama 的 `model is loading`、HTTP 503。
+鉴权失败、模型名写错、`payload too large` 一律立即返回——否则配置写错也要
+等 9 秒才报错，调试体验极差。
+
+注意不能笼统匹配 `contains("load")`：`payload too large` 也含 load。
+
+8 个单测：探测层 4 个（首次成功/中途成功/耗尽/空向量），可重试判定 4 个
+（LM Studio 冷启动/Ollama 加载/`payload too large` 不重试/鉴权与模型不存在不重试）。
 
 ---
 
