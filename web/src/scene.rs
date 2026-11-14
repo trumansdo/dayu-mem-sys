@@ -46,6 +46,9 @@ extern "C" {
     #[wasm_bindgen(js_name = highlightBalls)]
     fn highlight_balls(ball_ids: JsValue, duration_ms: f64);
 
+    #[wasm_bindgen(js_name = selectBall)]
+    fn select_ball_js(id: Option<String>);
+
     #[wasm_bindgen(js_name = clearHighlight)]
     fn clear_highlight();
 
@@ -108,6 +111,14 @@ pub fn highlight(ids: &[String], duration_ms: f64) {
 #[allow(dead_code)]
 pub fn clear() {
     clear_highlight();
+}
+
+/// 选中单颗球（点击）
+///
+/// 与 [`highlight`] 的区别：选中会叠加脉冲外壳与行星环，并把其余球压暗；
+/// 高亮只提亮一批球，不改全局亮度。点击是「聚焦一颗」，召回是「看一批」。
+pub fn select(id: Option<&str>) {
+    select_ball_js(id.map(|s| s.to_string()));
 }
 
 /// 注册点击拾取回调

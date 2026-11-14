@@ -30,7 +30,8 @@ pub fn App() -> impl IntoView {
 
     // 图上点球 → 拉详情
     let on_pick = Callback::new(move |id: String| {
-        scene::highlight(&[id.clone()], 0.0);
+        // 选中态交给场景：脉冲 + 行星环 + 其余变暗，Rust 不管视觉
+        scene::select(Some(&id));
         leptos::task::spawn_local(async move {
             match api::ball_detail(&id).await {
                 Ok(d) => set_detail.set(Some(d)),
@@ -54,8 +55,7 @@ pub fn App() -> impl IntoView {
                     // 高亮持久保留：用户需要对着结果看图上哪几颗球亮了
                     let ids: Vec<String> =
                         r.memories.iter().map(|m| m.memory_id.clone()).collect();
-                    scene::highlight(&ids, 0.0);
-                    set_recall.set(Some(r));
+                    scene::highlight(&ids, 0.0);                    set_recall.set(Some(r));
                 }
                 Err(e) => leptos::logging::error!("召回失败：{e}"),
             }
