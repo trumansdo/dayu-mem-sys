@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
-# 构建前端产物到 web/dist
+# 手工构建前端产物到 web/dist。
+#
+# ⚠️ 日常**不需要**跑这个：`cargo build -p dayu-serve --features embedded-frontend`
+# 会由 `crates/dayu-serve/build.rs` 自动完成同样的三步（含 mtime 增量判断）。
+# 本脚本只用于单独调试前端构建、或在不编 Rust 后端的情况下刷新 dist。
+#
+# 注意：build.rs 里的逻辑与本脚本等价。改了一边记得同步另一边——之所以没让
+# build.rs 直接调用本脚本，是因为 Windows 上裸 `bash` 会解析到 WSL 的 bash，
+# 而 WSL 访问不了 `D:\` 路径、也可能缺 `/bin/bash`（实测报 execvpe 失败）。
 #
 # 不用 trunk：本机没装，且 trunk 会引入一套额外的配置与哈希命名。
 # `wasm-bindgen --target web` 的输出已经是浏览器可直接 import 的 ESM，
