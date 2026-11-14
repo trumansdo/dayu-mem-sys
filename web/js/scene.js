@@ -263,6 +263,44 @@ export function onPick(cb) {
 }
 
 /**
+ * 场景自检快照（调试用）
+ *
+ * “页面全黑”这类问题从外部只能靠截图看，而截图看不出到底是
+ * 「没数据」「没画」「画到相机背后」哪一种。把内部计数暴露出来，
+ * 就能用一行 JSON 区分：
+ *
+ *   calls = 0        → 渲染循环没跑
+ *   balls = 0        → setGraph 没被调到，或传了空数组
+ *   triangles = 0    → 几何建了但没进渲染队列
+ *   都有值但看不见   → 相机/矩阵问题
+ */
+export function sceneDiag() {
+    return {
+        hasRenderer: !!renderer,
+        hasCamera: !!camera,
+        cameraPos: camera
+            ? [
+                  +camera.position.x.toFixed(3),
+                  +camera.position.y.toFixed(3),
+                  +camera.position.z.toFixed(3),
+              ]
+            : null,
+        drawCalls: renderer ? renderer.info.render.calls : -1,
+        triangles: renderer ? renderer.info.render.triangles : -1,
+        ballCount: ballMesh ? ballMesh.count : -1,
+        pipeSegments: pipeLines
+            ? pipeLines.geometry.attributes.position.count / 2
+            : -1,
+        canvas: renderer
+            ? [renderer.domElement.clientWidth, renderer.domElement.clientHeight]
+            : null,
+    };
+}
+
+// 暴露到 window，CDP 探针与手动调试都能直接用
+window.__sceneDiag = sceneDiag;
+
+/**
  * 画布尺寸变化时调用。
  * @param {HTMLCanvasElement} canvas
  */

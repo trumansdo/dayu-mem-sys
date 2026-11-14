@@ -8,14 +8,39 @@
     <script type="module">
         // 不用打包器：`wasm-bindgen --target web` 的输出本身就是 ESM，
         // 浏览器直接 import 即可。少一层工具链就少一处版本冲突。
-        import init from './dayu-web.js';
-        init().catch((e) => {
-            document.body.innerHTML =
-                '<pre style="color:#f66;padding:20px">wasm 初始化失败：' + e + '</pre>';
-        });
+        //
+        // 用动态 import 而不是静态 `import ... from`：静态 import 在模块解析
+        // 阶段就失败，`try/catch` 抓不到，页面只会静默全黑。
+        // 动态 import 能把错误显示到页面上，省得每次都要开 devtools。
+
+        const show = (text, color = '#f87171') => {
+            let el = document.getElementById('boot-error');
+            if (!el) {
+                el = document.createElement('pre');
+                el.id = 'boot-error';
+                el.style.cssText =
+                    'color:' + color + ';padding:20px;font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;margin:0';
+                document.body.appendChild(el);
+            }
+            el.textContent += text + '\n';
+        };
+
+        window.addEventListener('error', (e) =>
+            show('错误：' + (e.message || e.error))
+        );
+        window.addEventListener('unhandledrejection', (e) =>
+            show('未处理的 Promise 拒绝：' + e.reason)
+        );
+
+        show('正在加载 wasm…', '#7b8798');
+        import('./dayu-web.js')
+            .then((m) => m.default())
+            .then(() => {
+                const el = document.getElementById('boot-error');
+                if (el) el.remove();
+            })
+            .catch((e) => show('wasm 初始化失败：' + e));
     </script>
 </head>
-<body>
-    <div id="app"></div>
-</body>
+<body></body>
 </html>

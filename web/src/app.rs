@@ -114,6 +114,10 @@ pub fn App() -> impl IntoView {
     });
 
     view! {
+        // 外层 flex 容器不能省：`mount_to_body` 把整个 App 挂在 body 下，
+        // 而 body 是 block 布局。没有这层，`#stage` 的 `flex:1` 不生效，
+        // canvas 的 `height:100%` 算出来是 0——页面全黑就是这个原因。
+        <div id="app">
         <div id="stage">
             {move || match state.get() {
                 Load::Loading => view! {
@@ -364,6 +368,7 @@ pub fn App() -> impl IntoView {
                 </Section>
             </div>
         </aside>
+        </div>
     }
 }
 
