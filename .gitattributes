@@ -1,0 +1,37 @@
+# 行尾策略：仓库内统一 LF，工作区按平台自动转换。
+#
+# 背景：`PROGRESS.md` 曾出现 `\r\r\n`（双 CR）的历史污染，导致每次编辑后
+# `git diff` 显示整文件重写、看不出真实变更。根因是缺一份显式声明，行尾完全
+# 依赖各工具的默认行为（编辑器、Python 脚本、cygwin 工具各不相同）。
+#
+# 规则：
+# - 文本文件：仓库内 LF，工作区按 `core.autocrlf` 决定
+# - Shell 脚本：强制 LF（cygwin/Git Bash 下 CRLF 会让 shebang 解析失败）
+# - Windows 批处理：强制 CRLF（cmd.exe 对 LF 的兼容性不稳）
+# - 二进制：不做任何转换
+
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.bash text eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# 二进制：禁止行尾转换与文本 diff
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+*.wasm binary
+*.onnx binary
+*.tdb  binary
+*.vec  binary
+*.wal  binary
+
+# 语言统计：文档不计入代码行数
+*.md   linguist-documentation
+docs/** linguist-documentation
