@@ -130,7 +130,14 @@ dayu-mem-sys/
 │   ├── dayu-core/         # 统一入口：DayuCore + 维度校验 + 端到端
 │   ├── dayu-napi/         # napi-rs 绑定：Node.js 原生模块
 │   ├── dayu-cli/          # CLI 工具：命令行交互
+│   ├── dayu-serve/        # HTTP 服务 + 单文件嵌入前端（build.rs 自动构建）
 │   └── dayu-testkit/      # 测试夹具：共享测试工具
+├── web/                   # 可视化前端（独立 workspace，只编到 wasm32）
+│   ├── src/               # Leptos CSR 组件（app.rs / scene.rs / api.rs）
+│   ├── js/                # Three.js 渲染层（scene.js / pure.js / dispose.js）
+│   ├── test/              # node:test 纯函数单测
+│   ├── build.sh           # 手工构建入口（日常用 cargo build 即可）
+│   └── dist/              # 构建产物，git 忽略，由 build.rs 自动生成
 ├── extensions/
 │   ├── pi-agent/          # pi-agent 适配层
 │   │   └── index.ts       # before_agent_start / turn_end / session_before_compact
@@ -181,6 +188,42 @@ cargo run -p dayu-cli -- --config config.toml
 # 下载嵌入模型（首次）
 .\scripts\download_embedding_model.ps1
 ```
+
+## 可视化前端
+
+`dayu-serve` 带一个 Three.js 星图界面，默认编进二进制——**运行时不依赖任何外部文件**。
+
+```bash
+# 一条命令：自动构建前端（wasm + 静态资源）并嵌入 exe
+cargo build -p dayu-serve --release --features embedded-frontend
+
+# 启动可视化模式（固定端口 7788）
+./target/release/dayu-serve.exe --preset visual --store-dir ./data
+```
+
+### 构建链路
+
+```
+crates/dayu-serve/build.rs
+  ├─ mtime 判断：前端源比 web/dist 新才重建（未变时 0.35s 跳过）
+  ├─ [1/3] cargo build -p dayu-web --target wasm32-unknown-unknown --release
+  ├─ [2/3] wasm-bindgen --target web
+  └─ [3/3] 拷 index.html / styles.css / three.module.js / js/
+        ↓
+  rust-embed 编译期嵌入 → exe 自带全部前端
+```
+
+**`web/dist` 是构建产物**：已在 `.gitignore` 中排除，新克隆仓库时不存在，首次 `cargo build --features embedded-frontend` 会自动生成。
+
+需要单独刷新前端产物（不编 Rust 后端）时用 `web/build.sh`；它与 `build.rs` 逻辑等价。
+
+### 运行模式
+
+| 预设 | 端口 | 前端 | 用途 |
+|:--|:--|:--|:--|
+| `eval`（默认） | 内核分配 | 不提供 | 评测：无单实例锁，可并行 |
+| `visual` | 7788 固定 | **嵌入** | 可视化：单实例锁 |
+| `serve` | 7788 固定 | 不提供 | 长期服务 |
 
 ## 测试覆盖
 
