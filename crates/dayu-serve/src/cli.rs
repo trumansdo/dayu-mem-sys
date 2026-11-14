@@ -20,7 +20,7 @@ pub enum Preset {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "dayu-serve", about = "大禹记忆网络 HTTP 服务")]
+#[command(name = "dayu-serve", about = "大禹水利记忆网络 HTTP 服务")]
 pub struct Args {
     /// 运行模式预设
     #[arg(long, value_enum, default_value = "eval")]

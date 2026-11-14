@@ -32,6 +32,17 @@ const REPULSION: f64 = 1.0;
 const ATTRACTION: f64 = 0.15;
 /// 每轮步长衰减
 const STEP_DECAY: f64 = 0.97;
+/// 向心力强度
+///
+/// 3D 力导向的斥力是累计的（Barnes-Hut 汇总所有点），中心点被四面推开，
+/// 结果所有节点都贴到边界，球心是空的。
+///
+/// 加一个 `-k·pos` 的向心力（胡克弹簧），与斥力形成平衡：
+/// 平衡态下中心密、边缘疏，且**距离语义完整保留**——不像事后重排半径
+/// 那样把「谁靠近谁」的信息丢掉。
+///
+/// 强度必须远小于斥力：太大整团会缩成一个点，太小则中心仍然空。
+const GRAVITY: f64 = 0.06;
 
 /// 三维坐标
 pub type Point3 = [f64; 3];
@@ -444,6 +455,13 @@ fn refine(points: &mut [Point3], edges: &[(usize, usize, f64)]) {
                 let pull = d[k] / dist * f;
                 disp[a][k] -= pull;
                 disp[b][k] += pull;
+            }
+        }
+
+        // 向心力：把点拉回中心，与斥力形成平衡，使中心有密度
+        for i in 0..n {
+            for k in 0..3 {
+                disp[i][k] -= points[i][k] * GRAVITY;
             }
         }
 

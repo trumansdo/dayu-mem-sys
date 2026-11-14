@@ -3,8 +3,18 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>大禹记忆网络</title>
+    <title>大禹水利记忆网络</title>
     <link rel="stylesheet" href="styles.css" />
+    <!-- 裸标识符 'three' → dist 根的 three.module.js。
+         好处是 scene.js 可以写 `from 'three'`，tsc 能通过 @types/three 解析，
+         浏览器通过这张表解析，两边同一份源码。 -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "/three.module.js"
+            }
+        }
+    </script>
     <script type="module">
         // 不用打包器：`wasm-bindgen --target web` 的输出本身就是 ESM，
         // 浏览器直接 import 即可。少一层工具链就少一处版本冲突。

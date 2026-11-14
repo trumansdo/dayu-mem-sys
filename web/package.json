@@ -1,5 +1,17 @@
 {
+  "name": "dayu-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p jsconfig.json",
+    "test": "node --test \"test/*.test.js\""
+  },
   "dependencies": {
     "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/three": "^0.169.0",
+    "typescript": "^5.9.3"
   }
 }

@@ -36,6 +36,9 @@ echo "[3/3] 拷贝静态资源"
 cp index.html "$OUT/"
 cp styles.css "$OUT/"
 cp node_modules/three/build/three.module.js "$OUT/"
+# js/ 是运行时动态 import 的（Rust 侧 eval），不经 wasm-bindgen，
+# 也不会被任何打包器收集——必须原样拷过去，漏了就是画布一片空白。
+cp -r js "$OUT/"
 
 echo "完成：$OUT/"
 ls -1 "$OUT"

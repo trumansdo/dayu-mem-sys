@@ -28,13 +28,25 @@ pub fn App() -> impl IntoView {
     let (recalling, set_recalling) = signal(false);
     let (detail, set_detail) = signal(Option::<api::BallDetail>::None);
 
-    // 图上点球 → 拉详情
+    // 图上点球 → 拉详情；点空白 → 取消选中
+    //
+    // 这个闭包被 JS 长期持有（`scene::set_pick_callback`），调用时机完全由
+    // 浏览器决定——可能落在 Leptos 的 reactive owner 之外。此时 `set()`
+    // 会因为找不到 owner 而 panic（栈顶是 `Get::get`）。
+    // `try_set` 在 owner 已失效时返回 Err 而不是 panic。
     let on_pick = Callback::new(move |id: String| {
-        // 选中态交给场景：脉冲 + 行星环 + 其余变暗，Rust 不管视觉
+        if id.is_empty() {
+            // 空串 = 点到背景。场景侧自己会恢复聚焦，这里只需清面板。
+            let _ = set_detail.try_set(None);
+            return;
+        }
+        // 选中态交给场景：聚焦 + 呼吸光晕，Rust 不管视觉
         scene::select(Some(&id));
         leptos::task::spawn_local(async move {
             match api::ball_detail(&id).await {
-                Ok(d) => set_detail.set(Some(d)),
+                Ok(d) => {
+                    let _ = set_detail.try_set(Some(d));
+                }
                 Err(e) => leptos::logging::error!("拉球详情失败：{e}"),
             }
         });
@@ -140,7 +152,7 @@ pub fn App() -> impl IntoView {
 
         <aside id="panel">
             <div class="panel-header">
-                <h1>"大禹记忆网络"</h1>
+                <h1>"大禹水利记忆网络"</h1>
                 <span class="version">
                     {move || health.get().map(|h| h.version).unwrap_or_default()}
                 </span>
