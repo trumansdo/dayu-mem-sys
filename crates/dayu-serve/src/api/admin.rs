@@ -70,12 +70,10 @@ struct OkResp {
     ok: bool,
 }
 
-async fn reset(
-    State(reg): State<Arc<Registry>>,
-    Json(req): Json<ResetReq>,
-) -> ServeResult<Json<OkResp>> {
+async fn reset(State(reg): State<Arc<Registry>>, Json(req): Json<ResetReq>) -> ServeResult<Json<OkResp>> {
     reg.touch();
-    reg.reset(&req.profile).map_err(ServeError::internal)?;
+    reg.reset(&req.profile)
+        .map_err(ServeError::internal)?;
     Ok(Json(OkResp { ok: true }))
 }
 
@@ -104,10 +102,7 @@ struct SweepResp {
 ///
 /// 与定时任务走同一个 `run_once`，保证「手动」与「自动」行为一致——
 /// 两套实现迟早会分叉。
-async fn sweep(
-    State(reg): State<Arc<Registry>>,
-    body: Option<Json<SweepReq>>,
-) -> ServeResult<Json<SweepResp>> {
+async fn sweep(State(reg): State<Arc<Registry>>, body: Option<Json<SweepReq>>) -> ServeResult<Json<SweepResp>> {
     reg.touch();
     let _ = body; // profile 过滤尚未接入 consolidate，先接受参数不报错
     let report = crate::consolidate::run_once(&reg)

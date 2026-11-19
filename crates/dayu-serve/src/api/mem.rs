@@ -10,22 +10,25 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
+use axum::http::{HeaderName, header};
+use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
-use dayu_core::correction::CorrectionOp;
+use dayu_chunk::tier::TierConfig;
+use dayu_chunk::{ChunkConfig, ChunkOutcome, chunk_text};
 use dayu_core::NewBall;
+use dayu_core::correction::CorrectionOp;
 use dayu_domain::error::{CoreError, FlowError};
 use dayu_domain::traits::StorageBackend;
 use dayu_domain::types::{BallId, BallStatus, ContentId, QueryId, TurnId};
+
+use crate::request_id::TraceId;
 use serde::{Deserialize, Serialize};
 
 use crate::api::dto;
 use crate::error::{ServeError, ServeResult};
 use crate::state::{Registry, SourceTurn};
-
-/// 单轮注入时的显著度：评测场景取中性值
-const EVAL_SIGNIFICANCE: f64 = 1.0;
 
 /// 组装 `/mem` 路由
 pub fn routes() -> Router<Arc<Registry>> {
@@ -33,7 +36,12 @@ pub fn routes() -> Router<Arc<Registry>> {
         .route("/mem/archive", post(archive))
         .route("/mem/archive_batch", post(archive_batch))
         .route("/mem/recall", post(recall))
+        .route("/mem/inject", post(inject))
         .route("/mem/correct", post(correct))
+}
+
+fn default_role() -> String {
+    "user".to_string()
 }
 
 fn default_profile() -> String {
@@ -58,8 +66,10 @@ struct ArchiveReq {
 #[derive(Deserialize)]
 struct TurnIn {
     content: String,
-    #[serde(default)]
-    #[allow(dead_code)] // 角色暂不参与检索，保留字段以免 harness 传值时 400
+    /// 说话方：`user` / `assistant` / `tool`。默认 `user`。
+    ///
+    /// 存进球的 `Content.source`，并参与切分后的 `chain_key` 分链。
+    #[serde(default = "default_role")]
     role: String,
     session_id: String,
     turn_idx: i64,
@@ -99,11 +109,16 @@ enum CorrectAction {
     /// 用户否定：按贡献扣减强度，标记争议（不删除）
     Negate { severity: f64 },
     /// 用户确认：增加强度，争议恢复
-    Confirm { significance: f64 },
+    ///
+    /// 不带「程度」：确认就是确认，没有「确认得多一点」。强化量固定。
+    Confirm,
     /// 移除一条内容
     RemoveContent { content_id: u64 },
     /// 忘记：软删或硬删
-    Forget { #[serde(default)] hard: bool },
+    Forget {
+        #[serde(default)]
+        hard: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -123,8 +138,12 @@ struct CorrectReq {
 
 #[derive(Serialize)]
 struct ArchiveResp {
+    /// 本轮写入的**第一个**球。保留它是为了向后兼容——
+    /// 旧客户端只读这个字段，切分后它仍是「本轮的主要落点」。
     memory_id: String,
-    /// 新建还是追加（当前实现总是新建；合并机制在离线巩固里跑）
+    /// 本轮写入的全部球。单球路径下长度为 1；切分后等于段数。
+    memory_ids: Vec<String>,
+    /// `created`（整条一个球）/ `chunked`（切分后多球）
     action: &'static str,
 }
 
@@ -193,18 +212,50 @@ struct CorrectResp {
 // /mem/archive
 // ============================================================
 
+/// 长文本切分。短文本、过渡语、单段结果都返回 `None`，调用方走单球路径。
+///
+/// 为什么用 `chunk_text` 而不是手动 `split_sentences` + `build_segments`：
+/// 前者带 tier 分档、信息密度过滤、超大档 索引球，后者只是其中一步。
+/// 代价是绕过 `embed_cache`——但段嵌入每轮只算一次、不重复，缓存收益为零。
+async fn try_chunk(reg: &Registry, text: &str) -> ServeResult<Option<ChunkOutcome>> {
+    let outcome = chunk_text(text, reg.backend().as_ref(), &ChunkConfig::default(), &TierConfig::default(), "turn")
+        .await
+        .map_err(|e| ServeError::internal(format!("切分失败：{e}")))?;
+
+    // 超大档 会产出索引球 + 冷存储，`create_turn_balls_batch` 没有对应落点。
+    // 对话归档不会到 超大档（> 32K 字符），真到了也先按段写，索引球留给离线巩固。
+    if outcome.index_ball.is_some() {
+        tracing::warn!("归档文本达到 超大档，索引球未写入（当前仅支持段级落库）");
+    }
+
+    if outcome.skipped.is_some() || outcome.segments.len() <= 1 {
+        return Ok(None);
+    }
+    Ok(Some(outcome))
+}
+
+#[tracing::instrument(
+    name = "archive",
+    skip(reg, req),
+    fields(trace_id = %trace.0, role = %req.turn.role)
+)]
 async fn archive(
     State(reg): State<Arc<Registry>>,
+    Extension(trace): Extension<TraceId>,
     Json(req): Json<ArchiveReq>,
 ) -> ServeResult<Json<ArchiveResp>> {
     reg.touch();
     let t = req.turn;
-    let st = reg.state(&req.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&req.profile)
+        .await
+        .map_err(ServeError::internal)?;
 
     let source = SourceTurn {
         session_id: t.session_id.clone(),
         turn_idx: t.turn_idx,
         session_idx: t.session_idx,
+        role: t.role.clone(),
     };
 
     // 先把时钟拨到这条对话发生的时间，再建球——
@@ -216,33 +267,63 @@ async fn archive(
     {
         reg.set_clock(ts.with_timezone(&chrono::Utc));
     }
-    let vec = reg
-        .embed_cached(&t.content)
-        .await
-        .map_err(ServeError::internal)?;
 
-    let id = st
-        .core
-        .create_ball_with_source(
-            &st.storage,
-            &t.content,
-            &vec,
-            1.0,
-            TurnId(source.encode()),
-        )
-        .await
-        .map_err(ServeError::internal)?;
+    let (ids, action) = match try_chunk(&reg, &t.content).await? {
+        None => {
+            let vec = reg
+                .embed_cached(&t.content)
+                .await
+                .map_err(ServeError::internal)?;
+            let id = st
+                .core
+                .create_ball_with_source(&st.storage, &t.content, &vec, TurnId(source.encode()))
+                .await
+                .map_err(ServeError::internal)?;
+            (vec![id], "created")
+        }
+        Some(outcome) => {
+            // 同轮多段共享 chain_key，`create_turn_balls_batch` 把它们串成一条链。
+            // 加 role 是为了让「用户问」和「助手答」各自成链，而不是混成一条。
+            let chain = format!("{}:{}:{}", t.session_id, t.turn_idx, t.role);
+            let items: Vec<NewBall<'_>> = outcome
+                .segments
+                .iter()
+                .map(|seg| NewBall {
+                    content: &seg.text,
+                    embedding: &seg.embedding,
+                    size: 1.0,
+                    source: TurnId(source.encode()),
+                    chain_key: Some(chain.clone()),
+                })
+                .collect();
+            let ids = st
+                .core
+                .create_turn_balls_batch(&st.storage, &items, reg.link_weight())
+                .await
+                .map_err(ServeError::internal)?;
+            (ids, "chunked")
+        }
+    };
+
+    let first = ids[0];
+    let last = *ids.last().unwrap_or(&first);
 
     // 同一会话内相邻回合连管道：这是「水能扩散」的前提。
     // 没有管道时 recall 退化为纯余弦 Top-N，测不出流动的作用。
+    // 跨轮只连首段——水从上一轮流进来，再沿轮内链扩散。
     if let Some(weight) = reg.link_weight() {
         if let Some(prev) = st.take_last_ball(&t.session_id) {
             // 连边失败不致命：本回合照样可被余弦直接召回
-            if let Err(e) = st.core.link_balls(&st.storage, prev, id, weight).await {
+            if let Err(e) = st
+                .core
+                .link_balls(&st.storage, prev, first, weight)
+                .await
+            {
                 tracing::warn!("连管道失败（session={}）：{e}", t.session_id);
             }
         }
-        st.set_last_ball(&t.session_id, id);
+        // 记链尾而不是链首：下一轮应该接在最后一段后面。
+        st.set_last_ball(&t.session_id, last);
     }
 
     // 图结构变了：通知 SSE 订阅者重拉快照
@@ -254,8 +335,12 @@ async fn archive(
     }
 
     Ok(Json(ArchiveResp {
-        memory_id: dto::encode_ball_id(id),
-        action: "created",
+        memory_id: dto::encode_ball_id(first),
+        memory_ids: ids
+            .iter()
+            .map(|i| dto::encode_ball_id(*i))
+            .collect(),
+        action,
     }))
 }
 
@@ -267,8 +352,14 @@ async fn archive(
 ///
 /// 评测 harness 每题要灌几百到几千回合，逐个 `/mem/archive` 会让 fsync
 /// 成为瓶颈（实测 ~37ms/球）。批量后同量级数据降到毫秒级。
+#[tracing::instrument(
+    name = "archive_batch",
+    skip(reg, req),
+    fields(trace_id = %trace.0, turns = req.turns.len())
+)]
 async fn archive_batch(
     State(reg): State<Arc<Registry>>,
+    Extension(trace): Extension<TraceId>,
     Json(req): Json<ArchiveBatchReq>,
 ) -> ServeResult<Json<ArchiveBatchResp>> {
     let started = Instant::now();
@@ -292,38 +383,64 @@ async fn archive_batch(
         reg.set_clock(ts.with_timezone(&chrono::Utc));
     }
 
-    let st = reg.state(&req.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&req.profile)
+        .await
+        .map_err(ServeError::internal)?;
 
-    // 先嵌入（带缓存），再一次性建球建边
-    let mut sources = Vec::with_capacity(req.turns.len());
-    let mut vectors = Vec::with_capacity(req.turns.len());
+    // 先嵌入（带缓存），再一次性建球建边。
+    //
+    // 切分后「一轮」可能变成多个球，所以这里展平成「段列表」，
+    // 同时记下每一轮最后一个段在 ids 里的下标——`set_last_ball` 要的是链尾。
+    let mut sources: Vec<String> = Vec::new();
+    let mut contents: Vec<String> = Vec::new();
+    let mut vectors: Vec<Arc<Vec<f32>>> = Vec::new();
+    let mut chain_keys: Vec<Option<String>> = Vec::new();
+    let mut turn_last: Vec<(String, usize)> = Vec::with_capacity(req.turns.len());
+
     for t in &req.turns {
-        sources.push(
-            SourceTurn {
-                session_id: t.session_id.clone(),
-                turn_idx: t.turn_idx,
-                session_idx: t.session_idx,
+        let src = SourceTurn {
+            session_id: t.session_id.clone(),
+            turn_idx: t.turn_idx,
+            session_idx: t.session_idx,
+            role: t.role.clone(),
+        }
+        .encode();
+
+        match try_chunk(&reg, &t.content).await? {
+            None => {
+                let v = reg
+                    .embed_cached(&t.content)
+                    .await
+                    .map_err(ServeError::internal)?;
+                sources.push(src);
+                contents.push(t.content.clone());
+                vectors.push(v);
+                chain_keys.push(Some(t.session_id.clone()));
             }
-            .encode(),
-        );
-        vectors.push(
-            reg.embed_cached(&t.content)
-                .await
-                .map_err(ServeError::internal)?,
-        );
+            Some(outcome) => {
+                for seg in &outcome.segments {
+                    sources.push(src.clone());
+                    contents.push(seg.text.clone());
+                    vectors.push(Arc::new(seg.embedding.clone()));
+                    chain_keys.push(Some(t.session_id.clone()));
+                }
+            }
+        }
+        turn_last.push((t.session_id.clone(), contents.len() - 1));
     }
 
-    let items: Vec<NewBall<'_>> = req
-        .turns
+    let items: Vec<NewBall<'_>> = contents
         .iter()
         .zip(vectors.iter())
         .zip(sources.iter())
-        .map(|((t, v), src)| NewBall {
-            content: &t.content,
+        .zip(chain_keys.iter())
+        .map(|(((c, v), src), key)| NewBall {
+            content: c,
             embedding: v.as_slice(),
             size: 1.0,
             source: TurnId(src.clone()),
-            chain_key: Some(t.session_id.clone()),
+            chain_key: key.clone(),
         })
         .collect();
 
@@ -335,8 +452,10 @@ async fn archive_batch(
 
     // 保持与单条 archive 的链式语义一致：记下每个会话的最后一球
     if reg.link_weight().is_some() {
-        for (t, id) in req.turns.iter().zip(ids.iter()) {
-            st.set_last_ball(&t.session_id, *id);
+        for (session_id, last_idx) in &turn_last {
+            if let Some(id) = ids.get(*last_idx) {
+                st.set_last_ball(session_id, *id);
+            }
         }
     }
 
@@ -348,22 +467,41 @@ async fn archive_batch(
     }
 
     Ok(Json(ArchiveBatchResp {
-        memory_ids: ids.iter().map(|i| dto::encode_ball_id(*i)).collect(),
+        memory_ids: ids
+            .iter()
+            .map(|i| dto::encode_ball_id(*i))
+            .collect(),
         elapsed_ms: started.elapsed().as_millis() as u64,
     }))
 }
 
 // ============================================================
-// /mem/recall
+// /mem/recall 与 /mem/inject 的公共部分
 // ============================================================
 
-async fn recall(
-    State(reg): State<Arc<Registry>>,
-    Json(req): Json<RecallReq>,
-) -> ServeResult<Json<RecallResp>> {
+/// 召回结果：两个端点共用，只是后续「怎么用」不同
+struct RecallOutcome {
+    request_id: String,
+    /// 空结果（`NoStartingBalls`）时为 `None`
+    output: Option<dayu_core::RecallOutput>,
+    elapsed_ms: u64,
+}
+
+/// 召回的共同部分：解析 profile → 拨时钟 → 嵌入 → 调内核 → 记轨迹
+///
+/// 与 `/mem/recall`、`/mem/inject` 的差异无关的部分全部在这里。
+/// 空结果不当作错误：`NoStartingBalls` 是「没想起来」，不是故障。
+async fn do_recall(
+    reg: &Arc<Registry>,
+    req: &RecallReq,
+    trace: &TraceId,
+) -> ServeResult<RecallOutcome> {
     let started = Instant::now();
     reg.touch();
-    let st = reg.state(&req.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&req.profile)
+        .await
+        .map_err(ServeError::internal)?;
     // 提问时刻决定「现在几点」：衰减、归档判断都按它算
     if let Some(t) = req
         .as_of_date
@@ -377,35 +515,80 @@ async fn recall(
         .await
         .map_err(ServeError::internal)?;
 
-    // 用带 qid 的版本：`request_id` 要能被 `/graph/activation/{id}` 反查
-    let qid = QueryId::new();
+    // 用带 qid 的版本：`request_id` 要能被 `/graph/activation/{id}` 反查。
+    // qid 来自 `X-Request-Id` 头——同一轮里归档和召回因此共享一个 id，
+    // 日志按它 grep 就能看到完整时序。客户端没传时中间件已经生成好了。
+    let qid = QueryId::from_input(Some(&trace.0));
     let request_id = qid.0.clone();
     let output = match st
         .core
-        .recall_with_qid(&st.storage, &qvec, EVAL_SIGNIFICANCE, qid, Some(&req.query))
+        .recall_with_qid(&st.storage, &qvec, qid, Some(&req.query))
         .await
     {
-        Ok(o) => o,
+        Ok(o) => Some(o),
         // 「没有起始球」是正常状态——查不到相关记忆不是故障。
         // 把它当 500 会让 harness 无法区分「检索为空」与「服务挂了」。
         Err(CoreError::Flow(FlowError::NoStartingBalls)) => {
             let elapsed_ms = started.elapsed().as_millis() as u64;
             // 空结果也记轨迹：「为什么什么都没想起来」同样需要能回放
-            reg.traces().record(crate::trace::ActivationTrace::build(
-                request_id.clone(),
-                req.query.clone(),
-                &[],
-                Vec::new(),
-                elapsed_ms,
-            ));
-            return Ok(Json(RecallResp {
+            reg.traces()
+                .record(crate::trace::ActivationTrace::build(
+                    request_id.clone(),
+                    req.query.clone(),
+                    &[],
+                    Vec::new(),
+                    elapsed_ms,
+                ));
+            return Ok(RecallOutcome {
                 request_id,
-                memories: Vec::new(),
+                output: None,
                 elapsed_ms,
-            }));
+            });
         }
         Err(e) => return Err(ServeError::internal(e)),
     };
+
+    Ok(RecallOutcome {
+        request_id,
+        output,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+// ============================================================
+// /mem/recall
+// ============================================================
+
+async fn recall(
+    State(reg): State<Arc<Registry>>,
+    Extension(trace): Extension<TraceId>,
+    Json(req): Json<RecallReq>,
+) -> ServeResult<Json<RecallResp>> {
+    let started = Instant::now();
+    let outcome = do_recall(&reg, &req, &trace).await?;
+    let RecallOutcome {
+        request_id,
+        output,
+        ..
+    } = outcome;
+    let Some(output) = output else {
+        return Ok(Json(RecallResp {
+            request_id,
+            memories: Vec::new(),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        }));
+    };
+
+    let st = reg
+        .state(&req.profile)
+        .await
+        .map_err(ServeError::internal)?;
+    // 嵌入向量只用于诊断字段 `semantic_sim`，重算一次比把 qvec 穿过两层更直接。
+    // 命中缓存时开销可忽略（`embed_cached` 有 LRU）。
+    let qvec = reg
+        .embed_cached(&req.query)
+        .await
+        .map_err(ServeError::internal)?;
 
     // 注入块顺序即流动的排序结果；同一球可能出现在多个块里，按首次出现去重。
     // 去重时保留首次命中的档位与跳数——那是这个球「怎么被想起来」的记录。
@@ -413,17 +596,28 @@ async fn recall(
     let mut rows: Vec<(BallId, &'static str, usize)> = Vec::new();
     for block in &output.injection_blocks {
         let tier = confidence_str(block.confidence);
-        for (k, id) in block.ball_ids.iter().enumerate() {
+        for (k, id) in block
+            .ball_ids
+            .iter()
+            .enumerate()
+        {
             if seen.insert(*id) {
-                let hop = block.hops.get(k).copied().unwrap_or(0);
+                let hop = block
+                    .hops
+                    .get(k)
+                    .copied()
+                    .unwrap_or(0);
                 rows.push((*id, tier, hop));
             }
         }
     }
     rows.truncate(req.top_k);
 
-    let now = chrono::Utc::now();
-    let decay_days = st.core.config().ball_stability_decay_days;
+    let now = st.core.now();
+    let decay_days = st
+        .core
+        .config()
+        .ball_stability_decay_days;
     let mut memories = Vec::with_capacity(rows.len());
     for (id, tier, hop) in rows {
         let Some(ball) = st
@@ -445,9 +639,15 @@ async fn recall(
         memories.push(MemoryOut {
             memory_id: dto::encode_ball_id(id),
             content: text,
-            session_id: source.as_ref().map(|s| s.session_id.clone()),
-            turn_idx: source.as_ref().map(|s| s.turn_idx),
-            session_idx: source.as_ref().map(|s| s.session_idx),
+            session_id: source
+                .as_ref()
+                .map(|s| s.session_id.clone()),
+            turn_idx: source
+                .as_ref()
+                .map(|s| s.turn_idx),
+            session_idx: source
+                .as_ref()
+                .map(|s| s.session_idx),
             status: ball_status_str(ball.status),
             recall: RecallDiag {
                 // TODO(S4)：接入 ActivationTrace 后改为 path_relevance
@@ -466,14 +666,18 @@ async fn recall(
     }
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
-    let injected: Vec<String> = memories.iter().map(|m| m.memory_id.clone()).collect();
-    reg.traces().record(crate::trace::ActivationTrace::build(
-        request_id.clone(),
-        req.query.clone(),
-        &output.lit_balls,
-        injected.clone(),
-        elapsed_ms,
-    ));
+    let injected: Vec<String> = memories
+        .iter()
+        .map(|m| m.memory_id.clone())
+        .collect();
+    reg.traces()
+        .record(crate::trace::ActivationTrace::build(
+            request_id.clone(),
+            req.query.clone(),
+            &output.lit_balls,
+            injected.clone(),
+            elapsed_ms,
+        ));
     reg.publish(crate::event::GraphEvent::Flow(crate::event::FlowSummary {
         request_id: request_id.clone(),
         query: req.query.clone(),
@@ -497,17 +701,84 @@ async fn recall(
 }
 
 // ============================================================
+// /mem/inject
+// ============================================================
+
+/// 召回并直接返回可注入对话的文本
+///
+/// 与 `/mem/recall` 的分工：那个返回球列表供观测（GUI 高亮、评测统计），
+/// 这个返回内核已经拼好的注入文本，调用方不需要知道四档措辞、
+/// 24 字主题截断、块与球的层级关系。
+///
+/// 为什么是 `text/plain` 而不是 JSON：调用方要的就是一段能直接塞进
+/// `messages` 的字符串，包一层 `{"text": ...}` 只是多一次解包。
+/// `request_id` 通过 `X-Request-Id` 头透出，保留 `/graph/activation/{id}` 反查。
+async fn inject(
+    State(reg): State<Arc<Registry>>,
+    Extension(trace): Extension<TraceId>,
+    Json(req): Json<RecallReq>,
+) -> ServeResult<impl IntoResponse> {
+    let outcome = do_recall(&reg, &req, &trace).await?;
+    let text = outcome
+        .output
+        .as_ref()
+        .map(|o| {
+            o.injection_blocks
+                .iter()
+                .map(|b| b.rendered.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_default();
+
+    // 空结果也记轨迹：与 `/mem/recall` 一致，
+    // 否则「注入过但什么都没给」在 `/graph/activation` 里查不到。
+    if let Some(output) = outcome.output.as_ref() {
+        reg.traces()
+            .record(crate::trace::ActivationTrace::build(
+                outcome.request_id.clone(),
+                req.query.clone(),
+                &output.lit_balls,
+                output
+                    .injection_blocks
+                    .iter()
+                    .flat_map(|b| b.ball_ids.iter())
+                    .map(|id| dto::encode_ball_id(*id))
+                    .collect(),
+                outcome.elapsed_ms,
+            ));
+    }
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()),
+            (HeaderName::from_static("x-request-id"), outcome.request_id),
+        ],
+        text,
+    ))
+}
+
+// ============================================================
 // /mem/correct
 // ============================================================
 
+#[tracing::instrument(
+    name = "correct",
+    skip(reg, req),
+    fields(trace_id = %trace.0, target = %req.target)
+)]
 async fn correct(
     State(reg): State<Arc<Registry>>,
+    Extension(trace): Extension<TraceId>,
     Json(req): Json<CorrectReq>,
 ) -> ServeResult<Json<CorrectResp>> {
     reg.touch();
     let ball_id = dto::decode_ball_id(&req.target)
         .ok_or_else(|| ServeError::BadRequest(format!("非法 memory_id：{}", req.target)))?;
-    let st = reg.state(&req.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&req.profile)
+        .await
+        .map_err(ServeError::internal)?;
 
     let op = match req.action {
         CorrectAction::Negate { severity } => CorrectionOp::Negate {
@@ -515,9 +786,8 @@ async fn correct(
             severity,
             reason: req.reason,
         },
-        CorrectAction::Confirm { significance } => CorrectionOp::Confirm {
+        CorrectAction::Confirm => CorrectionOp::Confirm {
             ball_id,
-            significance,
             reason: req.reason,
         },
         CorrectAction::RemoveContent { content_id } => CorrectionOp::RemoveContent {
@@ -537,6 +807,7 @@ async fn correct(
         &st.storage,
         op,
         "http",
+        st.core.now(),
     )
     .await
     .map_err(ServeError::internal)?;

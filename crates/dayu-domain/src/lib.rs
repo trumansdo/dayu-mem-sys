@@ -4,12 +4,13 @@
 //! 零外部依赖（除标准库和必要的序列化/错误处理）。
 //! 所有模块都依赖本 crate，本 crate 不依赖任何 workspace 内 crate。
 
-pub mod types;
-pub mod traits;
 pub mod error;
 pub mod math;
+pub mod multivec;
+pub mod traits;
+pub mod types;
 
 // 重导出常用类型
-pub use types::*;
-pub use traits::*;
 pub use error::*;
+pub use traits::*;
+pub use types::*;

@@ -62,7 +62,8 @@ impl ProfileState {
 
     /// 写入布局缓存
     pub fn store_layout(&self, version: u64, layout: crate::layout::Layout) {
-        self.layout.store(Some(Arc::new(layout)));
+        self.layout
+            .store(Some(Arc::new(layout)));
         self.layout_version
             .store(version, std::sync::atomic::Ordering::Release);
     }
@@ -191,12 +192,16 @@ impl Registry {
 
     /// 记一次请求（离线巩固靠它判断空闲）
     pub fn touch(&self) {
-        self.last_request_at.store(now_unix(), Ordering::Relaxed);
+        self.last_request_at
+            .store(now_unix(), Ordering::Relaxed);
     }
 
     /// 距上次请求过了多少秒
     pub fn idle_secs(&self) -> i64 {
-        now_unix() - self.last_request_at.load(Ordering::Relaxed)
+        now_unix()
+            - self
+                .last_request_at
+                .load(Ordering::Relaxed)
     }
 
     /// 空闲是否达到阈值
@@ -239,7 +244,9 @@ impl Registry {
 
     /// 进程已运行秒数
     pub fn uptime_secs(&self) -> u64 {
-        self.started_at.elapsed().as_secs()
+        self.started_at
+            .elapsed()
+            .as_secs()
     }
 
     pub fn dim(&self) -> usize {
@@ -248,6 +255,11 @@ impl Registry {
 
     pub fn link_weight(&self) -> Option<f64> {
         self.link_weight
+    }
+
+    /// 嵌入后端。切分流水线（`dayu_chunk::chunk_text`）需要它算句级嵌入。
+    pub fn backend(&self) -> &Arc<dyn EmbeddingBackend> {
+        &self.backend
     }
 
     /// 取（必要时创建）profile 的状态
@@ -343,7 +355,8 @@ impl Registry {
     /// 一眼能看出文件属于谁；`.vec` / `.wal` / `.pld.<gen>` 等伴随文件由
     /// triviumdb 自行追加。
     fn db_path(&self, profile: &str) -> PathBuf {
-        self.store_dir.join(db_file_name(profile))
+        self.store_dir
+            .join(db_file_name(profile))
     }
 
     /// 删除 profile 的全部分片文件
@@ -359,7 +372,11 @@ impl Registry {
 
         let targets: Vec<PathBuf> = entries
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&prefix)
+            })
             .map(|e| e.path())
             .collect();
 
@@ -386,7 +403,8 @@ fn remove_with_retry(path: &Path) -> anyhow::Result<()> {
     Err(anyhow::anyhow!(
         "删除 {} 失败（文件可能仍被占用）：{}",
         path.display(),
-        last.map(|e| e.to_string()).unwrap_or_default()
+        last.map(|e| e.to_string())
+            .unwrap_or_default()
     ))
 }
 
@@ -405,19 +423,9 @@ fn now_unix() -> i64 {
 fn sanitize(profile: &str) -> String {
     let s: String = profile
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    if s.is_empty() {
-        DEFAULT_PROFILE.to_string()
-    } else {
-        s
-    }
+    if s.is_empty() { DEFAULT_PROFILE.to_string() } else { s }
 }
 
 /// profile → 库文件名（不含目录）
@@ -436,6 +444,12 @@ pub struct SourceTurn {
     pub turn_idx: i64,
     #[serde(default)]
     pub session_idx: i64,
+    /// 说话方：`user` / `assistant` / `tool`。
+    ///
+    /// 存进球的 `Content.source`，用于区分「用户陈述的事实」和「模型的推测」。
+    /// `#[serde(default)]` 保证老数据的 source JSON 仍能反序列化。
+    #[serde(default)]
+    pub role: String,
 }
 
 impl SourceTurn {
@@ -495,24 +509,26 @@ mod tests {
             embedding_dim: Some(16),
             ..Default::default()
         };
-        let backend = dayu_core::load_embedding_backend(&cfg).await.unwrap();
-        let reg = Registry::new(
-            Arc::new(cfg),
-            backend,
-            dir.path().to_path_buf(),
-            None,
-        )
-        .unwrap();
+        let backend = dayu_core::load_embedding_backend(&cfg)
+            .await
+            .unwrap();
+        let reg = Registry::new(Arc::new(cfg), backend, dir.path().to_path_buf(), None).unwrap();
 
-        reg.state("human").await.unwrap();
+        reg.state("human")
+            .await
+            .unwrap();
         reg.state("小红").await.unwrap();
 
         assert!(
-            dir.path().join("human_dayu_mem.tdb").exists(),
+            dir.path()
+                .join("human_dayu_mem.tdb")
+                .exists(),
             "缺省 profile 应落到 human_dayu_mem.tdb"
         );
         assert!(
-            dir.path().join("小红_dayu_mem.tdb").exists(),
+            dir.path()
+                .join("小红_dayu_mem.tdb")
+                .exists(),
             "中文 profile 应保留原名，不得抹成下划线"
         );
         assert_eq!(reg.profile_names().len(), 2, "两个 profile 各自独立注册");
@@ -524,11 +540,18 @@ mod tests {
             session_id: "s|1".into(),
             turn_idx: 7,
             session_idx: 2,
+            role: "assistant".into(),
         };
         let back = SourceTurn::decode(&s.encode()).unwrap();
         assert_eq!(back.session_id, "s|1", "分隔符不应参与编码");
         assert_eq!(back.turn_idx, 7);
         assert_eq!(back.session_idx, 2);
+        assert_eq!(back.role, "assistant");
         assert!(SourceTurn::decode("").is_none());
+
+        // 老数据的 source JSON 没有 role，必须仍能反序列化。
+        let legacy = r#"{"session_id":"s","turn_idx":1,"session_idx":0}"#;
+        let old = SourceTurn::decode(legacy).expect("老数据应可解码");
+        assert_eq!(old.role, "", "缺 role 时默认空串");
     }
 }

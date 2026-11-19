@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use dayu_domain::error::CoreError;
 use dayu_domain::traits::{EmbeddingBackend, StorageBackend};
 use dayu_domain::types::*;
@@ -39,8 +39,12 @@ pub async fn split_ball(
     storage: &dyn StorageBackend,
     backend: &dyn EmbeddingBackend,
     ball_id: BallId,
+    now: DateTime<Utc>,
 ) -> Result<Option<SplitOutcome>, CoreError> {
-    let Some(ball) = storage.get_ball(ball_id).await? else {
+    let Some(ball) = storage
+        .get_ball(ball_id)
+        .await?
+    else {
         return Ok(None);
     };
     let contents: Vec<Content> = ball
@@ -73,8 +77,9 @@ pub async fn split_ball(
         return Ok(None);
     }
 
-    let now = Utc::now();
-    let mut tx = storage.begin_transaction().await?;
+    let mut tx = storage
+        .begin_transaction()
+        .await?;
     let total = contents.len() as f64;
 
     // 保留最大簇（减少写入量，也让原球 id 继续可用）
@@ -86,7 +91,10 @@ pub async fn split_ball(
     let keep_ids = clusters[keep_idx].clone();
 
     let mut updated = ball.clone();
-    updated.content_list = keep_ids.iter().map(|i| contents[*i].clone()).collect();
+    updated.content_list = keep_ids
+        .iter()
+        .map(|i| contents[*i].clone())
+        .collect();
     // 条目 89 的对称操作：强度按内容数占比分到各簇，总量守恒
     updated.ball_stored_size =
         (ball.ball_stored_size * keep_ids.len() as f64 / total).clamp(0.0, ball.ball_size_ceiling);
@@ -97,14 +105,22 @@ pub async fn split_ball(
         if idx == keep_idx {
             continue;
         }
-        let new_id = storage.allocate_ball_id().await?;
-        let centroid = normalize(&mean_vector(&ids.iter().map(|i| &embeddings[*i]).collect::<Vec<_>>()));
+        let new_id = storage
+            .allocate_ball_id()
+            .await?;
+        let centroid = normalize(&mean_vector(
+            &ids.iter()
+                .map(|i| &embeddings[*i])
+                .collect::<Vec<_>>(),
+        ));
         let mut nb = ball.clone();
         nb.id = new_id;
         nb.embedding = centroid.clone();
-        nb.content_list = ids.iter().map(|i| contents[*i].clone()).collect();
-        nb.ball_stored_size =
-            (ball.ball_stored_size * ids.len() as f64 / total).clamp(0.0, ball.ball_size_ceiling);
+        nb.content_list = ids
+            .iter()
+            .map(|i| contents[*i].clone())
+            .collect();
+        nb.ball_stored_size = (ball.ball_stored_size * ids.len() as f64 / total).clamp(0.0, ball.ball_size_ceiling);
         nb.created_at = now;
         nb.last_watered = now;
         nb.status = BallStatus::Active;
@@ -112,15 +128,18 @@ pub async fn split_ball(
 
         // 簇之间建一条弱管道：它们曾经被当成同一个球，说明有关联，
         // 只是关联不足以维持合并。w 取两簇质心余弦 × 0.3（与离线补边同构）。
-        let w = f64::from(dayu_domain::math::cosine_similarity(&centroid, &updated.embedding).unwrap_or(0.0))
-            * 0.3;
+        let w = f64::from(dayu_domain::math::cosine_similarity(&centroid, &updated.embedding).unwrap_or(0.0)) * 0.3;
         if w > 0.0 {
             let pipe = Pipe {
-                id: storage.allocate_pipe_id().await?,
+                id: storage
+                    .allocate_pipe_id()
+                    .await?,
                 a: new_id.min(ball_id),
                 b: new_id.max(ball_id),
                 pipe_base_thickness: w,
-                pipe_stability: config.create.ball_stability_init,
+                pipe_stability: config
+                    .create
+                    .ball_stability_init,
                 last_blocked_at: None,
                 blocked_pass_count_stored: 0,
                 last_flowed: now,
@@ -155,15 +174,11 @@ pub async fn split_ball(
         reversible: false,
     };
     let log_id = log.id;
-    tx.append_correction_log(log).await?;
+    tx.append_correction_log(log)
+        .await?;
     tx.commit().await?;
 
-    tracing::info!(
-        ball_id = ball_id.0,
-        clusters = clusters.len(),
-        created = created.len(),
-        "球已分裂"
-    );
+    tracing::info!(ball_id = ball_id.0, clusters = clusters.len(), created = created.len(), "球已分裂");
     Ok(Some(SplitOutcome {
         kept: ball_id,
         created,
@@ -185,9 +200,7 @@ pub fn cohesion(vectors: &[Vec<f32>]) -> f64 {
     let mut pairs = 0usize;
     for i in 0..vectors.len() {
         for j in (i + 1)..vectors.len() {
-            sum += f64::from(
-                dayu_domain::math::cosine_similarity(&vectors[i], &vectors[j]).unwrap_or(0.0),
-            );
+            sum += f64::from(dayu_domain::math::cosine_similarity(&vectors[i], &vectors[j]).unwrap_or(0.0));
             pairs += 1;
         }
     }
@@ -212,8 +225,7 @@ fn cluster_by_similarity(embeddings: &[Vec<f32>], threshold: f64) -> Vec<Vec<usi
             if assigned[j] {
                 continue;
             }
-            let sim = dayu_domain::math::cosine_similarity(&embeddings[i], &embeddings[j])
-                .unwrap_or(0.0);
+            let sim = dayu_domain::math::cosine_similarity(&embeddings[i], &embeddings[j]).unwrap_or(0.0);
             if f64::from(sim) >= threshold {
                 assigned[j] = true;
                 cluster.push(j);
@@ -239,16 +251,23 @@ fn mean_vector(vecs: &[&Vec<f32>]) -> Vec<f32> {
         }
     }
     let n = vecs.len() as f32;
-    out.iter_mut().for_each(|o| *o /= n);
+    out.iter_mut()
+        .for_each(|o| *o /= n);
     out
 }
 
 fn normalize(v: &[f32]) -> Vec<f32> {
-    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm = v
+        .iter()
+        .map(|x| x * x)
+        .sum::<f32>()
+        .sqrt();
     if norm <= f32::EPSILON {
         return v.to_vec();
     }
-    v.iter().map(|x| x / norm).collect()
+    v.iter()
+        .map(|x| x / norm)
+        .collect()
 }
 
 /// 内容嵌入缓存（测试用：按文本返回预设向量）
@@ -264,10 +283,7 @@ impl EmbeddingBackend for FixedEmbeddings {
             .ok_or_else(|| dayu_domain::error::EmbeddingError::InferenceFailed(format!("未预置: {text}")))
     }
 
-    async fn embed_batch(
-        &self,
-        texts: &[String],
-    ) -> Result<Vec<Vec<f32>>, dayu_domain::error::EmbeddingError> {
+    async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, dayu_domain::error::EmbeddingError> {
         let mut out = Vec::with_capacity(texts.len());
         for t in texts {
             out.push(self.embed(t).await?);
@@ -276,7 +292,11 @@ impl EmbeddingBackend for FixedEmbeddings {
     }
 
     fn dimension(&self) -> usize {
-        self.0.values().next().map(|v| v.len()).unwrap_or(0)
+        self.0
+            .values()
+            .next()
+            .map(|v| v.len())
+            .unwrap_or(0)
     }
 }
 
@@ -315,11 +335,14 @@ pub async fn sweep(
     storage: &dyn StorageBackend,
     backend: &dyn EmbeddingBackend,
     dry_run: Option<bool>,
+    now: DateTime<Utc>,
 ) -> Result<SplitReport, CoreError> {
     let cfg = &config.split;
     let dry_run = dry_run.unwrap_or(cfg.dry_run);
 
-    let mut balls = storage.list_balls(Some(BallStatus::Active)).await?;
+    let mut balls = storage
+        .list_balls(Some(BallStatus::Active))
+        .await?;
     balls.truncate(cfg.max_balls);
 
     let mut report = SplitReport {
@@ -354,7 +377,10 @@ pub async fn sweep(
                 .filter(|c| c.status == ContentStatus::Active)
                 .map(|c| c.text.clone())
                 .collect();
-            let Ok(vectors) = backend.embed_batch(&texts).await else {
+            let Ok(vectors) = backend
+                .embed_batch(&texts)
+                .await
+            else {
                 continue;
             };
             if vectors.len() != texts.len() {
@@ -372,7 +398,7 @@ pub async fn sweep(
             continue;
         }
 
-        match split_ball(config, storage, backend, ball.id).await {
+        match split_ball(config, storage, backend, ball.id, now).await {
             Ok(Some(outcome)) => {
                 report.split += 1;
                 report.new_balls += outcome.created.len();

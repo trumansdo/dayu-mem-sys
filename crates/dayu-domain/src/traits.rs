@@ -6,8 +6,9 @@
 //! - EmbeddingBackend：嵌入抽象
 //! - Clock：时间抽象（可测试性）
 
-use crate::types::*;
 use crate::error::*;
+use crate::multivec::MultiVector;
+use crate::types::*;
 use async_trait::async_trait;
 
 // ============================================================
@@ -24,18 +25,10 @@ pub trait StorageBackend: Send + Sync {
     async fn get_balls(&self, ids: &[BallId]) -> Result<Vec<Ball>, StorageError>;
 
     /// 加载子图：从起始球出发，加载 N 跳邻居
-    async fn load_subgraph(
-        &self,
-        starts: &[BallId],
-        depth: usize,
-    ) -> Result<SubGraph, StorageError>;
+    async fn load_subgraph(&self, starts: &[BallId], depth: usize) -> Result<SubGraph, StorageError>;
 
     /// 按嵌入向量检索 Top-K 球
-    async fn search_by_embedding(
-        &self,
-        query: &[f32],
-        top_k: usize,
-    ) -> Result<Vec<(BallId, f32)>, StorageError>;
+    async fn search_by_embedding(&self, query: &[f32], top_k: usize) -> Result<Vec<(BallId, f32)>, StorageError>;
 
     /// 获取活跃球总数
     async fn active_ball_count(&self) -> Result<usize, StorageError>;
@@ -61,6 +54,25 @@ pub trait StorageBackend: Send + Sync {
     ///
     /// 冷层是「被淘汰出内容列表的旧内容」，按球 ID 索引。没有则返回空。
     async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError>;
+
+    /// 读某个球的多向量（`docs/16` §5.1）
+    ///
+    /// 多向量是 1024 维 × N token 的稠密矩阵，与球的其余字段体积相差
+    /// 两个数量级，所以**单独存一个节点**（`MULTIVECTOR_BASE - ball_id`），
+    /// 而不是塞进 `Ball` 的 payload。这样 `list_balls` / `load_subgraph`
+    /// 这类路径不会被迫把几十 MB 的向量一起读上来。
+    ///
+    /// 没开启多向量通道时返回 `None`。
+    async fn get_multivector(&self, ball_id: BallId) -> Result<Option<MultiVector>, StorageError>;
+
+    /// 批量读多向量（顺序与 `ids` 一致，缺失位置为 `None`）
+    ///
+    /// 检索路径一次要取 Top-K 个球的多向量，逐个 `await` 会让往返次数
+    /// 等于候选数。批量读把往返压到一次。
+    async fn get_multivectors(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<Option<MultiVector>>, StorageError>;
 
     /// 最近一次注入快照（没有则 `None`）
     ///
@@ -93,6 +105,17 @@ pub trait StorageTx: Send + Sync {
     /// 插入或更新球
     async fn upsert_ball(&mut self, ball: &Ball) -> Result<(), StorageError>;
 
+    /// 插入或替换球的多向量（`docs/16` §5.1）
+    ///
+    /// 与 `upsert_ball` 分开调用而不是合并：多向量的编码是**异步且可能失败**的
+    /// （模型没加载、文本过长），失败了球本身仍应写入。拆开让「球写入」
+    /// 和「向量写入」各自独立成败。
+    async fn upsert_multivector(
+        &mut self,
+        ball_id: BallId,
+        mv: &MultiVector,
+    ) -> Result<(), StorageError>;
+
     /// 累加球水量（**只记变化量，不物化**）
     ///
     /// 与旧 `increment_ball_size` 的区别：旧版在这里读基线、算 `room`、
@@ -121,11 +144,7 @@ pub trait StorageTx: Send + Sync {
     ///
     /// 归档/唤醒都走这一个方法，不引入临时状态：归档球被检索命中即直接
     /// 翻回 `Active`，下一次流动它就当作普通球参与。
-    async fn update_ball_status(
-        &mut self,
-        id: BallId,
-        status: BallStatus,
-    ) -> Result<(), StorageError>;
+    async fn update_ball_status(&mut self, id: BallId, status: BallStatus) -> Result<(), StorageError>;
 
     /// 插入或更新管道（**完整覆盖**，只用于新建 / 合并 / 重定向）
     ///
@@ -174,19 +193,12 @@ pub trait StorageTx: Send + Sync {
     ///
     /// 淘汰不是删除：内容从球的 `content_list` 移除，但原文留在冷层，
     /// 按球 ID 可回源。这是「降低可提取性」而不是「销毁」。
-    async fn append_cold_contents(
-        &mut self,
-        ball_id: BallId,
-        contents: Vec<Content>,
-    ) -> Result<(), StorageError>;
+    async fn append_cold_contents(&mut self, ball_id: BallId, contents: Vec<Content>) -> Result<(), StorageError>;
 
     /// 记录一次注入快照（条目 91：隐式纠正的输入）
     ///
     /// 保留最近若干轮（由实现侧决定上限），供 `archive_turn` 时的矛盾检测使用。
-    async fn append_injection_snapshot(
-        &mut self,
-        snapshot: InjectionSnapshot,
-    ) -> Result<(), StorageError>;
+    async fn append_injection_snapshot(&mut self, snapshot: InjectionSnapshot) -> Result<(), StorageError>;
 
     /// 追加一条纠正审计记录（条目 87：审计先行，与状态变更同事务）
     ///
@@ -240,6 +252,49 @@ pub trait EmbeddingBackend: Send + Sync {
 }
 
 // ============================================================
+// 多向量（token 级）编码
+// ============================================================
+
+/// 多向量（token 级）编码后端
+///
+/// 与 [`EmbeddingBackend`] 分开定义，而不是在它上面加方法，理由有三：
+///
+/// 1. **能力不同**：HTTP / ORT 单向量后端**不提供** token 级表示，强行加方法
+///    只能返回 `Err` 或 `None`，把「不支持」伪装成「运行时失败」。
+/// 2. **模型可以不同**：单向量是 bge-m3（1024 维），多向量是 ColBERT（128 维），
+///    两者来自不同模型、不同生命周期。
+/// 3. **可选降级**：多向量后端不存在时，调用方回退单通道（`docs/16` §3.4），
+///    这个「没有」是类型层面的 `Option<Arc<dyn MultiVectorBackend>>`，
+///    不是运行时的 `Result::Err`。
+///
+/// **实现约束**：返回的每个 token 向量必须已 L2 归一化。
+/// 否则 `dot != cosine`，`maxsim_norm` 的 `[0, 1]` 假设失效
+/// （`docs/16` §5.2.3 要点 7）。实现方在返回前必须归一化。
+#[async_trait]
+pub trait MultiVectorBackend: Send + Sync {
+    /// 编码单条文本为 token 级多向量
+    async fn encode_tokens(&self, text: &str) -> Result<MultiVector, EmbeddingError>;
+
+    /// 批量编码
+    ///
+    /// 默认实现逐条调用 [`encode_tokens`](Self::encode_tokens)；
+    /// 有批处理能力的后端应覆盖它。
+    async fn encode_tokens_batch(
+        &self,
+        texts: &[String],
+    ) -> Result<Vec<MultiVector>, EmbeddingError> {
+        let mut out = Vec::with_capacity(texts.len());
+        for t in texts {
+            out.push(self.encode_tokens(t).await?);
+        }
+        Ok(out)
+    }
+
+    /// 每 token 维度
+    fn token_dim(&self) -> usize;
+}
+
+// ============================================================
 // 时间抽象
 // ============================================================
 
@@ -282,7 +337,10 @@ impl MockClock {
     /// 锁中毒时直接取回内部值——时钟数据是单个 `Option<DateTime>`，
     /// 不存在「写了一半」的中间状态，恢复它是安全的。
     pub fn set(&self, t: chrono::DateTime<chrono::Utc>) {
-        *self.inner.write().unwrap_or_else(|e| e.into_inner()) = Some(t);
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(t);
     }
 }
 

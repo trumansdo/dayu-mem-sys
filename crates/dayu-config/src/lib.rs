@@ -8,8 +8,8 @@
 //! 备份保留用户手写的注释与字段顺序；写回的是 `toml::to_string_pretty`
 //! 的输出，因此原文件里的注释会在热更新后消失——这是“重新生成”的代价。
 
-pub mod audit;
-
+pub mod audit;
+
 use arc_swap::ArcSwap;
 use dayu_domain::types::{Config, ConsolidationConfig, MergeConfig, SplitConfig};
 use std::path::{Path, PathBuf};
@@ -124,7 +124,8 @@ impl ConfigManager {
 
     fn store(&self, config: Config) -> Arc<Config> {
         let arc = Arc::new(config);
-        self.inner.store(Arc::clone(&arc));
+        self.inner
+            .store(Arc::clone(&arc));
         arc
     }
 }
@@ -174,19 +175,13 @@ fn write_config(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 /// 校验配置合法性
 pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
     if config.max_flow_depth == 0 {
-        return Err(ConfigError::Validation(
-            "max_flow_depth 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("max_flow_depth 必须 > 0".into()));
     }
     if config.max_lit_ball_count == 0 {
-        return Err(ConfigError::Validation(
-            "max_lit_ball_count 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("max_lit_ball_count 必须 > 0".into()));
     }
     if config.start_top_n == 0 {
-        return Err(ConfigError::Validation(
-            "start_top_n 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("start_top_n 必须 > 0".into()));
     }
     // 条目 8「除零防御」：下限不能是 0。
     // threshold=0 等于「任何球都是起始球」，会让注水分配的 Σcos 可能为 0；
@@ -214,10 +209,7 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     if c.ball_stability_init <= 0.0 {
-        return Err(ConfigError::Validation(format!(
-            "ball_stability_init 必须 > 0，当前: {}",
-            c.ball_stability_init
-        )));
+        return Err(ConfigError::Validation(format!("ball_stability_init 必须 > 0，当前: {}", c.ball_stability_init)));
     }
     if c.new_pipe_threshold <= 0.0 || c.new_pipe_threshold > 1.0 {
         return Err(ConfigError::Validation(format!(
@@ -251,9 +243,7 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
     // 条目 16 的联合约束：`size_init_min` 的保底必须在「第一次被注水」时仍成立，
     // 而不是只在创建瞬间成立。取 7 天作为「创建到首次被注水」的预期间隔。
     const DT_FIRST_DAYS: f64 = 7.0;
-    let first_supplement = c.size_init_min
-        * (-DT_FIRST_DAYS / c.ball_stability_init).exp()
-        * config.supplement_ratio;
+    let first_supplement = c.size_init_min * (-DT_FIRST_DAYS / c.ball_stability_init).exp() * config.supplement_ratio;
     if first_supplement < config.min_water_threshold {
         return Err(ConfigError::Validation(format!(
             "size_init_min 与 ball_stability_init 不匹配：7 天后可释放补充 {first_supplement:.4} \
@@ -268,9 +258,7 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     if config.total_water_budget <= 0.0 {
-        return Err(ConfigError::Validation(
-            "total_water_budget 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("total_water_budget 必须 > 0".into()));
     }
     if config.supplement_ratio < 0.0 || config.supplement_ratio > 1.0 {
         return Err(ConfigError::Validation(format!(
@@ -279,22 +267,13 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     if config.base_loss <= 0.0 || config.base_loss >= 1.0 {
-        return Err(ConfigError::Validation(format!(
-            "base_loss 必须在 (0,1) 范围内，当前: {}",
-            config.base_loss
-        )));
+        return Err(ConfigError::Validation(format!("base_loss 必须在 (0,1) 范围内，当前: {}", config.base_loss)));
     }
     if config.loss_pipe_factor < 0.0 {
-        return Err(ConfigError::Validation(format!(
-            "loss_pipe_factor 必须 >= 0，当前: {}",
-            config.loss_pipe_factor
-        )));
+        return Err(ConfigError::Validation(format!("loss_pipe_factor 必须 >= 0，当前: {}", config.loss_pipe_factor)));
     }
     if config.loss_max <= 0.0 || config.loss_max >= 1.0 {
-        return Err(ConfigError::Validation(format!(
-            "loss_max 必须在 (0,1) 范围内，当前: {}",
-            config.loss_max
-        )));
+        return Err(ConfigError::Validation(format!("loss_max 必须在 (0,1) 范围内，当前: {}", config.loss_max)));
     }
     // base_loss + base_loss × loss_pipe_factor 必须 < 1.0，否则 loss_max 形同虚设
     if config.base_loss * (1.0 + config.loss_pipe_factor) >= 1.0 {
@@ -304,9 +283,7 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     if config.min_water_threshold < 0.0 {
-        return Err(ConfigError::Validation(
-            "min_water_threshold 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("min_water_threshold 必须 >= 0".into()));
     }
     if !(0.0..=1.0).contains(&config.strengthen_eligibility_threshold) {
         return Err(ConfigError::Validation(
@@ -319,47 +296,25 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         ));
     }
     if config.base_reinforcement < 0.0 {
-        return Err(ConfigError::Validation(
-            "base_reinforcement 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("base_reinforcement 必须 >= 0".into()));
     }
     if config.supplement_reinforce_ratio < 0.0 {
-        return Err(ConfigError::Validation(
-            "supplement_reinforce_ratio 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("supplement_reinforce_ratio 必须 >= 0".into()));
     }
     if config.min_reinforcement_threshold < 0.0 {
-        return Err(ConfigError::Validation(
-            "min_reinforcement_threshold 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("min_reinforcement_threshold 必须 >= 0".into()));
     }
     if config.pipe_strengthen_factor < 0.0 {
-        return Err(ConfigError::Validation(
-            "pipe_strengthen_factor 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("pipe_strengthen_factor 必须 >= 0".into()));
     }
     if config.min_pipe_reinforce_threshold < 0.0 {
-        return Err(ConfigError::Validation(
-            "min_pipe_reinforce_threshold 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("min_pipe_reinforce_threshold 必须 >= 0".into()));
     }
     if config.token_budget == 0 {
-        return Err(ConfigError::Validation(
-            "token_budget 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("token_budget 必须 > 0".into()));
     }
     if config.max_balls_per_inject == 0 {
-        return Err(ConfigError::Validation(
-            "max_balls_per_inject 必须 > 0".into(),
-        ));
-    }
-    // 条目 8.3：归属阈值必须是 (0, 1]。0 会让所有候选都归属（等于从不新建球），
-    // 1 会让任何候选都无法归属（等于每句都建新球），两端都是坏配置。
-    if !(config.judge_belong_threshold > 0.0 && config.judge_belong_threshold <= 1.0) {
-        return Err(ConfigError::Validation(format!(
-            "judge_belong_threshold 必须在 (0,1] 范围内，当前: {}",
-            config.judge_belong_threshold
-        )));
+        return Err(ConfigError::Validation("max_balls_per_inject 必须 > 0".into()));
     }
     if config.render_clear_threshold < 0.0 || config.render_clear_threshold > 1.0 {
         return Err(ConfigError::Validation(format!(
@@ -393,9 +348,7 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     // 补充阈值必须高于起始阈值，否则“够格补充的球”早就被选成起始球了
-    if config.supplement_threshold <= config.start_ball_threshold
-        || config.supplement_threshold >= 1.0
-    {
+    if config.supplement_threshold <= config.start_ball_threshold || config.supplement_threshold >= 1.0 {
         return Err(ConfigError::Validation(format!(
             "supplement_threshold ({}) 必须在 (start_ball_threshold={}, 1.0) 内",
             config.supplement_threshold, config.start_ball_threshold
@@ -408,19 +361,13 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
         )));
     }
     if config.sort_exponent_b < 0.0 {
-        return Err(ConfigError::Validation(
-            "sort_exponent_b 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("sort_exponent_b 必须 >= 0".into()));
     }
     if config.tokens_per_size <= 0.0 {
-        return Err(ConfigError::Validation(
-            "tokens_per_size 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("tokens_per_size 必须 > 0".into()));
     }
     if config.size_saturation_gamma < 0.0 {
-        return Err(ConfigError::Validation(
-            "size_saturation_gamma 必须 >= 0".into(),
-        ));
+        return Err(ConfigError::Validation("size_saturation_gamma 必须 >= 0".into()));
     }
     validate_merge(&config.merge)?;
     validate_split(&config.split)?;
@@ -445,9 +392,7 @@ fn validate_consolidation(c: &ConsolidationConfig) -> Result<(), ConfigError> {
         )));
     }
     if c.max_profiles_per_round == 0 {
-        return Err(ConfigError::Validation(
-            "consolidation.max_profiles_per_round 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("consolidation.max_profiles_per_round 必须 > 0".into()));
     }
     Ok(())
 }
@@ -476,20 +421,13 @@ fn validate_split(s: &SplitConfig) -> Result<(), ConfigError> {
     }
     // 一条内容谈不上「两两平均余弦」，至少两条
     if s.min_contents < 2 {
-        return Err(ConfigError::Validation(format!(
-            "split.min_contents 必须 >= 2，当前: {}",
-            s.min_contents
-        )));
+        return Err(ConfigError::Validation(format!("split.min_contents 必须 >= 2，当前: {}", s.min_contents)));
     }
     if s.max_balls == 0 {
-        return Err(ConfigError::Validation(
-            "split.max_balls 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("split.max_balls 必须 > 0".into()));
     }
     if s.max_splits == 0 {
-        return Err(ConfigError::Validation(
-            "split.max_splits 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("split.max_splits 必须 > 0".into()));
     }
     Ok(())
 }
@@ -500,10 +438,9 @@ fn validate_merge(m: &MergeConfig) -> Result<(), ConfigError> {
     // 阈值低于它必然把否定句合并掉，这类错误静默且不可逆。
     const MIN_THRESHOLD: f64 = 0.80;
 
-    for (name, value) in [
-        ("merge.write_threshold", m.write_threshold),
-        ("merge.offline_threshold", m.offline_threshold),
-    ] {
+    for (name, value) in
+        [("merge.write_threshold", m.write_threshold), ("merge.offline_threshold", m.offline_threshold)]
+    {
         if !value.is_finite() || !(MIN_THRESHOLD..=1.0).contains(&value) {
             return Err(ConfigError::Validation(format!(
                 "{name} 必须在 [{MIN_THRESHOLD}, 1.0] 内（低于 {MIN_THRESHOLD} 会把语义反转当成重复记忆合并），当前: {value}"
@@ -518,24 +455,16 @@ fn validate_merge(m: &MergeConfig) -> Result<(), ConfigError> {
         )));
     }
     if m.write_top_k == 0 {
-        return Err(ConfigError::Validation(
-            "merge.write_top_k 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("merge.write_top_k 必须 > 0".into()));
     }
     if m.offline_max_balls == 0 {
-        return Err(ConfigError::Validation(
-            "merge.offline_max_balls 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("merge.offline_max_balls 必须 > 0".into()));
     }
     if m.offline_neighbor_k == 0 {
-        return Err(ConfigError::Validation(
-            "merge.offline_neighbor_k 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("merge.offline_neighbor_k 必须 > 0".into()));
     }
     if m.offline_max_merges == 0 {
-        return Err(ConfigError::Validation(
-            "merge.offline_max_merges 必须 > 0".into(),
-        ));
+        return Err(ConfigError::Validation("merge.offline_max_merges 必须 > 0".into()));
     }
     Ok(())
 }
@@ -586,7 +515,6 @@ embedding_tokenizer_path = "models/infinilabs/pizza-embed-zh-small-v1/tokenizer.
 token_budget = 2048
 max_balls_per_inject = 10
 judge_backend = "Rule"
-judge_belong_threshold = 0.90
 render_clear_threshold = 0.7
 render_deep_impression_threshold = 0.6
 render_impression_threshold = 0.5
@@ -627,10 +555,7 @@ impression_threshold = 0.3
         let mut config = Config::default();
         config.merge.write_threshold = 0.85;
         config.merge.offline_threshold = 0.90;
-        assert!(
-            validate_config(&config).is_err(),
-            "写入端比离线松，等于新记忆更容易被吞掉"
-        );
+        assert!(validate_config(&config).is_err(), "写入端比离线松，等于新记忆更容易被吞掉");
     }
 
     #[test]
@@ -689,7 +614,9 @@ dry_run = true
         let mut config = Config::default();
         config.split.cohesion_threshold = 0.8;
         config.split.cluster_threshold = 0.75;
-        let err = validate_config(&config).unwrap_err().to_string();
+        let err = validate_config(&config)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("cluster_threshold"), "报错要指向具体字段：{err}");
     }
 
@@ -702,10 +629,9 @@ dry_run = true
 
     #[test]
     fn split_zero_limits_are_rejected() {
-        for mutate in [
-            (|c: &mut Config| c.split.max_balls = 0) as fn(&mut Config),
-            |c: &mut Config| c.split.max_splits = 0,
-        ] {
+        for mutate in
+            [(|c: &mut Config| c.split.max_balls = 0) as fn(&mut Config), |c: &mut Config| c.split.max_splits = 0]
+        {
             let mut config = Config::default();
             mutate(&mut config);
             assert!(validate_config(&config).is_err());
@@ -725,22 +651,38 @@ max_profiles_per_round = 4
         );
         let config: Config = toml::from_str(&toml).unwrap();
         assert!(config.consolidation.enabled);
-        assert_eq!(config.consolidation.interval_secs, 1800);
+        assert_eq!(
+            config
+                .consolidation
+                .interval_secs,
+            1800
+        );
         assert_eq!(config.consolidation.idle_secs, 120);
-        assert_eq!(config.consolidation.max_profiles_per_round, 4);
+        assert_eq!(
+            config
+                .consolidation
+                .max_profiles_per_round,
+            4
+        );
     }
 
     #[test]
     fn consolidation_defaults_are_disabled() {
         // profile 数 = 样本数，默认开着会把评测拖慢
-        assert!(!Config::default().consolidation.enabled);
+        assert!(
+            !Config::default()
+                .consolidation
+                .enabled
+        );
     }
 
     #[test]
     fn consolidation_idle_must_be_less_than_interval() {
         let mut config = Config::default();
         config.consolidation.enabled = true;
-        config.consolidation.interval_secs = 300;
+        config
+            .consolidation
+            .interval_secs = 300;
         config.consolidation.idle_secs = 300;
         assert!(validate_config(&config).is_err(), "空闲阈值必须小于间隔");
     }
@@ -749,7 +691,9 @@ max_profiles_per_round = 4
     fn consolidation_interval_floor_is_60s() {
         let mut config = Config::default();
         config.consolidation.enabled = true;
-        config.consolidation.interval_secs = 10;
+        config
+            .consolidation
+            .interval_secs = 10;
         config.consolidation.idle_secs = 5;
         assert!(validate_config(&config).is_err());
     }
@@ -772,8 +716,7 @@ max_profiles_per_round = 4
 
     #[test]
     fn config_manager_default_fallback() {
-        let mgr = ConfigManager::from_file_or_default(Path::new("/nonexistent/config.toml"))
-            .unwrap();
+        let mgr = ConfigManager::from_file_or_default(Path::new("/nonexistent/config.toml")).unwrap();
         let snap = mgr.snapshot();
         assert_eq!(snap.max_flow_depth, Config::default().max_flow_depth);
     }
@@ -814,7 +757,11 @@ max_profiles_per_round = 4
         let baks: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .ends_with(".bak")
+            })
             .collect();
         assert_eq!(baks.len(), 1, "应恰好一个备份");
         let body = std::fs::read_to_string(baks[0].path()).unwrap();
@@ -844,7 +791,11 @@ max_profiles_per_round = 4
         let count = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .ends_with(".bak")
+            })
             .count();
         assert_eq!(count, 3, "三次更新应产生三个不冲突的备份");
     }
@@ -896,10 +847,7 @@ max_profiles_per_round = 4
             supplement_threshold: 0.5,
             ..Config::default()
         };
-        assert!(
-            validate_config(&config).is_err(),
-            "start_ball_threshold = 0 应被拒绝，否则会掉进除零边界"
-        );
+        assert!(validate_config(&config).is_err(), "start_ball_threshold = 0 应被拒绝，否则会掉进除零边界");
     }
 
     #[test]

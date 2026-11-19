@@ -63,7 +63,9 @@ impl ActivationTrace {
         let records: Vec<LitRecord> = lit_balls
             .iter()
             .map(|l| {
-                *histogram.entry(l.depth).or_insert(0) += 1;
+                *histogram
+                    .entry(l.depth)
+                    .or_insert(0) += 1;
                 max_depth = max_depth.max(l.depth);
                 LitRecord {
                     ball_id: crate::api::dto::encode_ball_id(l.ball_id),
@@ -152,7 +154,11 @@ impl TraceStore {
         let Ok(ring) = self.ring.lock() else {
             return Vec::new();
         };
-        ring.iter().rev().take(n).cloned().collect()
+        ring.iter()
+            .rev()
+            .take(n)
+            .cloned()
+            .collect()
     }
 }
 
@@ -202,32 +208,24 @@ mod tests {
     fn ring_evicts_oldest() {
         let store = TraceStore::in_memory();
         for i in 0..(RING_CAPACITY + 5) {
-            store.record(ActivationTrace::build(
-                format!("req{i}"),
-                "q",
-                &[],
-                Vec::new(),
-                0,
-            ));
+            store.record(ActivationTrace::build(format!("req{i}"), "q", &[], Vec::new(), 0));
         }
         // 最老的 5 条被挤掉
         assert!(store.get("req0").is_none());
         assert!(store.get("req4").is_none());
         assert!(store.get("req5").is_some());
-        assert!(store.get(&format!("req{}", RING_CAPACITY + 4)).is_some());
+        assert!(
+            store
+                .get(&format!("req{}", RING_CAPACITY + 4))
+                .is_some()
+        );
     }
 
     #[test]
     fn recent_returns_newest_first() {
         let store = TraceStore::in_memory();
         for i in 0..3 {
-            store.record(ActivationTrace::build(
-                format!("r{i}"),
-                "q",
-                &[],
-                Vec::new(),
-                0,
-            ));
+            store.record(ActivationTrace::build(format!("r{i}"), "q", &[], Vec::new(), 0));
         }
         let recent = store.recent(2);
         assert_eq!(recent[0].request_id, "r2");
@@ -239,13 +237,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("traces.jsonl");
         let store = TraceStore::with_file(&path);
-        store.record(ActivationTrace::build(
-            "reqA",
-            "查询",
-            &[lit(1, 0, 1.0)],
-            vec!["ball_1".into()],
-            3,
-        ));
+        store.record(ActivationTrace::build("reqA", "查询", &[lit(1, 0, 1.0)], vec!["ball_1".into()], 3));
         store.record(ActivationTrace::build("reqB", "查询2", &[], Vec::new(), 4));
 
         let text = std::fs::read_to_string(&path).unwrap();

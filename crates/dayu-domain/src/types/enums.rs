@@ -2,8 +2,8 @@
 //!
 //! 封闭世界，新增变体编译器强制处理。
 
-use serde::{Deserialize, Serialize};
 use super::ids::BallId;
+use serde::{Deserialize, Serialize};
 
 /// 球的状态
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -208,19 +208,15 @@ pub enum BallCreationStatus {
 /// 判别器处理结果
 #[derive(Clone, Debug)]
 pub enum JudgeResult {
-    /// 丢弃：显著性不足
-    Discard {
-        reason: String,
-    },
+    /// 丢弃：不起念
+    Discard { reason: String },
     /// 归属已有球
     Attach {
         ball_id: BallId,
         confidence: f64,
-        significance: f64,
     },
     /// 创建新球
     Create {
-        significance: f64,
         status: BallCreationStatus,
         reason: String,
         embedding: Vec<f32>,

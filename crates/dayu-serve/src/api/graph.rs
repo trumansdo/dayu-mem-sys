@@ -97,12 +97,12 @@ struct SnapshotResp {
 /// 坐标来自布局缓存；缓存版本与 `graph_version` 不一致时重算。
 /// 重算在 `spawn_blocking` 里跑——布局是 CPU 密集的纯计算，
 /// 直接在 async 任务里跑会阻塞整个 executor。
-async fn snapshot(
-    State(reg): State<Arc<Registry>>,
-    Query(q): Query<SnapshotQuery>,
-) -> ServeResult<Json<SnapshotResp>> {
+async fn snapshot(State(reg): State<Arc<Registry>>, Query(q): Query<SnapshotQuery>) -> ServeResult<Json<SnapshotResp>> {
     reg.touch();
-    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&q.profile)
+        .await
+        .map_err(ServeError::internal)?;
 
     let version = st
         .storage
@@ -145,14 +145,20 @@ async fn snapshot(
         .map_err(ServeError::internal)?;
 
     let (balls, truncated) = apply_limit(balls, q.limit);
-    let now = chrono::Utc::now();
-    let decay_days = st.core.config().ball_stability_decay_days;
+    let now = st.core.now();
+    let decay_days = st
+        .core
+        .config()
+        .ball_stability_decay_days;
 
     let nodes = build_nodes(&balls, &layout, now, decay_days);
     let edges = build_edges(&pipes);
     let aggregates = Aggregates {
         ball_total: layout.ball_count,
-        ball_active: balls.iter().filter(|b| b.status == BallStatus::Active).count(),
+        ball_active: balls
+            .iter()
+            .filter(|b| b.status == BallStatus::Active)
+            .count(),
         ball_archived: balls
             .iter()
             .filter(|b| b.status == BallStatus::Archived)
@@ -210,9 +216,11 @@ async fn ball_detail(
     Query(q): Query<StatsQuery>,
 ) -> ServeResult<Json<BallDetailResp>> {
     reg.touch();
-    let id = dto::decode_ball_id(&raw_id)
-        .ok_or_else(|| ServeError::ProfileNotFound(format!("非法球 id：{raw_id}")))?;
-    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+    let id = dto::decode_ball_id(&raw_id).ok_or_else(|| ServeError::ProfileNotFound(format!("非法球 id：{raw_id}")))?;
+    let st = reg
+        .state(&q.profile)
+        .await
+        .map_err(ServeError::internal)?;
 
     let ball = st
         .core
@@ -256,13 +264,20 @@ async fn ball_detail(
         .collect();
     refs.sort_by(|x, y| y.w.total_cmp(&x.w));
 
-    let now = chrono::Utc::now();
-    let decay_days = st.core.config().ball_stability_decay_days;
+    let now = st.core.now();
+    let decay_days = st
+        .core
+        .config()
+        .ball_stability_decay_days;
 
     Ok(Json(BallDetailResp {
         id: dto::encode_ball_id(ball.id),
         content: dto::primary_content(&ball.content_list),
-        contents: ball.content_list.iter().map(|c| c.text.clone()).collect(),
+        contents: ball
+            .content_list
+            .iter()
+            .map(|c| c.text.clone())
+            .collect(),
         size: ball.ball_stored_size,
         size_ceiling: ball.ball_size_ceiling,
         size_effective: ball.size_effective(now, decay_days),
@@ -291,7 +306,10 @@ async fn layout_status(
     Query(q): Query<StatsQuery>,
 ) -> ServeResult<Json<LayoutStatusResp>> {
     reg.touch();
-    let st = reg.state(&q.profile).await.map_err(ServeError::internal)?;
+    let st = reg
+        .state(&q.profile)
+        .await
+        .map_err(ServeError::internal)?;
     let graph_version = st
         .storage
         .graph_version()
@@ -301,8 +319,14 @@ async fn layout_status(
 
     Ok(Json(LayoutStatusResp {
         ready: cached.is_some(),
-        ball_count: cached.as_ref().map(|l| l.ball_count).unwrap_or(0),
-        layout_ms: cached.as_ref().map(|l| l.duration_ms).unwrap_or(0),
+        ball_count: cached
+            .as_ref()
+            .map(|l| l.ball_count)
+            .unwrap_or(0),
+        layout_ms: cached
+            .as_ref()
+            .map(|l| l.duration_ms)
+            .unwrap_or(0),
         layout_version: if cached.is_some() { graph_version } else { 0 },
         graph_version,
     }))
@@ -329,8 +353,8 @@ struct StatsQuery {
 async fn stream(
     State(reg): State<Arc<Registry>>,
 ) -> Sse<impl futures_core::Stream<Item = Result<Event, std::convert::Infallible>>> {
-    use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
+    use tokio_stream::wrappers::BroadcastStream;
 
     reg.touch();
     let rx = reg.subscribe();
@@ -338,7 +362,9 @@ async fn stream(
         Ok(ev) => {
             let name = ev.name();
             match serde_json::to_string(&ev) {
-                Ok(json) => Some(Ok(Event::default().event(name).data(json))),
+                Ok(json) => Some(Ok(Event::default()
+                    .event(name)
+                    .data(json))),
                 Err(e) => {
                     tracing::warn!(error = %e, "事件序列化失败，跳过");
                     None
@@ -394,7 +420,10 @@ async fn recent_activations(
     Query(q): Query<RecentQuery>,
 ) -> Json<Vec<crate::trace::ActivationTrace>> {
     reg.touch();
-    Json(reg.traces().recent(q.n.min(100)))
+    Json(
+        reg.traces()
+            .recent(q.n.min(100)),
+    )
 }
 
 // ============================================================
@@ -414,25 +443,26 @@ fn apply_limit(mut balls: Vec<Ball>, limit: usize) -> (Vec<Ball>, bool) {
     (balls, true)
 }
 
-fn build_nodes(
-    balls: &[Ball],
-    layout: &Layout,
-    now: chrono::DateTime<chrono::Utc>,
-    decay_days: f64,
-) -> Vec<BallNode> {
+fn build_nodes(balls: &[Ball], layout: &Layout, now: chrono::DateTime<chrono::Utc>, decay_days: f64) -> Vec<BallNode> {
     balls
         .iter()
         .map(|b| {
             // 布局里没有的球（维度不一致被跳过）给一个确定性的占位坐标，
             // 而不是随机——随机会让前端每次刷新都看到球在跳。
-            let pos = layout.positions.get(&b.id).copied().unwrap_or_else(|| {
-                let h = b.id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                let f = |shift: u32| {
-                    let x = ((h >> shift) & 0xFFFF) as f64 / 65535.0;
-                    x * 2.0 - 1.0
-                };
-                [f(0), f(16), f(32)]
-            });
+            let pos = layout
+                .positions
+                .get(&b.id)
+                .copied()
+                .unwrap_or_else(|| {
+                    let h =
+                        b.id.0
+                            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    let f = |shift: u32| {
+                        let x = ((h >> shift) & 0xFFFF) as f64 / 65535.0;
+                        x * 2.0 - 1.0
+                    };
+                    [f(0), f(16), f(32)]
+                });
             BallNode {
                 id: dto::encode_ball_id(b.id),
                 x: pos[0],
@@ -470,5 +500,8 @@ fn ball_status_str(s: BallStatus) -> &'static str {
 /// 未使用但保留：布局输入需要 `BallId` 集合时用
 #[allow(dead_code)]
 fn ball_ids(balls: &[Ball]) -> Vec<BallId> {
-    balls.iter().map(|b| b.id).collect()
+    balls
+        .iter()
+        .map(|b| b.id)
+        .collect()
 }

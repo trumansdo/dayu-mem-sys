@@ -9,10 +9,11 @@ members = [
     "crates/dayu-config",
     "crates/dayu-observability",
     "crates/dayu-core",
-    "crates/dayu-napi",
+
     "crates/dayu-serve",
     "crates/dayu-cli",
     "crates/dayu-testkit",
+    "crates/dayu-chunk",
 ]
 
 [workspace.package]

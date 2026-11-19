@@ -7,12 +7,13 @@ pub mod api;
 pub mod cli;
 pub mod consolidate;
 pub mod error;
+pub mod event;
+pub mod layout;
 pub mod preset;
+pub mod request_id;
 pub mod server;
 pub mod state;
-pub mod layout;
 pub mod trace;
-pub mod event;
 
 /// 单文件嵌入的前端资源（`embedded-frontend` feature 开启时才有）
 #[cfg(feature = "embedded-frontend")]

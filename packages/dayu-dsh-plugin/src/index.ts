@@ -1,0 +1,297 @@
+/**
+ * 插件入口。
+ *
+ * 三个职责，各自对应一个 dsh 钩子：
+ *
+ * | 钩子 | 职责 |
+ * |:--|:--|
+ * | `agent/pre-step` | 本轮第一步召回，把注入文本插进 `decision.messages` |
+ * | `session/event` | 三种 surface 事件 → 归档队列 |
+ * | `agent/session-start` | 健康检查，服务不在则本会话静默降级 |
+ *
+ * **不做的事**（见 `docs/15-dsh插件嵌入方案.md` 第十节）：
+ * 不切分文本、不过滤噪音、不拼注入文案、不管理 dayu-serve 进程。
+ */
+
+import { appendFileSync } from 'node:fs'
+import { DayuClient } from './client.ts'
+import { ArchiveQueue } from './queue.ts'
+import { digest, renderDigest } from './digest.ts'
+import { createPluginMessage } from './types.ts'
+import type {
+  ContextLike,
+  PostToolDecisionLike,
+  PreStepArgs,
+  PreStepDecisionLike,
+  SessionEventLike,
+  SessionLike,
+  SurfaceEventType,
+  ToolExecutionLike,
+  ToolResultLike,
+  TurnPayload,
+} from './types.ts'
+
+/** Cordis 插件名，用于加载器诊断与 `source.plugin` 标记 */
+export const name = 'dayu-memory'
+
+/** 依赖的 Cordis 服务 */
+export const inject = ['agents']
+
+export interface Config {
+  /** dayu-serve 地址 */
+  baseUrl: string
+  /** 召回条数，默认 5 */
+  topK?: number
+  /** 单次 HTTP 超时，默认 3000ms */
+  timeoutMs?: number
+  /** 归档队列上限，默认 64 */
+  queueLimit?: number
+  /** `agent/turn-stopping` 冲刷超时，默认 2000ms */
+  flushMs?: number
+  /** 调试日志文件路径。仅在 `DAYU_DEBUG=1` 时写入。 */
+  debugLog?: string
+}
+
+const SURFACE: ReadonlySet<string> = new Set<SurfaceEventType>([
+  'user/message',
+  'assistant/message',
+])
+
+/**
+ * 从 surface 事件里抽归档内容。
+ *
+ * 三种事件的 `data` 形状不同（user/assistant 是消息、tool 是结果），
+ * 但插件只需要「一段文本 + 角色」。抽不出来就跳过——
+ * 宁可少归档，也不要写进一条空内容。
+ */
+export function toTurnPayload(event: SessionEventLike, sessionId: string): TurnPayload | undefined {
+  if (!SURFACE.has(event.type)) return undefined
+
+  // 三种事件的 `data` 形状不同：
+  // - `user/message`：data 就是 UserMessage
+  // - `assistant/message`：data = { turn, step, message, usage? }
+  // - `tool/result`：data = { turn, step, message, error?, meta? }
+  const outer = event.data as Record<string, unknown> | undefined
+  if (outer === undefined || outer === null) return undefined
+  const data = event.type === 'user/message'
+    ? outer
+    : (outer.message as Record<string, unknown> | undefined)
+  if (data === undefined || data === null) return undefined
+
+  // 只归档真人输入：`source.kind === 'plugin'` 是别的插件插的上下文（含本插件自己的回忆），
+  // 归档它会让记忆自我繁殖。
+  const source = data.source as Record<string, unknown> | undefined
+  if (event.type === 'user/message' && source?.kind !== 'user') return undefined
+
+  const content = extractText(data)
+  if (content.length === 0) return undefined
+
+  const role = event.type === 'user/message' ? 'user' : 'assistant'
+
+  return {
+    role,
+    content,
+    sessionId,
+    // `seq` 是会话内单调序号，做 `turn_idx` 的稳定代理。
+    // 大禹不靠它做检索，只作为 `Content.source` 的溯源元数据。
+    turnIdx: event.seq,
+  }
+}
+
+/**
+ * 从消息体里取文本。
+ *
+ * dsh 的 `content` 是 `ContentBlock[]`。只取 `type: 'text'`：
+ * - `reasoning` 块也有 `text` 字段，但那是思考过程——每轮重新生成，
+ *   归档它会让记忆里塞满「我需要先看看这个文件」这类噪音
+ * - `tool-call` / `tool-result` 块是结构化的，由 `tools/post-execute` 提炼后归档
+ *
+ * 一个纯 `tool-call` 的 assistant 消息没有任何 text 块，返回空串——
+ * 调用方据此跳过归档。**不要**退回 `JSON.stringify`：那会把整个
+ * content 数组（含 reasoning）原样存进去。
+ */
+function extractText(data: Record<string, unknown>): string {
+  const raw = data.content
+  if (typeof raw === 'string') return raw.trim()
+  if (!Array.isArray(raw)) {
+    // 兜底：`text` 字段（少数事件直接给字符串）
+    const t = data.text
+    return typeof t === 'string' ? t.trim() : ''
+  }
+  const parts: string[] = []
+  for (const block of raw) {
+    if (typeof block === 'string') {
+      parts.push(block)
+      continue
+    }
+    if (block === null || typeof block !== 'object') continue
+    const b = block as Record<string, unknown>
+    // 只取 `type: 'text'`：`reasoning` 块也是 `text` 字段，
+    // 但思考过程不是记忆——它每轮都重新生成，且噪音极大。
+    if (b.type === 'text' && typeof b.text === 'string') {
+      parts.push(b.text)
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+/** 从 `decision.messages` 里取本轮最后一条用户消息的文本 */
+export function lastUserText(decision: PreStepDecisionLike): string | undefined {
+  for (let i = decision.messages.length - 1; i >= 0; i -= 1) {
+    const m = decision.messages[i] as Record<string, unknown> | undefined
+    if (m === undefined || m === null) continue
+    if (m.role !== 'user') continue
+    // 插件自己插的消息不该当查询
+    const source = m.source as Record<string, unknown> | undefined
+    if (source?.kind === 'plugin') continue
+    const text = extractText(m)
+    if (text.length > 0) return text
+  }
+  return undefined
+}
+
+/**
+ * 注册插件。
+ *
+ * @param ctx Cordis 插件上下文，监听器随它一起销毁
+ * @param config 已校验的配置
+ */
+export function apply(ctx: ContextLike, config: Config): void {
+  // 调试开关：`DAYU_DEBUG=1` + `config.debugLog` 指向文件时，
+  // 把加载与钩子触发写进去——dsh 的 loader 不把插件日志转发到 stderr。
+  const debugLog = config.debugLog
+  const dbg = (msg: string): void => {
+    if (process.env.DAYU_DEBUG !== '1' || debugLog === undefined) return
+    try {
+      appendFileSync(debugLog, `${new Date().toISOString()} ${msg}\n`)
+    } catch {
+      /* 调试失败不影响主流程 */
+    }
+  }
+  dbg(`apply 被调用，baseUrl=${config.baseUrl}`)
+  const topK = config.topK ?? 5
+  const timeoutMs = config.timeoutMs ?? 3000
+  const queueLimit = config.queueLimit ?? 64
+  const flushMs = config.flushMs ?? 2000
+
+  const client = new DayuClient(config.baseUrl, timeoutMs)
+  const queue = new ArchiveQueue(client, queueLimit, (e) => {
+    dbg(`归档失败已丢弃：${String(e)}`)
+    ctx.logger?.warn?.(`dayu-memory: 归档失败已丢弃：${String(e)}`)
+  })
+
+  /** 本轮召回结果，按 turn 缓存——`step > 1` 不重复召回 */
+  const recallCache = new Map<number, string>()
+  /** 最近一次见到的会话 id（`tools/post-execute` 用它做归档归属） */
+  let sessionId = 'unknown'
+  /** 工具调用的递增序号，做 `turn_idx`——工具结果拿不到 `session/event` 的 seq */
+  let toolCounter = 0
+  /** 服务不可用时置 false，本会话不再尝试注入（归档仍然尝试） */
+  let injectionEnabled = true
+
+  ctx.on('agent/session-start', async () => {
+    injectionEnabled = await client.health()
+    if (!injectionEnabled) {
+      ctx.logger?.warn?.(`dayu-memory: ${config.baseUrl} 不可用，本会话不注入记忆`)
+    }
+  })
+
+  ctx.on('agent/pre-step', async (args: PreStepArgs, next: () => Promise<PreStepDecisionLike>) => {
+    const decision = await next()
+    if (decision.kind === 'reject' || args.signal.aborted) return decision
+    if (!injectionEnabled) return decision
+
+    // 只在本轮第一步召回：后续 step 是工具调用回环，query 没变
+    dbg(`pre-step: turn=${args.turn} step=${args.step}`)
+    if (args.step === 1) {
+      const query = lastUserText(decision)
+      if (query !== undefined) {
+        try {
+          const { text } = await client.inject(query, topK)
+          if (text.length > 0) recallCache.set(args.turn, text)
+        } catch (e) {
+          // 召回失败不影响对话：本轮不注入，下一轮再试
+          ctx.logger?.warn?.(`dayu-memory: 召回失败，本轮不注入：${String(e)}`)
+          return decision
+        }
+      }
+    }
+
+    const text = recallCache.get(args.turn)
+    if (text === undefined) return decision
+
+    // 插在 messages 前面：记忆作背景，当前用户输入在最后
+    return {
+      ...decision,
+      messages: [createPluginMessage(name, text), ...decision.messages],
+    }
+  })
+
+  ctx.on('session/event', (session: SessionLike, event: SessionEventLike) => {
+    sessionId = session.id
+    dbg(`session/event: ${event.type} session=${session.id}`)
+    const payload = toTurnPayload(event, session.id)
+    if (payload === undefined) {
+      dbg(`  跳过：role=${event.type} 无文本或非真人输入`)
+      return
+    }
+    // 用户消息 = 新的一轮开始：清掉上一轮的链路 id，
+    // 让服务端为这轮重新生成一个（响应头回传后 `captureTrace` 记下）
+    if (payload.role === 'user') client.resetTrace()
+    dbg(`  归档：role=${payload.role} len=${payload.content.length}`)
+    queue.push({
+      content: payload.content,
+      role: payload.role,
+      session_id: payload.sessionId,
+      turn_idx: payload.turnIdx,
+    })
+  })
+
+  /**
+   * 工具结果：提炼后归档。
+   *
+   * **只观察，不改模型看到的内容**。`tools/post-execute` 是 waterfall，
+   * 返回 `{ content }` 会替换模型看到的工具结果——规则提炼一旦有误，
+   * 模型就基于错误信息推理。所以这里永远把 `next()` 的原值透传回去。
+   */
+  ctx.on('tools/post-execute', async (
+    exec: ToolExecutionLike,
+    result: ToolResultLike,
+    next: () => Promise<PostToolDecisionLike>,
+  ): Promise<PostToolDecisionLike> => {
+    const decision = await next()
+    try {
+      const d = digest({
+        name: exec.name,
+        args: exec.arguments,
+        content: result.content,
+        value: result.value,
+        isError: result.isError,
+        error: result.error,
+      })
+      if (d !== undefined) {
+        const text = renderDigest(d)
+        dbg(`  工具提炼：${text}`)
+        const sid = exec.agent?.session?.id ?? sessionId
+        toolCounter += 1
+        queue.push({
+          content: text,
+          role: 'tool',
+          session_id: sid,
+          turn_idx: toolCounter,
+        })
+      }
+    } catch (e) {
+      // 提炼失败不影响工具结果——记一笔就走
+      ctx.logger?.warn?.(`dayu-memory: 工具提炼失败：${String(e)}`)
+    }
+    return decision
+  })
+
+  ctx.on('agent/turn-stopping', async () => {
+    dbg(`turn-stopping: 队列剩余 ${queue.size}`)
+    recallCache.clear()
+    await queue.flush(flushMs)
+    dbg(`turn-stopping: 冲刷完成，剩余 ${queue.size}`)
+  })
+}

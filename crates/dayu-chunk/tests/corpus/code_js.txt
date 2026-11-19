@@ -1,0 +1,232 @@
+// @ts-check
+// 纯函数层：不碰 WebGL、不碰 DOM、不碰模块级可变状态。
+//
+// 抽出来的唯一目的是可测试。scene.js 里 29 个模块级 `let` 让整个文件
+// 无法在 node 下 import（顶层就要 window / WebGL 上下文），
+// 但这些计算本身跟渲染无关——它们是「给定输入必得同一输出」的数学。
+//
+// 任何新增的、不需要 Three.js 的计算都应该放这里。
+
+/**
+ * 确定性伪随机（FNV-1a）。
+ *
+ * 同一个 id 每次刷新得到同一个偏移——星图不能每次加载都换个形状。
+ *
+ * @param {string} id 参与哈希的字符串（球 id）
+ * @param {number} seed 额外种子，用于同一 id 取多个独立通道
+ * @returns {number} [-1, 1] 区间的确定性伪随机值
+ */
+export function hashJitter(id, seed) {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) {
+        h ^= id.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    h ^= seed;
+    h = Math.imul(h, 16777619);
+    h ^= h >>> 13;
+    return ((h >>> 0) / 4294967296) * 2 - 1;
+}
+
+/**
+ * 低频团簇噪声。
+ *
+ * 按空间格点（而非球 id）取哈希：同一格里的球得到同一个偏移，
+ * 于是它们整体被推近或推远，形成团块与空洞。这是「错落」的来源。
+ *
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} seed
+ * @returns {number} [-1, 1]
+ */
+export function clusterJitter(x, y, z, seed) {
+    const s = 2.2;
+    const cells = [Math.floor(x * s), Math.floor(y * s), Math.floor(z * s), seed];
+    let h = 2166136261;
+    for (const v of cells) {
+        h ^= v & 0xffff;
+        h = Math.imul(h, 16777619);
+        h ^= (v >> 16) & 0xffff;
+        h = Math.imul(h, 16777619);
+    }
+    h ^= h >>> 13;
+    return ((h >>> 0) / 4294967296) * 2 - 1;
+}
+
+/**
+ * @typedef {object} PositionedBall
+ * @property {string} id
+ * @property {number} x
+ * @property {number} y
+ * @property {number} z
+ */
+
+/**
+ * 位置扰动：把均匀球壳打散成有疏有密的云团。
+ *
+ * 半径重映射已在 Rust 布局层（`layout::redistribute_radial`）完成——
+ * 那里能保留力导向算出的方向，前端再做一次只会二次扭曲。
+ * 这里只做轻微扰动：团簇 ±22% 制造疏密，个体 ±10% 打破整齐。
+ *
+ * @template {PositionedBall} T
+ * @param {T[]} balls
+ * @returns {T[]} 新数组，元素是带扰动坐标的浅拷贝
+ */
+export function jitterBalls(balls) {
+    return balls.map((b) => {
+        const cluster = 1 + 0.22 * clusterJitter(b.x, b.y, b.z, 9);
+        const k = (1 + 0.10 * hashJitter(b.id, 1)) * cluster;
+        return {
+            ...b,
+            x: b.x * k + 0.045 * hashJitter(b.id, 2),
+            y: b.y * k + 0.045 * hashJitter(b.id, 3),
+            z: b.z * k + 0.045 * hashJitter(b.id, 4),
+        };
+    });
+}
+
+/** 球半径的固定基值与对数增益（世界单位） */
+const RADIUS_BASE = 0.007;
+const RADIUS_GAIN = 0.022;
+
+/**
+ * 球半径：世界单位。
+ *
+ * 对数缩尺：5000 球时线性缩尺会把差异完全抹平（几乎全是 maxSize 附近），
+ * 只有 log 才能让「核心 8px、边缘 1-2px」的层次露出来。
+ *
+ * @param {number} sizeEffective 该球的有效强度
+ * @param {number} logMax `log1p(最大强度)`，由调用方预计算避免重复求对数
+ * @returns {number} 世界单位半径
+ */
+export function ballRadius(sizeEffective, logMax) {
+    return RADIUS_BASE + RADIUS_GAIN * (Math.log1p(sizeEffective) / logMax);
+}
+
+/**
+ * 世界单位 → 屏幕像素的换算系数：`视口高 / (2·tan(fov/2))`。
+ *
+ * @param {number} viewportHeight 视口高度（CSS 像素）
+ * @param {number} [fovDeg=50] 相机垂直视场角（度）
+ * @returns {number}
+ */
+export function pixelScale(viewportHeight, fovDeg = 50) {
+    const fov = (fovDeg * Math.PI) / 180;
+    return viewportHeight / (2 * Math.tan(fov / 2));
+}
+// @ts-check
+// 资源释放。
+//
+// 单独成模块的唯一理由是**可测试**：这段逻辑昨天在刷新按钮上崩过一次
+// （对 `THREE.Group` 调 `.geometry.dispose()`），而它完全不需要 WebGL
+// 上下文就能验证。放在 scene.js 里就永远测不到，因为 scene.js 顶层
+// 就要 window / canvas / WebGLRenderer。
+
+import * as THREE from 'three';
+
+/**
+ * 释放材质及其贴图。
+ *
+ * `mesh.material` 的静态类型是 `Material | Material[]`——数组材质必须逐个释放，
+ * 只 dispose 外层等于泄漏。
+ *
+ * @param {THREE.Material | THREE.Material[] | null | undefined} m
+ */
+export function disposeMaterial(m) {
+    if (!m) return;
+    for (const mat of Array.isArray(m) ? m : [m]) {
+        const map = /** @type {{ map?: THREE.Texture | null }} */ (mat).map;
+        if (map) map.dispose();
+        mat.dispose();
+    }
+}
+
+/**
+ * 释放一个 Object3D 持有的几何与材质。
+ *
+ * `traverse` 的回调参数类型是 `Object3D`，只有 Mesh / Points / Line / Sprite
+ * 才有 geometry / material。必须用 `instanceof` 收窄——直接访问会拿到
+ * `undefined` 并在 `.dispose()` 上抛错，这正是刷新按钮崩溃的根因。
+ *
+ * @param {THREE.Object3D} o
+ */
+export function disposeObject(o) {
+    if (o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.Line) {
+        o.geometry.dispose();
+        disposeMaterial(o.material);
+    } else if (o instanceof THREE.Sprite) {
+        disposeMaterial(o.material);
+    }
+}
+// @ts-check
+// 大禹水利记忆网络 · Three.js 场景 ——「深空星图」
+//
+// 与 Rust 的分工：Rust 只负责「数据是什么」，本文件负责「怎么画」。
+// 所有几何、材质、后处理都在这里，Rust 侧只传数组。
+//
+// 视觉基调：不是「黑底 + 白点」，而是有厚度、有层次、会呼吸的深空。
+//
+//   · 后处理  自写 Bloom 管线（亮部提取 → 双向高斯 → 合成），这是「不干瘪」的关键
+//   · 背景    深蓝紫渐变 + 星云 + 三层景深星点（近景带十字星芒）+ 极慢漂移
+//   · 节点    白色小核心 + 大尺寸渐变光晕（additive），亮度表达强度而非色相
+//   · 连线    1px 极细半透明暗青，中间亮两端透明，配 2-4px 发光流光与拖尾
+//   · 选中    放大 1.2 倍 + 呼吸光环（20%~80%，2 秒周期），无关节点降到 25%
+//
+// 为什么自写 Bloom：项目只带 `three.module.js` 单文件，没有 addons，
+// `EffectComposer` / `UnrealBloomPass` 都不可用。整个管线只需 3 个 shader，
+// 而且比 UnrealBloomPass 少一半 pass——对 5000 球场景反而更快。
+
+import * as THREE from 'three';
+import { jitterBalls, ballRadius, pixelScale } from '/js/pure.js';
+import { disposeMaterial, disposeObject } from '/js/dispose.js';
+
+// ------------------------------------------------------------
+// 模块状态
+// ------------------------------------------------------------
+
+/** @type {THREE.WebGLRenderer | null} */
+let renderer = null;
+/** @type {THREE.Scene | null} */
+let scene = null;
+/** @type {THREE.PerspectiveCamera | null} */
+let camera = null;
+/** 球与连线的父容器：整体漂浮靠它 */
+let world = null;
+/** @type {THREE.InstancedMesh | null} 球内核 */
+let ballMesh = null;
+/** @type {THREE.Points | null} 球的光晕 */
+let glowPoints = null;
+/** @type {THREE.LineSegments | null} 连线 */
+let pipeLines = null;
+/** @type {THREE.Points | null} 连线上的流光（含拖尾） */
+let flowPoints = null;
+/** @type {THREE.Points | null} 星点（三层合一） */
+let starField = null;
+/** @type {THREE.Mesh | null} 深空底色（跟随相机） */
+let backdrop = null;
+/** @type {THREE.Group | null} 二十八宿星图 */
+let mansions = null;
+/** @type {THREE.Group | null} 天球随机星云（装饰） */
+let skyNebulae = null;
+/** @type {THREE.Group | null} 选中特效组 */
+let selectFx = null;
+/** Bloom 管线 */
+let bloom = null;
+
+/** 每颗球的基准 alpha（选中聚焦时用来恢复） */
+let glowBaseAlpha = new Float32Array(0);
+
+/** 上一帧的球数据 */
+let lastBalls = [];
+/** 上一帧的边数据，选中时用来单独点亮 */
+let lastPipes = [];
+/** 选中球的高亮连线（叠加在全局线上） */
+let highlightLines = null;
+/** 每颗球的原始颜色，选中变暗时用来恢复 */
+let ballBaseColors = [];
+/** 球 id → 下标 */
+let ballIndexById = new Map();
+/** 球 id → 邻接球 id 集合 */
+let adjacency = new Map();
+/** 

@@ -90,7 +90,10 @@ pub async fn reembed_all(
         balls.truncate(max_balls);
     }
     report.total = balls.len();
-    report.old_dim = balls.first().map(|b| b.embedding.len()).unwrap_or(0);
+    report.old_dim = balls
+        .first()
+        .map(|b| b.embedding.len())
+        .unwrap_or(0);
     if report.old_dim == 0 && !balls.is_empty() {
         // 有球但第一个球的向量是空的：数据异常（写入时嵌入失败却落了库）。
         // 不静默——这种情况重算出来的新库会「看起来迁移成功」但语义不可靠。
@@ -152,7 +155,10 @@ pub async fn reembed_all(
 
     // 复制管道。只复制两端都在新库里的——迁移可能因失败少了几颗球，
     // 留着指向不存在球的边就是悬挂边（`load_subgraph` 会读到空）。
-    let live: std::collections::HashSet<BallId> = migrated.iter().map(|b| b.id).collect();
+    let live: std::collections::HashSet<BallId> = migrated
+        .iter()
+        .map(|b| b.id)
+        .collect();
     let pipes = old.list_pipes().await?;
     let mut kept: Vec<Pipe> = Vec::with_capacity(pipes.len());
     for pipe in pipes {
@@ -172,12 +178,15 @@ pub async fn reembed_all(
     report.pipes_copied = kept.len();
 
     // 复制审计日志与注入快照。它们不依赖嵌入维度，整批搬。
-    let logs = old.list_correction_logs().await?;
+    let logs = old
+        .list_correction_logs()
+        .await?;
     report.logs_copied = logs.len();
     if !logs.is_empty() {
         let mut tx = new.begin_transaction().await?;
         for log in logs {
-            tx.append_correction_log(log).await?;
+            tx.append_correction_log(log)
+                .await?;
         }
         tx.commit().await?;
     }
@@ -185,12 +194,15 @@ pub async fn reembed_all(
     // 冷层：按球搬。冷层是「被淘汰出 content_list 的旧内容」（条目 85），
     // 丢了就等于永久丢失原文——`docs/01` 条目 6.7 明确三层都保留、不删除。
     for ball in &migrated {
-        let cold = old.load_cold_contents(ball.id).await?;
+        let cold = old
+            .load_cold_contents(ball.id)
+            .await?;
         if cold.is_empty() {
             continue;
         }
         let mut tx = new.begin_transaction().await?;
-        tx.append_cold_contents(ball.id, cold).await?;
+        tx.append_cold_contents(ball.id, cold)
+            .await?;
         tx.commit().await?;
     }
 
@@ -215,9 +227,7 @@ pub struct VerifyReport {
 impl VerifyReport {
     /// 校验是否通过
     pub fn is_ok(&self) -> bool {
-        self.old_balls == self.new_balls
-            && self.old_pipes == self.new_pipes
-            && self.mismatches.is_empty()
+        self.old_balls == self.new_balls && self.old_pipes == self.new_pipes && self.mismatches.is_empty()
     }
 }
 
@@ -227,10 +237,7 @@ impl VerifyReport {
 /// `S`、`content_list`、`status`。嵌入维度**故意不比对**——它就是被换掉的东西。
 ///
 /// 逐球比对而不是抽样：迁移是离线任务，跑完一次性确认比事后发现某颗球丢了强。
-pub async fn verify(
-    old: &dyn StorageBackend,
-    new: &dyn StorageBackend,
-) -> Result<VerifyReport, CoreError> {
+pub async fn verify(old: &dyn StorageBackend, new: &dyn StorageBackend) -> Result<VerifyReport, CoreError> {
     let old_balls: Vec<Ball> = old
         .list_balls(None)
         .await?
@@ -249,8 +256,10 @@ pub async fn verify(
         mismatches: Vec::new(),
     };
 
-    let by_id: std::collections::HashMap<BallId, &Ball> =
-        new_balls.iter().map(|b| (b.id, b)).collect();
+    let by_id: std::collections::HashMap<BallId, &Ball> = new_balls
+        .iter()
+        .map(|b| (b.id, b))
+        .collect();
     for old_ball in &old_balls {
         let Some(new_ball) = by_id.get(&old_ball.id) else {
             report
@@ -261,27 +270,19 @@ pub async fn verify(
         if (old_ball.ball_stored_size - new_ball.ball_stored_size).abs() > 1e-9 {
             report.mismatches.push((
                 old_ball.id,
-                format!(
-                    "size 不一致：{} vs {}",
-                    old_ball.ball_stored_size, new_ball.ball_stored_size
-                ),
+                format!("size 不一致：{} vs {}", old_ball.ball_stored_size, new_ball.ball_stored_size),
             ));
         }
         if old_ball.content_list.len() != new_ball.content_list.len() {
             report.mismatches.push((
                 old_ball.id,
-                format!(
-                    "内容条数不一致：{} vs {}",
-                    old_ball.content_list.len(),
-                    new_ball.content_list.len()
-                ),
+                format!("内容条数不一致：{} vs {}", old_ball.content_list.len(), new_ball.content_list.len()),
             ));
         }
         if old_ball.status != new_ball.status {
-            report.mismatches.push((
-                old_ball.id,
-                format!("状态不一致：{:?} vs {:?}", old_ball.status, new_ball.status),
-            ));
+            report
+                .mismatches
+                .push((old_ball.id, format!("状态不一致：{:?} vs {:?}", old_ball.status, new_ball.status)));
         }
     }
 
@@ -323,15 +324,9 @@ mod tests {
         let old_dim = old.ensure(4).dimension();
 
         new.ensure(8); // TestStore 惰性打开：先定维度，再迁移
-        let report = reembed_all(
-            &old,
-            &new,
-            &TestEmbeddingBackend::new(8),
-            false,
-            0,
-        )
-        .await
-        .unwrap();
+        let report = reembed_all(&old, &new, &TestEmbeddingBackend::new(8), false, 0)
+            .await
+            .unwrap();
 
         assert_eq!(report.old_dim, old_dim);
         assert_eq!(report.new_dim, 8);
@@ -341,7 +336,11 @@ mod tests {
         assert!(report.is_complete());
 
         // 新库里 ID 保留、内容保留、维度换成新的
-        let b1 = new.get_ball(BallId(1)).await.unwrap().unwrap();
+        let b1 = new
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(b1.embedding.len(), 8);
         assert_eq!(b1.content_list[0].text, "第一条记忆");
         assert_eq!(b1.ball_stored_size, 1.0);
@@ -360,7 +359,13 @@ mod tests {
 
         assert_eq!(report.reembedded, 1);
         new.ensure(8);
-        assert!(new.get_ball(BallId(1)).await.unwrap().is_none(), "dry_run 不能写库");
+        assert!(
+            new.get_ball(BallId(1))
+                .await
+                .unwrap()
+                .is_none(),
+            "dry_run 不能写库"
+        );
     }
 
     #[tokio::test]
@@ -400,7 +405,11 @@ mod tests {
         new.ensure(8);
         let pipes = new.list_pipes().await.unwrap();
         assert_eq!(pipes.len(), 2);
-        assert!(pipes.iter().any(|p| p.pipe_base_thickness == 0.7));
+        assert!(
+            pipes
+                .iter()
+                .any(|p| p.pipe_base_thickness == 0.7)
+        );
     }
 
     #[tokio::test]
@@ -418,7 +427,12 @@ mod tests {
 
         assert_eq!(report.total, 1, "deleted 不计入迁移范围");
         new.ensure(8);
-        assert!(new.get_ball(BallId(2)).await.unwrap().is_none());
+        assert!(
+            new.get_ball(BallId(2))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -436,7 +450,11 @@ mod tests {
 
         assert_eq!(report.reembedded, 1, "归档球仍要迁——它能被强线索唤醒");
         new.ensure(8);
-        let b = new.get_ball(BallId(1)).await.unwrap().unwrap();
+        let b = new
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(b.status, BallStatus::Archived);
     }
 

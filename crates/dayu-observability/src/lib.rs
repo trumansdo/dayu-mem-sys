@@ -8,17 +8,19 @@
 //! - `logging` — 日志与指标落盘初始化（按天轮转、自动清理）
 //! - `diagnostics` — 诊断规则（纯函数，无副作用）
 
-mod traits;
+mod diagnostics;
+mod logging;
 mod mock;
 mod tracing_recorder;
-mod logging;
-mod diagnostics;
+mod traits;
 
-pub use traits::MetricsRecorder;
-pub use mock::{MockMetricsRecorder, MetricEntry};
+pub use diagnostics::{
+    Diagnosis, DiagnosisSeverity, diagnose_loss_dominant, diagnose_loss_saturation, diagnose_supplement_weak,
+};
+pub use logging::{InitError, METRIC_TARGET, ObservabilityGuard, init};
+pub use mock::{MetricEntry, MockMetricsRecorder};
 pub use tracing_recorder::TracingMetricsRecorder;
-pub use logging::{init, InitError, ObservabilityGuard, METRIC_TARGET};
-pub use diagnostics::{Diagnosis, DiagnosisSeverity, diagnose_loss_dominant, diagnose_supplement_weak, diagnose_loss_saturation};
+pub use traits::MetricsRecorder;
 
 // ============================================================
 // 指标名称常量

@@ -2,8 +2,8 @@
 //!
 //! 构造时验证，持有即合法。
 
-use std::fmt;
 use crate::error::ValueError;
+use std::fmt;
 
 /// 管道粗细，范围 (0, 1]
 #[derive(Clone, Copy, Debug)]
@@ -12,11 +12,7 @@ pub struct PipeWeight(f64);
 impl PipeWeight {
     /// 构造管道粗细，raw 必须在 (0, 1] 范围内
     pub fn new(raw: f64) -> Result<Self, ValueError> {
-        if raw > 0.0 && raw <= 1.0 {
-            Ok(Self(raw))
-        } else {
-            Err(ValueError::PipeWeightOutOfRange(raw))
-        }
+        if raw > 0.0 && raw <= 1.0 { Ok(Self(raw)) } else { Err(ValueError::PipeWeightOutOfRange(raw)) }
     }
 
     /// 获取内部值
@@ -37,11 +33,7 @@ pub struct WaterAmount(f64);
 
 impl WaterAmount {
     pub fn new(raw: f64) -> Result<Self, ValueError> {
-        if raw >= 0.0 {
-            Ok(Self(raw))
-        } else {
-            Err(ValueError::NegativeWater(raw))
-        }
+        if raw >= 0.0 { Ok(Self(raw)) } else { Err(ValueError::NegativeWater(raw)) }
     }
 
     pub fn get(self) -> f64 {
@@ -61,11 +53,7 @@ pub struct Relevance(f64);
 
 impl Relevance {
     pub fn new(raw: f64) -> Result<Self, ValueError> {
-        if (0.0..=1.0).contains(&raw) {
-            Ok(Self(raw))
-        } else {
-            Err(ValueError::RelevanceOutOfRange(raw))
-        }
+        if (0.0..=1.0).contains(&raw) { Ok(Self(raw)) } else { Err(ValueError::RelevanceOutOfRange(raw)) }
     }
 
     pub fn get(self) -> f64 {
@@ -89,11 +77,7 @@ pub struct BallSize(f64);
 
 impl BallSize {
     pub fn new(raw: f64) -> Result<Self, ValueError> {
-        if raw >= 0.0 {
-            Ok(Self(raw))
-        } else {
-            Err(ValueError::NegativeSize(raw))
-        }
+        if raw >= 0.0 { Ok(Self(raw)) } else { Err(ValueError::NegativeSize(raw)) }
     }
 
     pub fn get(self) -> f64 {
@@ -114,11 +98,7 @@ pub struct LossRate(f64);
 
 impl LossRate {
     pub fn new(raw: f64) -> Result<Self, ValueError> {
-        if (0.0..1.0).contains(&raw) {
-            Ok(Self(raw))
-        } else {
-            Err(ValueError::LossRateOutOfRange(raw))
-        }
+        if (0.0..1.0).contains(&raw) { Ok(Self(raw)) } else { Err(ValueError::LossRateOutOfRange(raw)) }
     }
 
     /// 饱和构造：越界值夹到 `[0, 1)` 而不是报错

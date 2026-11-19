@@ -50,7 +50,9 @@ pub struct RoundReport {
 /// `enabled = false` 时返回 `None`，调用方不 spawn——评测场景下
 /// profile 数 = 样本数，一轮遍历会把评测拖慢。
 pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
-    let cfg = reg.consolidation_config().clone();
+    let cfg = reg
+        .consolidation_config()
+        .clone();
     if !cfg.enabled {
         tracing::info!("离线巩固调度未启用（consolidation.enabled = false）");
         return None;
@@ -73,10 +75,7 @@ pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
             ticker.tick().await;
 
             if !reg.is_idle(cfg.idle_secs) {
-                tracing::debug!(
-                    idle_s = reg.idle_secs(),
-                    "有请求在进行，跳过本轮巩固"
-                );
+                tracing::debug!(idle_s = reg.idle_secs(), "有请求在进行，跳过本轮巩固");
                 continue;
             }
 
@@ -101,12 +100,18 @@ pub fn spawn(reg: Arc<Registry>) -> Option<tokio::task::JoinHandle<()>> {
 
 /// 跑一轮：对每个 profile 依次做四步
 pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
-    let cfg = reg.consolidation_config().clone();
+    let cfg = reg
+        .consolidation_config()
+        .clone();
     let names: Vec<String> = reg.profile_names();
-    let limit = cfg.max_profiles_per_round.max(1);
+    let limit = cfg
+        .max_profiles_per_round
+        .max(1);
 
     let mut report = RoundReport {
-        skipped: names.len().saturating_sub(limit),
+        skipped: names
+            .len()
+            .saturating_sub(limit),
         ..Default::default()
     };
 
@@ -122,7 +127,11 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         report.profiles += 1;
 
         // 1. 合并（条目 62）
-        match st.core.merge_sweep(&st.storage).await {
+        match st
+            .core
+            .merge_sweep(&st.storage)
+            .await
+        {
             Ok(r) => report.merged += r.balls_removed,
             Err(e) => {
                 tracing::warn!(profile = %name, error = %e, "合并失败");
@@ -131,7 +140,11 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         }
 
         // 2. 分裂（条目 63）
-        match st.core.split_sweep(&st.storage, None).await {
+        match st
+            .core
+            .split_sweep(&st.storage, None)
+            .await
+        {
             Ok(r) => report.split += r.new_balls,
             Err(e) => {
                 tracing::warn!(profile = %name, error = %e, "分裂失败");
@@ -140,7 +153,11 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         }
 
         // 3. 离线相似补边（条目 35③）
-        match st.core.similarity_sweep(&st.storage).await {
+        match st
+            .core
+            .similarity_sweep(&st.storage)
+            .await
+        {
             Ok(r) => report.pipes_added += r.created,
             Err(e) => {
                 tracing::warn!(profile = %name, error = %e, "补边失败");
@@ -149,7 +166,11 @@ pub async fn run_round(reg: &Registry) -> anyhow::Result<RoundReport> {
         }
 
         // 4. 归档（球 + 管道，条目 43/68）
-        match st.core.archive_sweep(&st.storage).await {
+        match st
+            .core
+            .archive_sweep(&st.storage)
+            .await
+        {
             Ok(r) => report.archived += r.archived,
             Err(e) => {
                 tracing::warn!(profile = %name, error = %e, "归档失败");
@@ -186,7 +207,11 @@ mod tests {
 
     async fn seed_ns(reg: &Registry, ns: &str, n: usize) {
         let st = reg.state(ns).await.unwrap();
-        let mut tx = st.storage.begin_transaction().await.unwrap();
+        let mut tx = st
+            .storage
+            .begin_transaction()
+            .await
+            .unwrap();
         for i in 0..n {
             let mut b = dayu_testkit::sample_ball(i as u64, 1.0, vec![0.5; 8]);
             b.content_list = vec![Content {
@@ -196,9 +221,11 @@ mod tests {
                 source: TurnId(format!("t{i}")),
                 injected_count: 0,
                 status: ContentStatus::Active,
-            created_at: Some(chrono::Utc::now()),
+                created_at: Some(chrono::Utc::now()),
             }];
-            tx.upsert_ball(&b).await.unwrap();
+            tx.upsert_ball(&b)
+                .await
+                .unwrap();
         }
         tx.commit().await.unwrap();
     }
@@ -226,12 +253,12 @@ mod tests {
         // 上限改成 2
         let mut config = Config::default();
         config.consolidation.enabled = true;
-        config.consolidation.max_profiles_per_round = 2;
+        config
+            .consolidation
+            .max_profiles_per_round = 2;
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(dayu_embedding::TestEmbeddingBackend::new(8));
-        let reg2 = Arc::new(
-            Registry::new(Arc::new(config), backend, dir.path().join("s"), None).unwrap(),
-        );
+        let reg2 = Arc::new(Registry::new(Arc::new(config), backend, dir.path().join("s"), None).unwrap());
         for ns in ["a", "b", "c"] {
             seed_ns(&reg2, ns, 1).await;
         }

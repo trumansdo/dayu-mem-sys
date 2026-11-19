@@ -16,13 +16,21 @@ ndarray = { workspace = true, optional = true }
 reqwest = { version = "0.12", features = ["json"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 tokio = { workspace = true, features = ["time"], optional = true }
+llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, features = ["openmp"] }
+half = { version = "2", optional = true }
 
 [features]
 default = []
 onnx = ["ort", "tokenizers", "ndarray"]
-http = ["reqwest", "serde", "tokio"]
+http = ["dep:reqwest", "dep:serde", "dep:tokio"]
+gguf = ["dep:llama-cpp-2", "dep:half", "dep:tokio"]
 test-support = []
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
 dayu-testkit = { path = "../dayu-testkit" }
+async-trait = "0.1"
+
+[[example]]
+name = "gguf_demo"
+required-features = ["gguf"]

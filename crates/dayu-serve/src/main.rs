@@ -48,6 +48,8 @@ async fn main() -> anyhow::Result<()> {
     let _consolidator = consolidate::spawn(Arc::clone(&reg));
 
     // 前端资源目录：预设开启前端时挂 `web/dist`
-    let frontend = resolved.frontend.then(|| PathBuf::from("web/dist"));
+    let frontend = resolved
+        .frontend
+        .then(|| PathBuf::from("web/dist"));
     server::run(reg, resolved.listen, frontend).await
 }

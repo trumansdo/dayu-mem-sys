@@ -11,8 +11,8 @@
 use dayu_domain::error::CoreError;
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::Config;
-use dayu_storage::meta::StoreMeta;
 use dayu_storage::TriviumStorage;
+use dayu_storage::meta::StoreMeta;
 
 /// 从配置与后端维度构造期望的元数据
 ///
@@ -30,30 +30,25 @@ pub fn expected_meta(config: &Config, dim: usize) -> Option<StoreMeta> {
 ///
 /// 维度取后端实际输出，而不是 `config.embedding_dim`——后者是「期望值」，
 /// 只在 `Some(n)` 时用于锁模型，不该作为打开库的依据。
-pub fn open_store(
-    path: &str,
-    config: &Config,
-    backend: &dyn EmbeddingBackend,
-) -> Result<TriviumStorage, CoreError> {
+pub fn open_store(path: &str, config: &Config, backend: &dyn EmbeddingBackend) -> Result<TriviumStorage, CoreError> {
     let dim = backend.dimension();
     if dim == 0 {
-        return Err(CoreError::Config(
-            "[STORE] 嵌入后端报告维度为 0，无法打开库".into(),
-        ));
+        return Err(CoreError::Config("[STORE] 嵌入后端报告维度为 0，无法打开库".into()));
     }
     let meta = expected_meta(config, dim);
     TriviumStorage::open_checked(path, dim, meta.as_ref()).map_err(|e| {
         CoreError::Config(format!(
             "[STORE] 打开失败 {path}（{dim} 维，模型 {}）：{e}",
-            meta.as_ref().map(|m| m.model_id.as_str()).unwrap_or("<未配置>")
+            meta.as_ref()
+                .map(|m| m.model_id.as_str())
+                .unwrap_or("<未配置>")
         ))
     })
 }
 
 /// 只探测维度，不校验指纹（迁移工具用）
 pub fn probe(path: &str) -> Result<Option<usize>, CoreError> {
-    TriviumStorage::probe_dimension(path)
-        .map_err(|e| CoreError::Config(format!("[STORE] 探测维度失败 {path}：{e}")))
+    TriviumStorage::probe_dimension(path).map_err(|e| CoreError::Config(format!("[STORE] 探测维度失败 {path}：{e}")))
 }
 
 #[cfg(test)]
@@ -76,7 +71,11 @@ mod tests {
     #[test]
     fn empty_model_id_disables_fingerprint() {
         let config = Config::default();
-        assert!(config.embedding_model_id.is_empty());
+        assert!(
+            config
+                .embedding_model_id
+                .is_empty()
+        );
         assert!(expected_meta(&config, 512).is_none());
     }
 
@@ -95,7 +94,11 @@ mod tests {
     #[test]
     fn open_store_rejects_zero_dim_backend() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("z.tdb").to_string_lossy().into_owned();
+        let path = dir
+            .path()
+            .join("z.tdb")
+            .to_string_lossy()
+            .into_owned();
         let err = expect_err(open_store(&path, &Config::default(), &backend(0)));
         assert!(format!("{err}").contains("维度为 0"));
     }
@@ -103,7 +106,11 @@ mod tests {
     #[test]
     fn open_store_writes_meta_for_new_store() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("n.tdb").to_string_lossy().into_owned();
+        let path = dir
+            .path()
+            .join("n.tdb")
+            .to_string_lossy()
+            .into_owned();
         let config = Config {
             embedding_model_id: "test-model".into(),
             ..Config::default()
@@ -112,7 +119,9 @@ mod tests {
         let store = open_store(&path, &config, &backend(16)).unwrap();
         assert_eq!(store.dimension(), 16);
 
-        let meta = dayu_storage::meta::read_meta(&path).unwrap().unwrap();
+        let meta = dayu_storage::meta::read_meta(&path)
+            .unwrap()
+            .unwrap();
         assert_eq!(meta.model_id, "test-model");
         assert_eq!(meta.dim, 16);
     }
@@ -120,7 +129,11 @@ mod tests {
     #[test]
     fn open_store_rejects_model_switch_on_same_dim() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s.tdb").to_string_lossy().into_owned();
+        let path = dir
+            .path()
+            .join("s.tdb")
+            .to_string_lossy()
+            .into_owned();
 
         let pizza = Config {
             embedding_model_id: "pizza-512".into(),

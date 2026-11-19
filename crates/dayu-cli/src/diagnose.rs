@@ -12,9 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use dayu_domain::types::Config;
-use dayu_observability::{
-    Diagnosis, diagnose_loss_dominant, diagnose_loss_saturation, diagnose_supplement_weak,
-};
+use dayu_observability::{Diagnosis, diagnose_loss_dominant, diagnose_loss_saturation, diagnose_supplement_weak};
 use serde_json::{Value, json};
 
 /// 诊断结果
@@ -34,17 +32,19 @@ pub fn run(log_dir: &Path, config: &Config) -> Result<Report> {
     let mut files = 0usize;
 
     if log_dir.is_dir() {
-        for entry in std::fs::read_dir(log_dir)
-            .with_context(|| format!("读取日志目录失败：{}", log_dir.display()))?
+        for entry in std::fs::read_dir(log_dir).with_context(|| format!("读取日志目录失败：{}", log_dir.display()))?
         {
             let path = entry?.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
             if !name.starts_with("metrics.") || !name.ends_with(".jsonl") {
                 continue;
             }
             files += 1;
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("读取指标文件失败：{}", path.display()))?;
+            let text =
+                std::fs::read_to_string(&path).with_context(|| format!("读取指标文件失败：{}", path.display()))?;
             for line in text.lines() {
                 // 单行解析失败不该让整个诊断失败：文件可能正在被写入，
                 // 最后一行常常是半截的。
@@ -83,12 +83,7 @@ pub fn run(log_dir: &Path, config: &Config) -> Result<Report> {
     })
 }
 
-fn collect(
-    v: &Value,
-    loss_dominant: &mut Vec<f64>,
-    supplement_weak: &mut Vec<f64>,
-    losses: &mut Vec<f64>,
-) {
+fn collect(v: &Value, loss_dominant: &mut Vec<f64>, supplement_weak: &mut Vec<f64>, losses: &mut Vec<f64>) {
     let fields = &v["fields"];
     if v["target"].as_str() != Some("dayu::metric") {
         return;
@@ -96,13 +91,20 @@ fn collect(
     let Some(value) = fields["value"].as_f64() else {
         return;
     };
-    match fields["name"].as_str().unwrap_or("") {
+    match fields["name"]
+        .as_str()
+        .unwrap_or("")
+    {
         "path_supplement_loss_ratio" => {
             // labels 本身是一个 JSON 字符串，要二次解析
             let dominant = fields["labels"]
                 .as_str()
                 .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .and_then(|l| l["dominant"].as_str().map(str::to_string))
+                .and_then(|l| {
+                    l["dominant"]
+                        .as_str()
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             match dominant.as_str() {
                 "loss" => loss_dominant.push(value),
@@ -211,10 +213,9 @@ mod tests {
 
     #[test]
     fn collect_ignores_non_metric_target() {
-        let v: Value = serde_json::from_str(
-            r#"{"target":"other","fields":{"name":"flow_loss_by_pipe_weight","value":0.5}}"#,
-        )
-        .unwrap();
+        let v: Value =
+            serde_json::from_str(r#"{"target":"other","fields":{"name":"flow_loss_by_pipe_weight","value":0.5}}"#)
+                .unwrap();
         let (mut l, mut s, mut p) = (vec![], vec![], vec![]);
         collect(&v, &mut l, &mut s, &mut p);
         assert!(p.is_empty());

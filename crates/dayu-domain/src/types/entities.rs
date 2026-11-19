@@ -1,8 +1,8 @@
 //! 结构体：核心数据模型
 
-use serde::{Deserialize, Serialize};
-use super::ids::*;
 use super::enums::*;
+use super::ids::*;
+use serde::{Deserialize, Serialize};
 
 /// 球（记忆节点）
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,7 +146,10 @@ impl PipePatch {
 impl Ball {
     /// 距上次注水的天数
     fn idle_days(&self, now: chrono::DateTime<chrono::Utc>) -> f64 {
-        (now - self.last_watered).num_seconds().max(0) as f64 / 86_400.0
+        (now - self.last_watered)
+            .num_seconds()
+            .max(0) as f64
+            / 86_400.0
     }
 
     /// 稳定性 S 的有效值（`docs/01` 条目 12）
@@ -171,12 +174,10 @@ impl Ball {
     ///
     /// 用 `S_effective` 而非 `S_stored`：S 自身也在退化（条目 12），
     /// 所以长期不活动的球衰减得比「固定 S」更快。
-    pub fn size_effective(
-        &self,
-        now: chrono::DateTime<chrono::Utc>,
-        s_decay_days: f64,
-    ) -> f64 {
-        let s = self.stability_effective(now, s_decay_days).max(1e-6);
+    pub fn size_effective(&self, now: chrono::DateTime<chrono::Utc>, s_decay_days: f64) -> f64 {
+        let s = self
+            .stability_effective(now, s_decay_days)
+            .max(1e-6);
         self.ball_stored_size * (-self.idle_days(now) / s).exp()
     }
 
@@ -185,19 +186,16 @@ impl Ball {
     /// 这是并发安全的关键：补丁里只有「加了多少水」，没有「结果是多少」。
     /// 基线、衰减、`room` 全部用 `self` 此刻的值现算，所以两个并发结算
     /// 顺序应用时不会互相覆盖。
-    pub fn apply_patch(
-        &mut self,
-        patch: &BallPatch,
-        now: chrono::DateTime<chrono::Utc>,
-        p: &WaterParams,
-    ) {
-        let s_eff = self.stability_effective(now, p.s_decay_days).max(1e-6);
+    pub fn apply_patch(&mut self, patch: &BallPatch, now: chrono::DateTime<chrono::Utc>, p: &WaterParams) {
+        let s_eff = self
+            .stability_effective(now, p.s_decay_days)
+            .max(1e-6);
         let base_eff = self.ball_stored_size * (-self.idle_days(now) / s_eff).exp();
 
         if patch.raw_size != 0.0 {
             let room = (1.0 - base_eff / self.ball_size_ceiling.max(1e-9)).max(0.0);
-            self.ball_stored_size = (base_eff + patch.raw_size * room.powf(p.size_gamma))
-                .clamp(0.0, self.ball_size_ceiling);
+            self.ball_stored_size =
+                (base_eff + patch.raw_size * room.powf(p.size_gamma)).clamp(0.0, self.ball_size_ceiling);
         }
 
         // S 只用原始水量增长：饱和后 size 停涨，但强化次数仍在累积（条目 15）
@@ -229,16 +227,15 @@ impl Ball {
 impl Pipe {
     /// 有效粗细 = 存储粗细 × 时间衰减（docs/03 §3.4）
     pub fn effective_thickness(&self, now: chrono::DateTime<chrono::Utc>) -> f64 {
-        let days = (now - self.last_flowed).num_seconds().max(0) as f64 / 86_400.0;
+        let days = (now - self.last_flowed)
+            .num_seconds()
+            .max(0) as f64
+            / 86_400.0;
         self.pipe_base_thickness * (-days / self.pipe_stability.max(1e-6)).exp()
     }
 
     /// 有效阻挡次数：长时间未被阻挡则逐渐遗忘（docs/03 §3.5）
-    pub fn blocked_effective(
-        &self,
-        now: chrono::DateTime<chrono::Utc>,
-        decay_days: f64,
-    ) -> f64 {
+    pub fn blocked_effective(&self, now: chrono::DateTime<chrono::Utc>, decay_days: f64) -> f64 {
         let Some(t) = self.last_blocked_at else {
             return f64::from(self.blocked_pass_count_stored);
         };
@@ -251,11 +248,7 @@ impl Pipe {
         if patch.raw_weight != 0.0 {
             // 先物化衰减再加粗（`docs/01` 条目 3.6：w_eff 不落库，只有结算写回 w）
             let effective = self.effective_thickness(now);
-            let ceiling = if patch.weight_ceiling > 0.0 {
-                patch.weight_ceiling
-            } else {
-                f64::INFINITY
-            };
+            let ceiling = if patch.weight_ceiling > 0.0 { patch.weight_ceiling } else { f64::INFINITY };
             self.pipe_base_thickness = (effective + patch.raw_weight).min(ceiling);
         }
         if let Some(t) = patch.flowed_at {
@@ -268,7 +261,10 @@ impl Pipe {
             let cap = patch.blocked_cap.max(1);
             self.blocked_pass_count_stored = ((decayed + f64::from(patch.blocked_delta)) as u32).min(cap);
             if let Some(t) = patch.blocked_at {
-                self.last_blocked_at = Some(self.last_blocked_at.map_or(t, |e| e.max(t)));
+                self.last_blocked_at = Some(
+                    self.last_blocked_at
+                        .map_or(t, |e| e.max(t)),
+                );
             }
         }
 
@@ -415,7 +411,6 @@ pub struct JudgeInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Verdict {
     pub should_judge: bool,
-    pub significance: f64,
     pub offset_direction: String,
     pub emotion_valence: f64,
     pub emotion_intensity: f64,
@@ -518,14 +513,8 @@ mod tests {
         let mut b = make_ball(10.0, now - Duration::days(365));
         b.ball_stability = 365.0;
         let s = b.stability_effective(now, 365.0);
-        assert!(
-            (s - 365.0 * (-1.0f64).exp()).abs() < 1e-6,
-            "365 天 idle、S_decay=365 应衰减到 1/e，实际 {s}"
-        );
-        assert!(
-            (b.stability_effective(now, 0.0) - 365.0).abs() < 1e-9,
-            "S_decay=0 表示不衰减（测试用）"
-        );
+        assert!((s - 365.0 * (-1.0f64).exp()).abs() < 1e-6, "365 天 idle、S_decay=365 应衰减到 1/e，实际 {s}");
+        assert!((b.stability_effective(now, 0.0) - 365.0).abs() < 1e-9, "S_decay=0 表示不衰减（测试用）");
     }
 
     /// 条目 12：size 衰减用 `S_effective`，所以 S 退化会让 size 衰减更快
@@ -536,10 +525,7 @@ mod tests {
         b.ball_stability = 365.0;
         let with_decay = b.size_effective(now, 365.0);
         let without = b.size_effective(now, 0.0);
-        assert!(
-            with_decay < without,
-            "S 衰减后 size 应更小：{with_decay} < {without}"
-        );
+        assert!(with_decay < without, "S 衰减后 size 应更小：{with_decay} < {without}");
     }
 
     /// 衰减是连续曲线，不是「到期归档」的开关
@@ -555,7 +541,10 @@ mod tests {
             b.last_watered = now - Duration::days(days);
             b.size_effective(now, 0.0)
         };
-        let vals: Vec<f64> = [0, 7, 30, 90, 365].iter().map(|d| at(*d)).collect();
+        let vals: Vec<f64> = [0, 7, 30, 90, 365]
+            .iter()
+            .map(|d| at(*d))
+            .collect();
         for w in vals.windows(2) {
             assert!(w[0] > w[1], "衰减必须严格单调递减：{vals:?}");
         }
@@ -575,10 +564,7 @@ mod tests {
         b.ball_stability = 30.0;
         b.last_watered = now - Duration::days(30);
         let eff = b.size_effective(now, 0.0);
-        assert!(
-            (eff - 10.0 / std::f64::consts::E).abs() < 1e-6,
-            "idle = S 应衰减到 1/e：实际 {eff}"
-        );
+        assert!((eff - 10.0 / std::f64::consts::E).abs() < 1e-6, "idle = S 应衰减到 1/e：实际 {eff}");
         assert!((eff - 5.0).abs() > 1.0, "不该是半衰期语义：{eff}");
     }
 

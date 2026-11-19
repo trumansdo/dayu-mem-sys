@@ -2,8 +2,8 @@
 //!
 //! 每个模块有独立错误枚举，通过 thiserror 派生 Display + Error。
 
-use thiserror::Error;
 use crate::types::{BallId, PipeId};
+use thiserror::Error;
 
 // ============================================================
 // 值错误（newtype 构造失败）

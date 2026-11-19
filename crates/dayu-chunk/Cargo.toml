@@ -1,0 +1,26 @@
+[package]
+name = "dayu-chunk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dayu-domain = { path = "../dayu-domain" }
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
+# 真实 token 计数：中文 1 字 ≈ 1.5 token，用字符数会把 350 字符算成 350 token，
+# 实际可能 500+，直接顶到 512 上限外。
+tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+async-trait = "0.1"
+
+[dev-dependencies]
+proptest = "1"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+dayu-embedding = { path = "../dayu-embedding", features = ["http"] }
+dayu-config = { path = "../dayu-config" }
+# 对照组：text-splitter 切句 + dayu-chunk 装填。
+# 已否决为生产路径（能力与自研切句完全重叠），仅用于对比实验。
+# 见 docs/14 第十二节 12.4 假设 6。
+text-splitter = "0.33"

@@ -39,8 +39,8 @@ static GLOBAL_EMBEDDING: LazyLock<Arc<dyn EmbeddingBackend>> = LazyLock::new(|| 
     dayu_testkit::ensure_ort_dylib();
 
     let (model_path, tokenizer_path) = dayu_testkit::require_onnx_model_paths();
-    let backend = dayu_embedding::OrtEmbeddingBackend::load(&model_path, &tokenizer_path, 512)
-        .expect("ONNX 模型加载失败");
+    let backend =
+        dayu_embedding::OrtEmbeddingBackend::load(&model_path, &tokenizer_path, 512).expect("ONNX 模型加载失败");
     Arc::new(backend) as Arc<dyn EmbeddingBackend>
 });
 
@@ -68,14 +68,18 @@ fn joined_text(blocks: &[InjectionBlock]) -> String {
 async fn create_ball_then_recall_returns_its_content() {
     let core = core();
     let store = temp_store();
-    let emb = core.embedding_backend().embed("用户的生日是 3 月 5 日").await.unwrap();
+    let emb = core
+        .embedding_backend()
+        .embed("用户的生日是 3 月 5 日")
+        .await
+        .unwrap();
 
-    core.create_ball(&store, "用户的生日是 3 月 5 日", &emb, 3.0)
+    core.create_ball(&store, "用户的生日是 3 月 5 日", &emb)
         .await
         .unwrap();
 
     let blocks = core
-        .recall_with_text(&store, "用户的生日是哪天", 1.0)
+        .recall_with_text(&store, "用户的生日是哪天")
         .await
         .unwrap();
 
@@ -88,13 +92,17 @@ async fn create_ball_with_embedding_stores_content() {
     let core = core();
     let store = temp_store();
 
-    let emb = core.embedding_backend().embed("Python 的 GIL 限制了多线程并行").await.unwrap();
-    core.create_ball(&store, "Python 的 GIL 限制了多线程并行", &emb, 3.0)
+    let emb = core
+        .embedding_backend()
+        .embed("Python 的 GIL 限制了多线程并行")
+        .await
+        .unwrap();
+    core.create_ball(&store, "Python 的 GIL 限制了多线程并行", &emb)
         .await
         .unwrap();
 
     let blocks = core
-        .recall_with_text(&store, "Python 多线程", 1.0)
+        .recall_with_text(&store, "Python 多线程")
         .await
         .unwrap();
 
@@ -111,30 +119,37 @@ async fn linked_balls_flow_water_to_related_query() {
     let core = core();
     let store = temp_store();
 
-    let emb1 = core.embedding_backend().embed("Rust 的所有权系统保证内存安全").await.unwrap();
-    let emb2 = core.embedding_backend().embed("Rust 的借用检查器在编译时验证引用").await.unwrap();
+    let emb1 = core
+        .embedding_backend()
+        .embed("Rust 的所有权系统保证内存安全")
+        .await
+        .unwrap();
+    let emb2 = core
+        .embedding_backend()
+        .embed("Rust 的借用检查器在编译时验证引用")
+        .await
+        .unwrap();
 
     let id1 = core
-        .create_ball(&store, "Rust 的所有权系统保证内存安全", &emb1, 3.0)
+        .create_ball(&store, "Rust 的所有权系统保证内存安全", &emb1)
         .await
         .unwrap();
     let id2 = core
-        .create_ball(&store, "Rust 的借用检查器在编译时验证引用", &emb2, 3.0)
+        .create_ball(&store, "Rust 的借用检查器在编译时验证引用", &emb2)
         .await
         .unwrap();
 
-    core.link_balls(&store, id1, id2, 0.8).await.unwrap();
+    core.link_balls(&store, id1, id2, 0.8)
+        .await
+        .unwrap();
 
     let blocks = core
-        .recall_with_text(&store, "Rust 内存管理", 1.0)
+        .recall_with_text(&store, "Rust 内存管理")
         .await
         .unwrap();
 
     let text = joined_text(&blocks);
-    assert!(
-        text.contains("所有权") || text.contains("借用"),
-        "应通过管道流动召回关联内容，实际: {text}"
-    );
+    assert!(text.contains("所有权") || text.contains("借用"), "应通过管道流动召回关联内容，实际: {text}");
 }
 
 #[tokio::test]
@@ -142,28 +157,33 @@ async fn multi_source_recall_aggregates_from_multiple_starting_balls() {
     let core = core();
     let store = temp_store();
 
-    let emb1 = core.embedding_backend().embed("Python 装饰器").await.unwrap();
-    let emb2 = core.embedding_backend().embed("Rust 宏系统").await.unwrap();
-
-    core.create_ball(&store, "Python 装饰器是一种高阶函数", &emb1, 3.0)
+    let emb1 = core
+        .embedding_backend()
+        .embed("Python 装饰器")
         .await
         .unwrap();
-    core.create_ball(&store, "Rust 的宏系统支持元编程", &emb2, 3.0)
+    let emb2 = core
+        .embedding_backend()
+        .embed("Rust 宏系统")
+        .await
+        .unwrap();
+
+    core.create_ball(&store, "Python 装饰器是一种高阶函数", &emb1)
+        .await
+        .unwrap();
+    core.create_ball(&store, "Rust 的宏系统支持元编程", &emb2)
         .await
         .unwrap();
 
     // 查询"元编程"应能命中两个球
     let blocks = core
-        .recall_with_text(&store, "元编程机制", 1.0)
+        .recall_with_text(&store, "元编程机制")
         .await
         .unwrap();
 
     let text = joined_text(&blocks);
     // 至少命中一个
-    assert!(
-        text.contains("装饰器") || text.contains("宏"),
-        "多源回忆应聚合多个起始球的内容，实际: {text}"
-    );
+    assert!(text.contains("装饰器") || text.contains("宏"), "多源回忆应聚合多个起始球的内容，实际: {text}");
 }
 
 // ============================================================
@@ -175,13 +195,17 @@ async fn recall_returns_injection_blocks_with_confidence() {
     let core = core();
     let store = temp_store();
 
-    let emb = core.embedding_backend().embed("重要信息").await.unwrap();
-    core.create_ball(&store, "重要信息：项目截止日期是 12 月 31 日", &emb, 5.0)
+    let emb = core
+        .embedding_backend()
+        .embed("重要信息")
+        .await
+        .unwrap();
+    core.create_ball(&store, "重要信息：项目截止日期是 12 月 31 日", &emb)
         .await
         .unwrap();
 
     let blocks = core
-        .recall_with_text(&store, "项目截止日期", 1.0)
+        .recall_with_text(&store, "项目截止日期")
         .await
         .unwrap();
 
@@ -202,8 +226,12 @@ async fn archive_sweep_removes_weak_inactive_balls() {
     let core = core();
     let store = temp_store();
 
-    let emb = core.embedding_backend().embed("临时信息").await.unwrap();
-    core.create_ball(&store, "临时信息：今天天气不错", &emb, 1.0)
+    let emb = core
+        .embedding_backend()
+        .embed("临时信息")
+        .await
+        .unwrap();
+    core.create_ball(&store, "临时信息：今天天气不错", &emb)
         .await
         .unwrap();
 
@@ -216,7 +244,10 @@ async fn archive_sweep_removes_weak_inactive_balls() {
     let backend = embedding_backend();
     let archive_core = DayuCore::new(Arc::new(cfg), backend).unwrap();
 
-    let report = archive_core.archive_sweep(&store).await.unwrap();
+    let report = archive_core
+        .archive_sweep(&store)
+        .await
+        .unwrap();
     assert!(report.archived > 0, "应归档至少一个球，实际归档: {}", report.archived);
 }
 
@@ -241,19 +272,41 @@ async fn duplicate_writes_are_absorbed_and_recall_is_not_repetitive() {
 
     let mut ids = Vec::new();
     for text in variants {
-        let emb = core.embedding_backend().embed(text).await.unwrap();
-        ids.push(core.create_ball(&store, text, &emb, 1.0).await.unwrap());
+        let emb = core
+            .embedding_backend()
+            .embed(text)
+            .await
+            .unwrap();
+        ids.push(
+            core.create_ball(&store, text, &emb)
+                .await
+                .unwrap(),
+        );
     }
 
     // 三次写入应该都落到同一个球上
     assert_eq!(
-        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        ids.iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
         1,
         "同义改写应被兜底合并成一个球，实际 id: {ids:?}"
     );
-    assert_eq!(store.list_balls(None).await.unwrap().len(), 1, "库里只该有一个球");
+    assert_eq!(
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "库里只该有一个球"
+    );
 
-    let ball = store.get_ball(ids[0]).await.unwrap().unwrap();
+    let ball = store
+        .get_ball(ids[0])
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(ball.content_list.len(), 3, "三条表述都要留在 content_list 里");
     assert!(ball.ball_stored_size > 1.0, "三次写入应累计强化，实际 {}", ball.ball_stored_size);
 
@@ -264,17 +317,19 @@ async fn duplicate_writes_are_absorbed_and_recall_is_not_repetitive() {
         .embed("排查 panic 有什么技巧")
         .await
         .unwrap();
-    let blocks = core.recall(&store, &query, 1.0).await.unwrap();
-    let injected: Vec<BallId> = blocks.iter().flat_map(|b| b.ball_ids.iter().copied()).collect();
-    let unique: std::collections::HashSet<BallId> = injected.iter().copied().collect();
+    let blocks = core
+        .recall(&store, &query)
+        .await
+        .unwrap();
+    let injected: Vec<BallId> = blocks
+        .iter()
+        .flat_map(|b| b.ball_ids.iter().copied())
+        .collect();
+    let unique: std::collections::HashSet<BallId> = injected
+        .iter()
+        .copied()
+        .collect();
 
-    assert_eq!(
-        unique.len(),
-        injected.len(),
-        "同一个球不该被注入两次，实际: {injected:?}"
-    );
-    assert!(
-        unique.len() <= 1,
-        "库里只有一个球，注入的球 id 最多一个，实际: {injected:?}"
-    );
+    assert_eq!(unique.len(), injected.len(), "同一个球不该被注入两次，实际: {injected:?}");
+    assert!(unique.len() <= 1, "库里只有一个球，注入的球 id 最多一个，实际: {injected:?}");
 }

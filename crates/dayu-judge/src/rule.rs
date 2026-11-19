@@ -14,86 +14,43 @@ use dayu_domain::error::JudgeError;
 use dayu_domain::traits::JudgeBackend;
 use dayu_domain::types::{BackendKind, JudgeCapabilities, JudgeInput, Verdict};
 
-/// 归属阈值的默认值（`docs/02` 条目 8.3）
-///
-/// 只在 `RuleJudgeBackend::new()` 里用到。生产路径走 `with_belong_threshold`，
-/// 由 `Config::judge_belong_threshold` 传入——「所有系数都要做成配置」是
-/// 条目 9.7 的硬要求，判别器的归属阈值不该例外。
-pub const DEFAULT_BELONG_COSINE: f64 = 0.90;
-/// 无候选时的默认显著性：全新话题，值得起念
-const NO_CANDIDATE_SIGNIFICANCE: f64 = 0.5;
-
 /// 纯规则判别后端
-#[derive(Debug, Clone, Copy)]
-pub struct RuleJudgeBackend {
-    /// 归属阈值：与已有球余弦超过它，就认为「说的是同一条记忆」
-    belong_cosine: f64,
-}
-
-impl Default for RuleJudgeBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+///
+/// 只输出 `belong_confidence`（与最像的已有球的余弦）和 `belongs_to`。
+/// 三档判定（归属 / 灰区新建 / 确认新建）由 `JudgeEngine` 按
+/// `belong_confidence` 决定，见 `docs/14` 12.15。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RuleJudgeBackend;
 
 impl RuleJudgeBackend {
-    /// 用默认阈值（0.90）构造
+    /// 构造（无参数：阈值全部上移到 `JudgeEngine`）
     pub fn new() -> Self {
-        Self::with_belong_threshold(DEFAULT_BELONG_COSINE)
-    }
-
-    /// 用指定归属阈值构造
-    ///
-    /// 越界值夹到 `(0, 1]`：阈值是「多像才算同一条」，0 会让所有候选都归属、
-    /// 1 会让任何候选都无法归属，两端都是坏配置。
-    pub fn with_belong_threshold(belong_cosine: f64) -> Self {
-        let t = if belong_cosine.is_nan() || belong_cosine <= 0.0 {
-            DEFAULT_BELONG_COSINE
-        } else {
-            belong_cosine.min(1.0)
-        };
-        Self {
-            belong_cosine: t,
-        }
+        Self
     }
 }
 
 #[async_trait::async_trait]
 impl JudgeBackend for RuleJudgeBackend {
     async fn judge(&self, input: &JudgeInput) -> Result<Verdict, JudgeError> {
-        // 候选是「已有球里最像的几条」。余弦越低，说明这条候选越不像已知记忆，
-        // 越值得起一个新念——所以显著性取 `1 - max_cos`。
-        let max_cos = input
+        // 候选是「已有球里最像的几条」。余弦本身就是归属置信度：
+        // 越像越确定「说的是同一条记忆」。规则后端没有语义能力判断「值不值得记」，
+        // 所以 `should_judge` 恒为 true——闸门留给模型后端（条目 94）。
+        let (max_cos, best) = input
             .candidate_archetypes
             .iter()
-            .map(|(_, sim)| f64::from(*sim))
-            .fold(0.0_f64, f64::max);
-
-        let (significance, belongs_to, belong_confidence) = if input.candidate_archetypes.is_empty()
-        {
-            (NO_CANDIDATE_SIGNIFICANCE, None, 0.0)
-        } else if max_cos >= self.belong_cosine {
-            // 几乎就是已有记忆的另一种说法：不起新念，归属给它
-            let best = input
-                .candidate_archetypes
-                .iter()
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(id, _)| *id);
-            (0.0, best, max_cos)
-        } else {
-            (1.0 - max_cos, None, 0.0)
-        };
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, sim)| (f64::from(*sim), Some(*id)))
+            .unwrap_or((0.0, None));
 
         Ok(Verdict {
-            should_judge: significance > 0.0,
-            significance,
+            should_judge: true,
             // 条目 97：规则后端不产出这些可选字段，用空值而不是编造
             offset_direction: String::new(),
             emotion_valence: 0.0,
             emotion_intensity: 0.0,
             hit_dimensions: Vec::new(),
-            belongs_to,
-            belong_confidence,
+            belongs_to: best,
+            belong_confidence: max_cos,
             reason: String::new(),
         })
     }
@@ -127,32 +84,46 @@ mod tests {
 
     #[tokio::test]
     async fn no_candidate_is_a_new_thought() {
-        let v = RuleJudgeBackend::new().judge(&input(Vec::new())).await.unwrap();
+        let v = RuleJudgeBackend::new()
+            .judge(&input(Vec::new()))
+            .await
+            .unwrap();
         assert!(v.should_judge);
-        assert_eq!(v.significance, NO_CANDIDATE_SIGNIFICANCE);
+        assert_eq!(v.belong_confidence, 0.0);
         assert!(v.belongs_to.is_none());
     }
 
     #[tokio::test]
-    async fn near_duplicate_belongs_to_existing_ball() {
+    async fn near_duplicate_reports_high_belong_confidence() {
         let v = RuleJudgeBackend::new()
             .judge(&input(vec![(BallId(3), 0.95), (BallId(7), 0.4)]))
             .await
             .unwrap();
         assert_eq!(v.belongs_to, Some(BallId(3)));
-        assert!(!v.should_judge, "几乎是同一条记忆，不该起新念");
+        assert!(v.should_judge, "规则后端不做「值不值得记」的判断，闸门恒开");
         assert!((v.belong_confidence - 0.95).abs() < 1e-6);
     }
 
     #[tokio::test]
-    async fn unrelated_candidate_is_significant() {
+    async fn unrelated_candidate_reports_low_belong_confidence() {
         let v = RuleJudgeBackend::new()
             .judge(&input(vec![(BallId(1), 0.2)]))
             .await
             .unwrap();
         assert!(v.should_judge);
-        assert!((v.significance - 0.8).abs() < 1e-6, "1 - 0.2");
+        assert!((v.belong_confidence - 0.2).abs() < 1e-6);
+        assert_eq!(v.belongs_to, Some(BallId(1)), "最像的候选总是报出来，是否归属由引擎决定");
+    }
+
+    #[tokio::test]
+    async fn no_candidates_yields_zero_confidence() {
+        let v = RuleJudgeBackend::new()
+            .judge(&input(vec![]))
+            .await
+            .unwrap();
+        assert!(v.should_judge);
         assert!(v.belongs_to.is_none());
+        assert_eq!(v.belong_confidence, 0.0);
     }
 
     #[test]

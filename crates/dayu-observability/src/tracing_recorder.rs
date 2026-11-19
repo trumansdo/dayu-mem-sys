@@ -67,10 +67,7 @@ mod tests {
     #[test]
     fn labels_render_as_json_object() {
         let labels = [("source", "recall"), ("tier", "strengthened")];
-        assert_eq!(
-            Labels(&labels).to_string(),
-            r#"{"source":"recall","tier":"strengthened"}"#
-        );
+        assert_eq!(Labels(&labels).to_string(), r#"{"source":"recall","tier":"strengthened"}"#);
         assert_eq!(Labels(&[]).to_string(), "{}");
     }
 }

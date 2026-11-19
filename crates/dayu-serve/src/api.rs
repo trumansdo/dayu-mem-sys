@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::middleware;
 
 use crate::state::Registry;
 
@@ -29,7 +30,9 @@ pub fn router(reg: Arc<Registry>, frontend: Option<PathBuf>) -> Router {
         .merge(admin::routes())
         .merge(mem::routes())
         .merge(graph::routes())
-        .with_state(reg);
+        .with_state(reg)
+        // 套在所有路由外面：每个请求都拿到 `trace_id` 并回写响应头
+        .layer(middleware::from_fn(crate::request_id::trace_middleware));
 
     match frontend {
         Some(dist) => {

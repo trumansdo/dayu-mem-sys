@@ -8,12 +8,12 @@
 //! 5. 注入排序
 //! 6. 渲染注入块
 
+use dayu_domain::error::*;
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
-use dayu_domain::error::*;
 use dayu_observability::{
-    MetricsRecorder, METRIC_PATH_SUPPLEMENT_LOSS_RATIO, METRIC_INJECTION_TOKEN_USED,
-    METRIC_REINFORCED_BALL_COUNT, METRIC_REINFORCED_PIPE_COUNT,
+    METRIC_INJECTION_TOKEN_USED, METRIC_PATH_SUPPLEMENT_LOSS_RATIO, METRIC_REINFORCED_BALL_COUNT,
+    METRIC_REINFORCED_PIPE_COUNT, MetricsRecorder,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -144,8 +144,13 @@ impl SettleEngine {
         let sub = if sub.graph_version != 0 {
             let v_now = storage.graph_version().await?;
             if v_now != sub.graph_version {
-                let ids: Vec<BallId> = lit_balls.iter().map(|l| l.ball_id).collect();
-                reloaded = storage.load_subgraph(&ids, 1).await?;
+                let ids: Vec<BallId> = lit_balls
+                    .iter()
+                    .map(|l| l.ball_id)
+                    .collect();
+                reloaded = storage
+                    .load_subgraph(&ids, 1)
+                    .await?;
                 version_reloaded = true;
                 &reloaded
             } else {
@@ -163,7 +168,9 @@ impl SettleEngine {
         let sorted = self.sort_for_injection(&max_relevance, sub);
         let injection_blocks = self.render_injection_blocks(&sorted, lit_balls, sub, query_text);
 
-        let mut tx = storage.begin_transaction().await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         let (reinforced_balls, impression_balls, min_reinforced_balls) = self
             .reinforce_balls(&mut *tx, &max_relevance, lit_balls, sub)
             .await?;
@@ -177,30 +184,32 @@ impl SettleEngine {
             .link_co_activated(storage, &mut *tx, lit_balls, &injection_blocks, sub)
             .await?;
         // 条目 25：所有被点亮的球计一次「被到达」，包括没被强化的
-        self.record_lit_counts(&mut *tx, lit_balls).await?;
+        self.record_lit_counts(&mut *tx, lit_balls)
+            .await?;
         tx.commit().await?;
 
-        let total_tokens: usize = injection_blocks.iter().map(|b| b.token_count).sum();
+        let total_tokens: usize = injection_blocks
+            .iter()
+            .map(|b| b.token_count)
+            .sum();
 
         // 记录结算指标
         if let Some(ref m) = self.metrics {
             // 补充损失比：按粗管基准损失率估算（精确值需在流动层累计）。
             // 仅用于观测指标，不参与任何决策——水的唯一职责是点亮（docs/03 §6.1）。
-            let total_loss: f64 = lit_balls.iter().map(|l| l.water * self.config.base_loss).sum();
-            let total_supplement: f64 = lit_balls.iter().map(|l| l.supplement).sum();
+            let total_loss: f64 = lit_balls
+                .iter()
+                .map(|l| l.water * self.config.base_loss)
+                .sum();
+            let total_supplement: f64 = lit_balls
+                .iter()
+                .map(|l| l.supplement)
+                .sum();
             if total_loss + total_supplement > 0.0 {
                 let loss_ratio = total_loss / (total_loss + total_supplement);
                 let supplement_ratio = total_supplement / (total_loss + total_supplement);
-                m.record_gauge(
-                    METRIC_PATH_SUPPLEMENT_LOSS_RATIO,
-                    loss_ratio,
-                    &[("dominant", "loss")],
-                );
-                m.record_gauge(
-                    METRIC_PATH_SUPPLEMENT_LOSS_RATIO,
-                    supplement_ratio,
-                    &[("dominant", "supplement")],
-                );
+                m.record_gauge(METRIC_PATH_SUPPLEMENT_LOSS_RATIO, loss_ratio, &[("dominant", "loss")]);
+                m.record_gauge(METRIC_PATH_SUPPLEMENT_LOSS_RATIO, supplement_ratio, &[("dominant", "supplement")]);
             }
             m.record_gauge(METRIC_INJECTION_TOKEN_USED, total_tokens as f64, &[]);
             m.record_gauge(METRIC_REINFORCED_BALL_COUNT, reinforced_balls as f64, &[]);
@@ -226,8 +235,11 @@ impl SettleEngine {
         sub: &SubGraph,
         queries: &[&[f32]],
     ) -> Vec<PathRelevance> {
-        let ball_map: HashMap<BallId, &Ball> =
-            sub.balls.iter().map(|b| (b.id, b)).collect();
+        let ball_map: HashMap<BallId, &Ball> = sub
+            .balls
+            .iter()
+            .map(|b| (b.id, b))
+            .collect();
 
         // 流动加权语境：原始查询占主导，路径只做轻微染色（docs/03 §7.1）。
         // 权重 = 各球在路径上获得的水量占比；水量越分散、染色越弱。
@@ -241,10 +253,7 @@ impl SettleEngine {
                 // 这样第二个源召回的球不会被当成“与当前输入无关”过滤掉。
                 let sim: Option<f64> = ball_map
                     .get(&lit.ball_id)
-                    .and_then(|ball| {
-                        dayu_domain::math::cosine_similarity(&context, &ball.embedding)
-                            .map(f64::from)
-                    });
+                    .and_then(|ball| dayu_domain::math::cosine_similarity(&context, &ball.embedding).map(f64::from));
                 if sim.is_none() {
                     tracing::warn!(
                         ball_id = ?lit.ball_id,
@@ -255,8 +264,8 @@ impl SettleEngine {
                 }
 
                 // 路径长度折扣
-                let hop_discount = (1.0 - self.config.discount_per_hop * lit.depth as f64)
-                    .max(self.config.min_discount);
+                let hop_discount =
+                    (1.0 - self.config.discount_per_hop * lit.depth as f64).max(self.config.min_discount);
 
                 // 路径相关性 = 语义相关性 × 路径长度折扣（docs/03 §7.1）。
                 //
@@ -287,12 +296,18 @@ impl SettleEngine {
         // 多源时用各源的均值作为“原始查询”——语境是“这一轮输入整体在说什么”，
         // 不是“第一个源说了什么”。相关性逐球取 max（见 `calculate_path_relevance`）。
         let query_embedding = mean_query(queries);
-        let alpha = self.config.flow_context_blend_alpha.clamp(0.0, 0.3) as f32;
+        let alpha = self
+            .config
+            .flow_context_blend_alpha
+            .clamp(0.0, 0.3) as f32;
         if alpha == 0.0 {
             return query_embedding.to_vec();
         }
         let dim = query_embedding.len();
-        let total_water: f64 = lit_balls.iter().map(|l| l.water.max(0.0)).sum();
+        let total_water: f64 = lit_balls
+            .iter()
+            .map(|l| l.water.max(0.0))
+            .sum();
         if total_water <= 0.0 {
             return query_embedding.to_vec();
         }
@@ -307,7 +322,10 @@ impl SettleEngine {
                 continue;
             }
             let w = lit.water.max(0.0) / total_water;
-            for (acc, e) in blended.iter_mut().zip(&ball.embedding) {
+            for (acc, e) in blended
+                .iter_mut()
+                .zip(&ball.embedding)
+            {
                 *acc += (w as f32) * e;
             }
             weight_sum += w;
@@ -326,10 +344,7 @@ impl SettleEngine {
 
     /// 多路径取最大值：按 `path_relevance` 选出最强的那条路径，
     /// 语义与折扣**都取自同一条路径**，避免“语义来自 A 路径、折扣来自 B 路径”的拼接。
-    fn max_relevance_per_ball(
-        &self,
-        path_relevance: &[PathRelevance],
-    ) -> HashMap<BallId, PathRelevance> {
+    fn max_relevance_per_ball(&self, path_relevance: &[PathRelevance]) -> HashMap<BallId, PathRelevance> {
         let mut max_map: HashMap<BallId, PathRelevance> = HashMap::new();
         for r in path_relevance {
             max_map
@@ -350,7 +365,11 @@ impl SettleEngine {
     /// 印象球：拿到最低强化值，参与注入（“有点印象”但不是完整记忆）
     /// 最低强化球：拿到最低强化值，**不参与注入**
     fn tier_of(&self, semantic_sim: f64) -> BallTier {
-        if semantic_sim >= self.config.strengthen_eligibility_threshold {
+        if semantic_sim
+            >= self
+                .config
+                .strengthen_eligibility_threshold
+        {
             BallTier::Strengthened
         } else if semantic_sim >= self.config.impression_threshold {
             BallTier::Impression
@@ -363,15 +382,12 @@ impl SettleEngine {
     ///
     /// 放在强化之后：被强化的球已经在 `increment_ball_size` 里改过 size，
     /// 这里只补计数，读的是本事务里的最新状态。
-    async fn record_lit_counts(
-        &self,
-        tx: &mut dyn StorageTx,
-        lit_balls: &[LitBall],
-    ) -> Result<usize, SettleError> {
+    async fn record_lit_counts(&self, tx: &mut dyn StorageTx, lit_balls: &[LitBall]) -> Result<usize, SettleError> {
         let cap = self.config.lit_count_cap;
         let mut counted = 0;
         for lit in lit_balls {
-            tx.increment_lit_count(lit.ball_id, cap).await?;
+            tx.increment_lit_count(lit.ball_id, cap)
+                .await?;
             counted += 1;
         }
         Ok(counted)
@@ -392,7 +408,11 @@ impl SettleEngine {
         blocks: &[InjectionBlock],
         sub: &SubGraph,
     ) -> Result<usize, SettleError> {
-        if !self.config.create.enable_co_activation_pipe {
+        if !self
+            .config
+            .create
+            .enable_co_activation_pipe
+        {
             return Ok(0);
         }
         let injected: HashSet<BallId> = blocks
@@ -404,14 +424,20 @@ impl SettleEngine {
             .filter(|l| l.supplement > 0.0)
             .map(|l| l.ball_id)
             .collect();
-        let mut both: Vec<BallId> = injected.intersection(&supplemented).copied().collect();
+        let mut both: Vec<BallId> = injected
+            .intersection(&supplemented)
+            .copied()
+            .collect();
         both.sort_unstable_by_key(|b| b.0);
         if both.len() < 2 {
             return Ok(0);
         }
 
-        let mut existing: HashSet<(BallId, BallId)> =
-            sub.pipes.iter().map(|p| (p.a, p.b)).collect();
+        let mut existing: HashSet<(BallId, BallId)> = sub
+            .pipes
+            .iter()
+            .map(|p| (p.a, p.b))
+            .collect();
         let now = self.clock.now();
         let mut created = 0;
         for i in 0..both.len() {
@@ -421,11 +447,19 @@ impl SettleEngine {
                     continue;
                 }
                 let pipe = Pipe {
-                    id: storage.allocate_pipe_id().await?,
+                    id: storage
+                        .allocate_pipe_id()
+                        .await?,
                     a,
                     b,
-                    pipe_base_thickness: self.config.create.co_activation_initial,
-                    pipe_stability: self.config.create.ball_stability_init,
+                    pipe_base_thickness: self
+                        .config
+                        .create
+                        .co_activation_initial,
+                    pipe_stability: self
+                        .config
+                        .create
+                        .ball_stability_init,
                     last_blocked_at: None,
                     blocked_pass_count_stored: 0,
                     last_flowed: now,
@@ -448,8 +482,14 @@ impl SettleEngine {
         sub: &SubGraph,
     ) -> Result<(usize, usize, usize), SettleError> {
         let now = self.clock.now();
-        let gamma = self.config.size_saturation_gamma;
-        let ball_map: HashMap<BallId, &Ball> = sub.balls.iter().map(|b| (b.id, b)).collect();
+        let gamma = self
+            .config
+            .size_saturation_gamma;
+        let ball_map: HashMap<BallId, &Ball> = sub
+            .balls
+            .iter()
+            .map(|b| (b.id, b))
+            .collect();
         let mut strengthened = 0;
         let mut impression = 0;
         let mut minimum = 0;
@@ -471,7 +511,11 @@ impl SettleEngine {
                 BallTier::Strengthened => {
                     self.config.base_reinforcement
                         * r.path_relevance
-                        * (1.0 + lit.supplement * self.config.supplement_reinforce_ratio)
+                        * (1.0
+                            + lit.supplement
+                                * self
+                                    .config
+                                    .supplement_reinforce_ratio)
                 }
                 // 印象球 / 最低强化球：统一最低值，不乘路径折扣
                 // （它们本来就“没被真正想起”，只是路过时留下的微弱痕迹）。
@@ -488,16 +532,23 @@ impl SettleEngine {
             // 之后一旦衰减下来就再也回不去。
             let size_delta = match ball_map.get(&lit.ball_id) {
                 Some(ball) => {
-                    let room =
-                        (1.0 - ball.size_effective(now, self.config.ball_stability_decay_days)
-                            / ball.ball_size_ceiling.max(1e-9))
-                        .max(0.0);
+                    let room = (1.0
+                        - ball.size_effective(
+                            now,
+                            self.config
+                                .ball_stability_decay_days,
+                        ) / ball.ball_size_ceiling.max(1e-9))
+                    .max(0.0);
                     raw_delta * room.powf(gamma)
                 }
                 None => raw_delta,
             };
 
-            if raw_delta >= self.config.min_reinforcement_threshold {
+            if raw_delta
+                >= self
+                    .config
+                    .min_reinforcement_threshold
+            {
                 if tracing::enabled!(tracing::Level::DEBUG) {
                     tracing::debug!(
                         ball_id = lit.ball_id.0,
@@ -531,7 +582,9 @@ impl SettleEngine {
                     ball_id = lit.ball_id.0,
                     tier = tier.as_str(),
                     raw_delta,
-                    threshold = self.config.min_reinforcement_threshold,
+                    threshold = self
+                        .config
+                        .min_reinforcement_threshold,
                     "增量低于阈值，跳过强化"
                 );
             }
@@ -550,14 +603,16 @@ impl SettleEngine {
         // 只强化**真正被水冲过**的管道：`via_pipe` 记录每个球是从哪条边到达的。
         // 仅凭“两端都被点亮”不够——两端可能分别经不同路径到达，
         // 它们之间这条边根本没走过，加粗它等于给“没走过的路”发通行证。
-        let traversed: HashSet<PipeId> = lit_balls.iter().filter_map(|l| l.via_pipe).collect();
+        let traversed: HashSet<PipeId> = lit_balls
+            .iter()
+            .filter_map(|l| l.via_pipe)
+            .collect();
         let mut count = 0;
         for pipe in &sub.pipes {
             if !traversed.contains(&pipe.id) {
                 continue;
             }
-            let (Some(rel_a), Some(rel_b)) = (max_relevance.get(&pipe.a), max_relevance.get(&pipe.b))
-            else {
+            let (Some(rel_a), Some(rel_b)) = (max_relevance.get(&pipe.a), max_relevance.get(&pipe.b)) else {
                 continue;
             };
             if rel_a.semantic_sim.is_none() || rel_b.semantic_sim.is_none() {
@@ -565,8 +620,15 @@ impl SettleEngine {
             }
             let avg_rel = (rel_a.path_relevance + rel_b.path_relevance) / 2.0;
 
-            if avg_rel >= self.config.min_pipe_reinforce_threshold {
-                let delta = self.config.pipe_strengthen_factor * avg_rel;
+            if avg_rel
+                >= self
+                    .config
+                    .min_pipe_reinforce_threshold
+            {
+                let delta = self
+                    .config
+                    .pipe_strengthen_factor
+                    * avg_rel;
                 // 只记增量：物化（先折到“现在”再加粗）与 clamp 在 commit 持锁后做
                 tx.add_pipe_weight(
                     pipe.id,
@@ -574,7 +636,8 @@ impl SettleEngine {
                     pipe.b,
                     delta,
                     now,
-                    self.config.pipe_thickness_ceiling,
+                    self.config
+                        .pipe_thickness_ceiling,
                 )
                 .await?;
                 count += 1;
@@ -604,7 +667,11 @@ impl SettleEngine {
             if !seen.insert(*id) {
                 continue;
             }
-            let Some(pipe) = sub.pipes.iter().find(|p| p.id == *id) else {
+            let Some(pipe) = sub
+                .pipes
+                .iter()
+                .find(|p| p.id == *id)
+            else {
                 continue;
             };
             // 先衰减再叠加 + 封顶，在 commit 持锁后做（条目 3.15）
@@ -626,15 +693,15 @@ impl SettleEngine {
     /// 注入排序只用 `semantic_sim`，**不乘路径折扣**（docs/03 §7.4）：
     /// “想不想得起来”已经由强化档位回答过了，排序只需回答“跟当前问题多相关”。
     /// 只排强化球与印象球；最低强化球不参与注入。
-    fn sort_for_injection(
-        &self,
-        max_relevance: &HashMap<BallId, PathRelevance>,
-        sub: &SubGraph,
-    ) -> Vec<(BallId, f64)> {
+    fn sort_for_injection(&self, max_relevance: &HashMap<BallId, PathRelevance>, sub: &SubGraph) -> Vec<(BallId, f64)> {
         let now = self.clock.now();
         let a = self.config.sort_exponent_a;
         let b = self.config.sort_exponent_b;
-        let ball_map: HashMap<BallId, &Ball> = sub.balls.iter().map(|b| (b.id, b)).collect();
+        let ball_map: HashMap<BallId, &Ball> = sub
+            .balls
+            .iter()
+            .map(|b| (b.id, b))
+            .collect();
 
         let mut sorted: Vec<(BallId, f64)> = max_relevance
             .iter()
@@ -649,8 +716,11 @@ impl SettleEngine {
                 let size_ratio = ball_map
                     .get(&id)
                     .map(|ball| {
-                        (ball.size_effective(now, self.config.ball_stability_decay_days)
-                            / ball.ball_size_ceiling.max(1e-9))
+                        (ball.size_effective(
+                            now,
+                            self.config
+                                .ball_stability_decay_days,
+                        ) / ball.ball_size_ceiling.max(1e-9))
                         .clamp(0.0, 1.0)
                     })
                     .unwrap_or(0.0);
@@ -675,11 +745,16 @@ impl SettleEngine {
         sub: &SubGraph,
         query_text: Option<&str>,
     ) -> Vec<InjectionBlock> {
-        let ball_map: HashMap<BallId, &Ball> =
-            sub.balls.iter().map(|b| (b.id, b)).collect();
+        let ball_map: HashMap<BallId, &Ball> = sub
+            .balls
+            .iter()
+            .map(|b| (b.id, b))
+            .collect();
         // 跳数表：评测要区分「直接想起来」和「联想浮上来」
-        let hop_of: HashMap<BallId, usize> =
-            lit_balls.iter().map(|l| (l.ball_id, l.depth)).collect();
+        let hop_of: HashMap<BallId, usize> = lit_balls
+            .iter()
+            .map(|l| (l.ball_id, l.depth))
+            .collect();
 
         let mut blocks = Vec::new();
         let mut token_budget = match self.config.injection_mode {
@@ -707,11 +782,23 @@ impl SettleEngine {
                 None => continue,
             };
 
-            let confidence = if rel >= self.config.render_clear_threshold {
+            let confidence = if rel
+                >= self
+                    .config
+                    .render_clear_threshold
+            {
                 InjectionConfidence::Clear
-            } else if rel >= self.config.render_deep_impression_threshold {
+            } else if rel
+                >= self
+                    .config
+                    .render_deep_impression_threshold
+            {
                 InjectionConfidence::DeepImpression
-            } else if rel >= self.config.render_impression_threshold {
+            } else if rel
+                >= self
+                    .config
+                    .render_impression_threshold
+            {
                 InjectionConfidence::Impression
             } else {
                 InjectionConfidence::FaintImpression
@@ -783,7 +870,12 @@ impl SettleEngine {
                 text: combined,
                 rendered,
                 ball_ids: vec![ball_id],
-                hops: vec![hop_of.get(&ball_id).copied().unwrap_or(0)],
+                hops: vec![
+                    hop_of
+                        .get(&ball_id)
+                        .copied()
+                        .unwrap_or(0),
+                ],
                 confidence,
                 token_count,
             });
@@ -843,7 +935,10 @@ fn mean_query(queries: &[&[f32]]) -> Vec<f32> {
 
 /// 粗略 token 估算：中文按字符数，其他字符每 `chars_per_token` 个计 1 token
 fn estimate_tokens(text: &str, chars_per_token: usize) -> usize {
-    let chinese_chars = text.chars().filter(|c| *c >= '\u{4e00}' && *c <= '\u{9fff}').count();
+    let chinese_chars = text
+        .chars()
+        .filter(|c| *c >= '\u{4e00}' && *c <= '\u{9fff}')
+        .count();
     let other_chars = text.chars().count() - chinese_chars;
     let per = chars_per_token.max(1);
     let other_tokens = if other_chars > 0 { (other_chars / per).max(1) } else { 0 };
@@ -857,9 +952,9 @@ fn estimate_tokens(text: &str, chars_per_token: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
     use dayu_storage::testing::{seed, temp_store};
     use dayu_testkit::*;
+    use proptest::prelude::*;
 
     /// 条目 15：饱和后**只有 size 停止增长**，其余状态照常演化
     #[tokio::test]
@@ -873,12 +968,7 @@ mod tests {
         let s_before = full.ball_stability;
         let watered_before = full.last_watered;
 
-        seed(
-            &store,
-            vec![full, sample_ball(1, 1.0, unit.clone())],
-            vec![sample_pipe(0, 0, 1, 0.5)],
-        )
-        .await;
+        seed(&store, vec![full, sample_ball(1, 1.0, unit.clone())], vec![sample_pipe(0, 0, 1, 0.5)]).await;
 
         let engine = SettleEngine::new(sample_config());
         let sub = store
@@ -906,26 +996,24 @@ mod tests {
             .await
             .unwrap();
 
-        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
-        assert_eq!(
-            after.ball_stored_size, after.ball_size_ceiling,
-            "饱和后 size 不该超过上限"
-        );
-        assert!(
-            after.last_watered >= watered_before,
-            "「我刚想起过它」必须记录，否则会被误判为久未注水而归档"
-        );
+        let after = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.ball_stored_size, after.ball_size_ceiling, "饱和后 size 不该超过上限");
+        assert!(after.last_watered >= watered_before, "「我刚想起过它」必须记录，否则会被误判为久未注水而归档");
         assert!(
             after.ball_stability > s_before,
             "强化次数仍在累积，S 应继续增长：{s_before} → {}",
             after.ball_stability
         );
 
-        let pipes = store.list_pipes().await.unwrap();
-        assert!(
-            pipes[0].pipe_base_thickness > 0.5,
-            "球饱和不等于关联饱和，管道照常变粗"
-        );
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
+        assert!(pipes[0].pipe_base_thickness > 0.5, "球饱和不等于关联饱和，管道照常变粗");
     }
 
     /// 条目 25：点亮只计次数——不刷新 `last_watered`、不改 size 与 S
@@ -941,7 +1029,10 @@ mod tests {
         seed(&store, vec![far], vec![]).await;
 
         let engine = SettleEngine::new(sample_config());
-        let sub = store.load_subgraph(&[BallId(0)], 0).await.unwrap();
+        let sub = store
+            .load_subgraph(&[BallId(0)], 0)
+            .await
+            .unwrap();
         let lit = vec![LitBall {
             ball_id: BallId(0),
             water: 0.1,
@@ -955,12 +1046,13 @@ mod tests {
             .await
             .unwrap();
 
-        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        let after = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(after.lit_count, 1, "被点亮就要计数");
-        assert_eq!(
-            after.last_watered, watered_at,
-            "被路过不等于被强化，衰减计时不能刷新"
-        );
+        assert_eq!(after.last_watered, watered_at, "被路过不等于被强化，衰减计时不能刷新");
         assert_eq!(after.ball_stored_size, size_before, "未达标球不该变大");
         assert_eq!(after.ball_stability, s_before, "未达标球 S 不该变");
     }
@@ -977,7 +1069,10 @@ mod tests {
         seed(&store, vec![b], vec![]).await;
 
         let engine = SettleEngine::new(sample_config());
-        let sub = store.load_subgraph(&[BallId(0)], 0).await.unwrap();
+        let sub = store
+            .load_subgraph(&[BallId(0)], 0)
+            .await
+            .unwrap();
         let lit = vec![LitBall {
             ball_id: BallId(0),
             water: 1.0,
@@ -990,18 +1085,14 @@ mod tests {
             .await
             .unwrap();
 
-        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
+        let after = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
         let decayed = 30.0 * (-1.0f64).exp(); // ≈ 11.04
-        assert!(
-            after.ball_stability < 30.0,
-            "衰减必须物化写回，实际 {}",
-            after.ball_stability
-        );
-        assert!(
-            after.ball_stability > decayed,
-            "增长必须发生在衰减值之上：{} 应 > {decayed:.1}",
-            after.ball_stability
-        );
+        assert!(after.ball_stability < 30.0, "衰减必须物化写回，实际 {}", after.ball_stability);
+        assert!(after.ball_stability > decayed, "增长必须发生在衰减值之上：{} 应 > {decayed:.1}", after.ball_stability);
     }
 
     /// 条目 35②：共激活建边 —— 都产生补充且都进注入 Top-K 才建边
@@ -1046,10 +1137,16 @@ mod tests {
                 via_pipe: None,
             },
         ];
-        let r = engine.settle(&store, &lit, &sub, &[&unit], &[], None).await.unwrap();
+        let r = engine
+            .settle(&store, &lit, &sub, &[&unit], &[], None)
+            .await
+            .unwrap();
 
         assert_eq!(r.co_activated_pipes, 1, "两个球都补充且都注入，应建一条边");
-        let pipes = store.list_pipes().await.unwrap();
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
         assert_eq!(pipes.len(), 1);
         assert_eq!(pipes[0].source, PipeSource::CoActivation);
         assert!(
@@ -1070,14 +1167,22 @@ mod tests {
         seed(&store, vec![b0.clone(), b1], vec![pipe]).await;
 
         // 流动时读到的快照
-        let sub_at_flow = store.load_subgraph(&[BallId(0)], 1).await.unwrap();
+        let sub_at_flow = store
+            .load_subgraph(&[BallId(0)], 1)
+            .await
+            .unwrap();
         assert_ne!(sub_at_flow.graph_version, 0, "生产子图必须带真实版本号");
 
         // 流动之后、结算之前，另一个进程把球 0 改大
         let mut grown = b0.clone();
         grown.ball_stored_size = 9.0;
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&grown).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&grown)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let engine = SettleEngine::new(sample_config());
@@ -1094,12 +1199,12 @@ mod tests {
             .unwrap();
 
         assert!(result.version_reloaded, "图变了必须重读，否则会用旧 size 算强化量");
-        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
-        assert!(
-            after.ball_stored_size > 9.0,
-            "必须基于新状态 9.0 累加，实际 {}",
-            after.ball_stored_size
-        );
+        let after = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(after.ball_stored_size > 9.0, "必须基于新状态 9.0 累加，实际 {}", after.ball_stored_size);
     }
 
     #[tokio::test]
@@ -1108,7 +1213,8 @@ mod tests {
         let (balls, pipes) = build_chain_graph(3);
         seed(&store, balls.clone(), pipes.clone()).await;
 
-        let sub = SubGraph { graph_version: 0,
+        let sub = SubGraph {
+            graph_version: 0,
             balls: balls.clone(),
             pipes: pipes.clone(),
         };
@@ -1146,7 +1252,8 @@ mod tests {
     #[tokio::test]
     async fn settle_engine_empty_lit_balls() {
         let store = temp_store();
-        let sub = SubGraph { graph_version: 0,
+        let sub = SubGraph {
+            graph_version: 0,
             balls: vec![],
             pipes: vec![],
         };
@@ -1164,9 +1271,21 @@ mod tests {
         let config = sample_config();
         let engine = SettleEngine::new(config);
         let path_rel = vec![
-            PathRelevance { ball_id: BallId(1), semantic_sim: Some(0.9), path_relevance: 0.5 },
-            PathRelevance { ball_id: BallId(1), semantic_sim: Some(0.85), path_relevance: 0.8 },
-            PathRelevance { ball_id: BallId(2), semantic_sim: Some(0.4), path_relevance: 0.3 },
+            PathRelevance {
+                ball_id: BallId(1),
+                semantic_sim: Some(0.9),
+                path_relevance: 0.5,
+            },
+            PathRelevance {
+                ball_id: BallId(1),
+                semantic_sim: Some(0.85),
+                path_relevance: 0.8,
+            },
+            PathRelevance {
+                ball_id: BallId(2),
+                semantic_sim: Some(0.4),
+                path_relevance: 0.3,
+            },
         ];
         let max_map = engine.max_relevance_per_ball(&path_rel);
         // 取 path_relevance 最大的一条路径，语义也取自同一条（不拼接）
@@ -1186,20 +1305,36 @@ mod tests {
 
         let sorted = vec![(BallId(1), 0.9), (BallId(2), 0.7)];
         let lit_balls = vec![
-            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.5, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(2), water: 0.5, supplement: 0.3, depth: 1, via_pipe: None },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(2),
+                water: 0.5,
+                supplement: 0.3,
+                depth: 1,
+                via_pipe: None,
+            },
         ];
 
         let ball1 = sample_ball_with_content(1, 3.0, vec![0.1; 512], &["hello world"]);
         let ball2 = sample_ball_with_content(2, 2.0, vec![0.2; 512], &["foo bar baz qux"]);
-        let sub = SubGraph { graph_version: 0,
+        let sub = SubGraph {
+            graph_version: 0,
             balls: vec![ball1, ball2],
             pipes: vec![],
         };
 
         let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub, None);
         assert!(blocks.len() <= 2);
-        let total: usize = blocks.iter().map(|b| b.token_count).sum();
+        let total: usize = blocks
+            .iter()
+            .map(|b| b.token_count)
+            .sum();
         assert!(total <= 50);
     }
 
@@ -1214,13 +1349,26 @@ mod tests {
 
         let sorted = vec![(BallId(1), 0.9), (BallId(2), 0.7)];
         let lit_balls = vec![
-            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.5, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(2), water: 0.5, supplement: 0.3, depth: 1, via_pipe: None },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(2),
+                water: 0.5,
+                supplement: 0.3,
+                depth: 1,
+                via_pipe: None,
+            },
         ];
 
         let ball1 = sample_ball_with_content(1, 3.0, vec![0.1; 512], &["hello"]);
         let ball2 = sample_ball_with_content(2, 2.0, vec![0.2; 512], &["world"]);
-        let sub = SubGraph { graph_version: 0,
+        let sub = SubGraph {
+            graph_version: 0,
             balls: vec![ball1, ball2],
             pipes: vec![],
         };
@@ -1249,14 +1397,27 @@ mod tests {
         let (balls, pipes) = build_chain_graph(3);
         seed(&store, balls.clone(), pipes.clone()).await;
 
-        let sub = SubGraph { graph_version: 0,
+        let sub = SubGraph {
+            graph_version: 0,
             balls: balls.clone(),
             pipes: pipes.clone(),
         };
 
         let lit_balls = vec![
-            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.5, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(1), water: 0.5, supplement: 0.3, depth: 1, via_pipe: None },
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 0.5,
+                supplement: 0.3,
+                depth: 1,
+                via_pipe: None,
+            },
         ];
 
         let config = sample_config();
@@ -1264,12 +1425,14 @@ mod tests {
         let engine = SettleEngine::new(config).with_metrics(recorder.clone());
 
         let query = vec![0.5; 512];
-        let _result = engine.settle(&store, &lit_balls, &sub, &[&query], &[], None).await.unwrap();
+        let _result = engine
+            .settle(&store, &lit_balls, &sub, &[&query], &[], None)
+            .await
+            .unwrap();
 
         // 断言至少记录了 4 种不同指标
         let distinct = recorder.distinct_metric_count();
-        assert!(distinct >= 4,
-            "should record at least 4 distinct metrics, got {}", distinct);
+        assert!(distinct >= 4, "should record at least 4 distinct metrics, got {}", distinct);
 
         // 断言 path_supplement_loss_ratio 被记录（带 dominant 标签）
         let ratios = recorder.filter_by_name(dayu_observability::METRIC_PATH_SUPPLEMENT_LOSS_RATIO);
@@ -1296,7 +1459,11 @@ mod tests {
         let balls = vec![sample_ball(0, 1.0, a.clone()), sample_ball(1, 1.0, b.clone())];
         let pipes = vec![sample_pipe(1, 0, 1, 0.5)];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { graph_version: 0, balls, pipes };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls,
+            pipes,
+        };
 
         let lit_balls = vec![LitBall {
             ball_id: BallId(1),
@@ -1322,7 +1489,11 @@ mod tests {
         let store = temp_store();
         let (balls, pipes) = build_chain_graph(2); // 384 维球
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { graph_version: 0, balls, pipes };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls,
+            pipes,
+        };
 
         let lit_balls = vec![LitBall {
             ball_id: BallId(0),
@@ -1358,7 +1529,11 @@ mod tests {
     async fn settle_increment_matches_hand_calculated_value() {
         let store = temp_store();
         let ball = sample_ball(0, 1.0, vec![1.0, 0.0, 0.0, 0.0]);
-        let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: vec![ball.clone()],
+            pipes: vec![],
+        };
         seed(&store, vec![ball], vec![]).await;
 
         let lit = vec![LitBall {
@@ -1379,9 +1554,12 @@ mod tests {
         // 饱和增长：size 1.0 / ceiling 10.0 → 剩余空间 0.9
         // delta = 0.1 × 1.0 × (1 + 0.2 × 0.5) × 0.9
         let room = 1.0 - 1.0 / 10.0;
-        let after = store.get_ball(BallId(0)).await.unwrap().unwrap();
-        let expected =
-            1.0 + cfg.base_reinforcement * 1.0 * (1.0 + 0.2 * cfg.supplement_reinforce_ratio) * room;
+        let after = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
+        let expected = 1.0 + cfg.base_reinforcement * 1.0 * (1.0 + 0.2 * cfg.supplement_reinforce_ratio) * room;
         assert!(
             (after.ball_stored_size - expected).abs() < 1e-9,
             "球大小应为 {expected}，实际 {}",
@@ -1398,7 +1576,11 @@ mod tests {
         async fn increment_with_water(water: f64) -> f64 {
             let store = temp_store();
             let ball = sample_ball(0, 1.0, vec![1.0, 0.0, 0.0, 0.0]);
-            let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
+            let sub = SubGraph {
+                graph_version: 0,
+                balls: vec![ball.clone()],
+                pipes: vec![],
+            };
             seed(&store, vec![ball], vec![]).await;
 
             let lit = vec![LitBall {
@@ -1414,17 +1596,20 @@ mod tests {
                 .await
                 .unwrap();
 
-            store.get_ball(BallId(0)).await.unwrap().unwrap().ball_stored_size - 1.0
+            store
+                .get_ball(BallId(0))
+                .await
+                .unwrap()
+                .unwrap()
+                .ball_stored_size
+                - 1.0
         }
 
         let tiny = increment_with_water(0.01).await;
         let huge = increment_with_water(100.0).await;
 
         assert!(tiny > 0.0, "水再少，语义完全相关的球也应被强化: {tiny}");
-        assert!(
-            (tiny - huge).abs() < 1e-12,
-            "水量不应影响强化量: tiny={tiny}, huge={huge}"
-        );
+        assert!((tiny - huge).abs() < 1e-12, "水量不应影响强化量: tiny={tiny}, huge={huge}");
     }
 
     /// 第二层理念断言：注水再大，偏离水源的球也不会因“水多”被判为强化球。
@@ -1439,7 +1624,11 @@ mod tests {
         let balls = vec![sample_ball(0, 1.0, a.clone()), sample_ball(1, 1.0, b.clone())];
         let pipes = vec![sample_pipe(1, 0, 1, 0.5)];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { graph_version: 0, balls, pipes };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls,
+            pipes,
+        };
 
         // 水量再大也不能把“语义不相关”变成“相关”
         let lit = vec![LitBall {
@@ -1470,7 +1659,11 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["b"]),
             sample_ball_with_content(2, 1.0, vec![1.0, 0.0], &["c"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
@@ -1508,11 +1701,12 @@ mod tests {
         let ball_vec = vec![1.0f32, 0.1];
         let query = vec![1.0f32, 0.05];
 
-        let balls = vec![
-            sample_ball(0, 1.0, origin.clone()),
-            sample_ball(1, 1.0, ball_vec.clone()),
-        ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let balls = vec![sample_ball(0, 1.0, origin.clone()), sample_ball(1, 1.0, ball_vec.clone())];
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![LitBall {
@@ -1536,7 +1730,11 @@ mod tests {
         // （lit 中只有球 1，其水量占比为 1）
         let sim = {
             let alpha = cfg.flow_context_blend_alpha as f32;
-            let n = ball_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let n = ball_vec
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                .sqrt();
             let ctx: Vec<f32> = query
                 .iter()
                 .zip(&ball_vec)
@@ -1547,7 +1745,11 @@ mod tests {
         // 饱和增长：size 1.0 / ceiling 10.0 → 剩余空间 0.9
         let room = 1.0 - 1.0 / 10.0;
         let expected = 1.0 + cfg.base_reinforcement * sim * cfg.min_discount * room;
-        let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let after = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             (after.ball_stored_size - expected).abs() < 1e-6,
             "增量应为 sim × 折扣 = {}，实际 {}",
@@ -1562,15 +1764,10 @@ mod tests {
     #[test]
     fn minimum_reinforcement_is_below_any_strengthened_ball() {
         let cfg = sample_config();
-        let weakest_strengthened = cfg.base_reinforcement
-            * cfg.strengthen_eligibility_threshold
-            * cfg.min_discount;
+        let weakest_strengthened = cfg.base_reinforcement * cfg.strengthen_eligibility_threshold * cfg.min_discount;
         let minimum = cfg.base_reinforcement * cfg.min_strengthen_value;
 
-        assert!(
-            minimum < weakest_strengthened,
-            "最低强化值 {minimum} 不应大于达标球的最小增量 {weakest_strengthened}"
-        );
+        assert!(minimum < weakest_strengthened, "最低强化值 {minimum} 不应大于达标球的最小增量 {weakest_strengthened}");
     }
 
     /// 第二层理念断言：同等相关性下不区分激活强弱——注入顺序不受水量影响。
@@ -1584,7 +1781,11 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["b"]),
             sample_ball_with_content(2, 1.0, vec![1.0, 0.0], &["c"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         // 语义完全相同（同一 embedding、同一深度、各自为水源），
@@ -1610,11 +1811,7 @@ mod tests {
             .iter()
             .flat_map(|b| b.ball_ids.iter().map(|id| id.0))
             .collect();
-        assert_eq!(
-            ids,
-            vec![0, 1, 2],
-            "同等相关性下水量不应影响顺序，实际 {ids:?}"
-        );
+        assert_eq!(ids, vec![0, 1, 2], "同等相关性下水量不应影响顺序，实际 {ids:?}");
     }
 
     /// 三档划分（docs/03 §7.1）：语义相似度决定强化幅度与是否参与注入。
@@ -1626,11 +1823,21 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![0.5, 0.866], &["印象"]),
             sample_ball_with_content(2, 1.0, vec![0.1, 0.995], &["路过"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
-            .map(|i| LitBall { ball_id: BallId(i), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None })
+            .map(|i| LitBall {
+                ball_id: BallId(i),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            })
             .collect();
 
         // α=0：语境退化为原始查询，sim 就是 cos(query, ball)
@@ -1663,12 +1870,28 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["浅且相关"]),
             sample_ball_with_content(1, 1.0, vec![0.6, 0.8], &["深但一般"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![
-            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.0, depth: 5, via_pipe: None },
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 5,
+                via_pipe: None,
+            },
         ];
 
         let mut cfg = (*sample_config()).clone();
@@ -1692,10 +1915,20 @@ mod tests {
     async fn zero_alpha_context_equals_raw_query() {
         let store = temp_store();
         let balls = vec![sample_ball(0, 1.0, vec![0.6, 0.8])];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
-        let lit = vec![LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None }];
+        let lit = vec![LitBall {
+            ball_id: BallId(0),
+            water: 1.0,
+            supplement: 0.0,
+            depth: 0,
+            via_pipe: None,
+        }];
         let mut cfg = (*sample_config()).clone();
         cfg.flow_context_blend_alpha = 0.0;
 
@@ -1710,16 +1943,32 @@ mod tests {
         async fn increment_with_size(size: f64) -> f64 {
             let store = temp_store();
             let ball = sample_ball(0, size, vec![1.0, 0.0]);
-            let sub = SubGraph { graph_version: 0, balls: vec![ball.clone()], pipes: vec![] };
+            let sub = SubGraph {
+                graph_version: 0,
+                balls: vec![ball.clone()],
+                pipes: vec![],
+            };
             seed(&store, vec![ball], vec![]).await;
-            let lit = vec![LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None }];
+            let lit = vec![LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            }];
             let mut cfg = (*sample_config()).clone();
             cfg.flow_context_blend_alpha = 0.0;
             SettleEngine::new(Arc::new(cfg))
                 .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], None)
                 .await
                 .unwrap();
-            store.get_ball(BallId(0)).await.unwrap().unwrap().ball_stored_size - size
+            store
+                .get_ball(BallId(0))
+                .await
+                .unwrap()
+                .unwrap()
+                .ball_stored_size
+                - size
         }
 
         let empty = increment_with_size(0.1).await;
@@ -1744,12 +1993,34 @@ mod tests {
             sample_pipe(2, 1, 2, 0.5), // 两端都亮，但没有水从它流过
         ];
         seed(&store, balls.clone(), pipes.clone()).await;
-        let sub = SubGraph { graph_version: 0, balls, pipes };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls,
+            pipes,
+        };
 
         let lit = vec![
-            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(1), water: 0.5, supplement: 0.0, depth: 1, via_pipe: Some(PipeId(0)) },
-            LitBall { ball_id: BallId(2), water: 0.5, supplement: 0.0, depth: 1, via_pipe: Some(PipeId(1)) },
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 0.5,
+                supplement: 0.0,
+                depth: 1,
+                via_pipe: Some(PipeId(0)),
+            },
+            LitBall {
+                ball_id: BallId(2),
+                water: 0.5,
+                supplement: 0.0,
+                depth: 1,
+                via_pipe: Some(PipeId(1)),
+            },
         ];
 
         let mut cfg = (*sample_config()).clone();
@@ -1760,10 +2031,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            r.reinforced_pipes, 2,
-            "只有走过的 pipe_0 / pipe_1 应被强化，pipe_2 两端都亮但没走过"
-        );
+        assert_eq!(r.reinforced_pipes, 2, "只有走过的 pipe_0 / pipe_1 应被强化，pipe_2 两端都亮但没走过");
     }
 
     /// 稳定度增长：被强化后 S 变大（衰减更慢），且不超过上限（docs/03 §4.6）。
@@ -1774,20 +2042,38 @@ mod tests {
             let ball = sample_ball(0, 1.0, vec![1.0, 0.0]);
             seed(&store, vec![ball], vec![]).await;
 
-            let lit = vec![LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None }];
+            let lit = vec![LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            }];
             let mut cfg = (*sample_config()).clone();
             cfg.flow_context_blend_alpha = 0.0;
             let engine = SettleEngine::new(Arc::new(cfg));
 
             for _ in 0..times {
                 // 每次结算前重读：S 增长基于存储里的当前值，不是过期快照
-                let fresh = SubGraph { graph_version: 0,
-                    balls: store.get_balls(&[BallId(0)]).await.unwrap(),
+                let fresh = SubGraph {
+                    graph_version: 0,
+                    balls: store
+                        .get_balls(&[BallId(0)])
+                        .await
+                        .unwrap(),
                     pipes: vec![],
                 };
-                engine.settle(&store, &lit, &fresh, &[&[1.0, 0.0]], &[], None).await.unwrap();
+                engine
+                    .settle(&store, &lit, &fresh, &[&[1.0, 0.0]], &[], None)
+                    .await
+                    .unwrap();
             }
-            store.get_ball(BallId(0)).await.unwrap().unwrap().ball_stability
+            store
+                .get_ball(BallId(0))
+                .await
+                .unwrap()
+                .unwrap()
+                .ball_stability
         }
 
         let once = reinforce_n(1).await;
@@ -1803,16 +2089,29 @@ mod tests {
     async fn minimum_tier_barely_grows_stability() {
         let store = temp_store();
         // 球 1 与 query 正交 → 最低强化球
-        let balls = vec![
-            sample_ball(0, 1.0, vec![1.0, 0.0]),
-            sample_ball(1, 1.0, vec![0.0, 1.0]),
-        ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let balls = vec![sample_ball(0, 1.0, vec![1.0, 0.0]), sample_ball(1, 1.0, vec![0.0, 1.0])];
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![
-            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None },
-            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.0, depth: 1, via_pipe: None },
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 1,
+                via_pipe: None,
+            },
         ];
         let mut cfg = (*sample_config()).clone();
         cfg.flow_context_blend_alpha = 0.0;
@@ -1822,11 +2121,13 @@ mod tests {
             .await
             .unwrap();
 
-        let passed_by = store.get_ball(BallId(1)).await.unwrap().unwrap().ball_stability;
-        assert!(
-            passed_by < 7.01,
-            "路过球的 S 增长应可忽略，实际 {passed_by}"
-        );
+        let passed_by = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .ball_stability;
+        assert!(passed_by < 7.01, "路过球的 S 增长应可忽略，实际 {passed_by}");
     }
 
     proptest! {
@@ -1878,11 +2179,21 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &[long_text.as_str()]),
             sample_ball_with_content(1, 1.0, vec![0.9, 0.1], &[short_text.as_str()]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..2)
-            .map(|i| LitBall { ball_id: BallId(i), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None })
+            .map(|i| LitBall {
+                ball_id: BallId(i),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            })
             .collect();
 
         let mut cfg = (*sample_config()).clone();
@@ -1903,7 +2214,9 @@ mod tests {
             .collect();
         assert_eq!(injected, vec![1], "长球整条不注入，不能只截前 100 token: {injected:?}");
         assert!(
-            r.injection_blocks.iter().all(|b| !b.text.starts_with("长长长")),
+            r.injection_blocks
+                .iter()
+                .all(|b| !b.text.starts_with("长长长")),
             "不该出现被截断的长球"
         );
     }
@@ -1920,51 +2233,54 @@ mod tests {
             sample_ball_with_content(1, 1.0, vec![0.65, 0.7602], &["较深印象"]),
             sample_ball_with_content(2, 1.0, vec![0.55, 0.8352], &["有印象"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit: Vec<LitBall> = (0..3)
-            .map(|i| LitBall { ball_id: BallId(i), water: 1.0, supplement: 0.0, depth: 0, via_pipe: None })
+            .map(|i| LitBall {
+                ball_id: BallId(i),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 0,
+                via_pipe: None,
+            })
             .collect();
 
         let mut cfg = (*sample_config()).clone();
         cfg.flow_context_blend_alpha = 0.0;
 
         let r = SettleEngine::new(Arc::new(cfg))
-            .settle(
-                &store,
-                &lit,
-                &sub,
-                &[&[1.0, 0.0]],
-                &[],
-                Some("这个项目怎么用 Rust 写服务端"),
-            )
+            .settle(&store, &lit, &sub, &[&[1.0, 0.0]], &[], Some("这个项目怎么用 Rust 写服务端"))
             .await
             .unwrap();
 
         let by_id: HashMap<u64, InjectionConfidence> = r
             .injection_blocks
             .iter()
-            .flat_map(|b| b.ball_ids.iter().map(move |id| (id.0, b.confidence)))
+            .flat_map(|b| {
+                b.ball_ids
+                    .iter()
+                    .map(move |id| (id.0, b.confidence))
+            })
             .collect();
         assert_eq!(by_id.get(&0), Some(&InjectionConfidence::Clear), "cos=1.0 应为清晰档");
-        assert_eq!(
-            by_id.get(&1),
-            Some(&InjectionConfidence::DeepImpression),
-            "cos=0.65 应为深印象档"
-        );
-        assert_eq!(
-            by_id.get(&2),
-            Some(&InjectionConfidence::Impression),
-            "cos=0.55 应为有印象档"
-        );
+        assert_eq!(by_id.get(&1), Some(&InjectionConfidence::DeepImpression), "cos=0.65 应为深印象档");
+        assert_eq!(by_id.get(&2), Some(&InjectionConfidence::Impression), "cos=0.55 应为有印象档");
 
         // 条目 77：四档措辞由系统侧生成，每档的开头必须不同——
         // 否则模型看不出这条记忆有多可靠
         let rendered: HashMap<u64, &str> = r
             .injection_blocks
             .iter()
-            .flat_map(|b| b.ball_ids.iter().map(move |id| (id.0, b.rendered.as_str())))
+            .flat_map(|b| {
+                b.ball_ids
+                    .iter()
+                    .map(move |id| (id.0, b.rendered.as_str()))
+            })
             .collect();
         // X 是 query 原文，不是记忆内容开头——三个球的 X 完全相同
         assert!(
@@ -1977,11 +2293,7 @@ mod tests {
             "深印象档措辞：{}",
             rendered[&1]
         );
-        assert!(
-            rendered[&2].starts_with("我对「这个项目怎么用 Rust 写服务端」有印象"),
-            "印象档措辞：{}",
-            rendered[&2]
-        );
+        assert!(rendered[&2].starts_with("我对「这个项目怎么用 Rust 写服务端」有印象"), "印象档措辞：{}", rendered[&2]);
         // 内容本体必须原样保留在渲染文本里
         assert!(rendered[&0].ends_with("清晰"));
     }
@@ -1994,13 +2306,12 @@ mod tests {
     #[tokio::test]
     async fn render_without_query_text_omits_topic() {
         let store = temp_store();
-        let balls = vec![sample_ball_with_content(
-            0,
-            1.0,
-            vec![1.0, 0.0],
-            &["用户说他今天在杭州开会"],
-        )];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let balls = vec![sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["用户说他今天在杭州开会"])];
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![LitBall {
@@ -2028,7 +2339,11 @@ mod tests {
     async fn render_truncates_long_topic() {
         let store = temp_store();
         let balls = vec![sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["内容"])];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
         let lit = vec![LitBall {
             ball_id: BallId(0),
@@ -2067,18 +2382,36 @@ mod tests {
             sample_ball_with_content(0, 1.0, vec![1.0, 0.0], &["深 5"]),
             sample_ball_with_content(1, 1.0, vec![1.0, 0.0], &["深 10"]),
         ];
-        let sub = SubGraph { graph_version: 0, balls: balls.clone(), pipes: vec![] };
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: balls.clone(),
+            pipes: vec![],
+        };
         seed(&store, balls, vec![]).await;
 
         let lit = vec![
-            LitBall { ball_id: BallId(0), water: 1.0, supplement: 0.0, depth: 5, via_pipe: None },
-            LitBall { ball_id: BallId(1), water: 1.0, supplement: 0.0, depth: 10, via_pipe: None },
+            LitBall {
+                ball_id: BallId(0),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 5,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.0,
+                depth: 10,
+                via_pipe: None,
+            },
         ];
 
         let mut cfg = (*sample_config()).clone();
         cfg.flow_context_blend_alpha = 0.0;
-        assert!((cfg.discount_per_hop * 5.0 + cfg.min_discount - 1.0).abs() < 1e-9,
-            "前置条件：5 跳刚好触底（per_hop=0.1, min=0.5）");
+        assert!(
+            (cfg.discount_per_hop * 5.0 + cfg.min_discount - 1.0).abs() < 1e-9,
+            "前置条件：5 跳刚好触底（per_hop=0.1, min=0.5）"
+        );
         let min_discount = cfg.min_discount;
 
         SettleEngine::new(Arc::new(cfg))
@@ -2086,12 +2419,22 @@ mod tests {
             .await
             .unwrap();
 
-        let a = store.get_ball(BallId(0)).await.unwrap().unwrap();
-        let b = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let a = store
+            .get_ball(BallId(0))
+            .await
+            .unwrap()
+            .unwrap();
+        let b = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             (a.ball_stored_size - b.ball_stored_size).abs() < 1e-12,
             "深度 5 与 10 折扣都是 {:.2}，增量应相等：{} vs {}",
-            min_discount, a.ball_stored_size, b.ball_stored_size
+            min_discount,
+            a.ball_stored_size,
+            b.ball_stored_size
         );
     }
 }

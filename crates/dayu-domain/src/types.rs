@@ -12,15 +12,15 @@
 //! - `entities` — 核心数据模型
 //! - `config` — 系统配置
 
-mod ids;
-mod constrained;
-mod enums;
-mod entities;
 mod config;
+mod constrained;
+mod entities;
+mod enums;
+mod ids;
 
 // 扁平 re-export，保持外部 API 不变
-pub use ids::*;
-pub use constrained::*;
-pub use enums::*;
-pub use entities::*;
 pub use config::*;
+pub use constrained::*;
+pub use entities::*;
+pub use enums::*;
+pub use ids::*;

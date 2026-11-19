@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::error::EmbeddingError;
+use dayu_domain::traits::EmbeddingBackend;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -47,17 +47,13 @@ impl OrtEmbeddingBackend {
     /// - `model_path`: ONNX 模型文件路径（.onnx）
     /// - `tokenizer_path`: tokenizer.json 文件路径
     /// - `max_length`: 最大 token 长度，默认 512
-    pub fn load(
-        model_path: &Path,
-        tokenizer_path: &Path,
-        max_length: usize,
-    ) -> Result<Self, EmbeddingError> {
+    pub fn load(model_path: &Path, tokenizer_path: &Path, max_length: usize) -> Result<Self, EmbeddingError> {
         // 创建 ONNX Runtime 环境
         let env = Arc::new(
             ort::init()
                 .with_name("dayu-embedding")
                 .build()
-                .map_err(|e| EmbeddingError::InferenceFailed(format!("ort init: {e}")))?
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("ort init: {e}")))?,
         );
 
         // 加载 ONNX session（ort 2.0: builder 需要 &Environment）
@@ -114,14 +110,19 @@ impl OrtEmbeddingBackend {
         }
 
         // Tokenize：padding + truncation
-        let encoding = self.tokenizer.encode_batch(
-            texts.to_vec(),
-            true, // add_special_tokens
-        ).map_err(|e| EmbeddingError::TokenizationFailed(format!("tokenize: {e}")))?;
+        let encoding = self
+            .tokenizer
+            .encode_batch(
+                texts.to_vec(),
+                true, // add_special_tokens
+            )
+            .map_err(|e| EmbeddingError::TokenizationFailed(format!("tokenize: {e}")))?;
 
         // 构建 input_ids 和 attention_mask
         let batch_size = texts.len();
-        let seq_len = encoding[0].len().min(self.max_length);
+        let seq_len = encoding[0]
+            .len()
+            .min(self.max_length);
 
         let mut input_ids: Vec<i64> = Vec::with_capacity(batch_size * seq_len);
         let mut attention_mask: Vec<i64> = Vec::with_capacity(batch_size * seq_len);
@@ -136,13 +137,11 @@ impl OrtEmbeddingBackend {
         }
 
         // 构建 ndarray 输入
-        let input_ids_array = ndarray::Array2::from_shape_vec(
-            (batch_size, seq_len), input_ids,
-        ).map_err(|e| EmbeddingError::InferenceFailed(format!("input_ids shape: {e}")))?;
+        let input_ids_array = ndarray::Array2::from_shape_vec((batch_size, seq_len), input_ids)
+            .map_err(|e| EmbeddingError::InferenceFailed(format!("input_ids shape: {e}")))?;
 
-        let attention_mask_array = ndarray::Array2::from_shape_vec(
-            (batch_size, seq_len), attention_mask.clone(),
-        ).map_err(|e| EmbeddingError::InferenceFailed(format!("attention_mask shape: {e}")))?;
+        let attention_mask_array = ndarray::Array2::from_shape_vec((batch_size, seq_len), attention_mask.clone())
+            .map_err(|e| EmbeddingError::InferenceFailed(format!("attention_mask shape: {e}")))?;
 
         // ort 2.0: 用 TensorRef::from_array_view 包装 ndarray
         let input_ids_tensor = TensorRef::from_array_view(&input_ids_array)
@@ -193,10 +192,16 @@ impl OrtEmbeddingBackend {
 
             for s in 0..seq_len {
                 // 检查 attention_mask（非零才参与 pooling）
-                let mask_val = attention_mask.get(b * seq_len + s).copied().unwrap_or(0);
+                let mask_val = attention_mask
+                    .get(b * seq_len + s)
+                    .copied()
+                    .unwrap_or(0);
                 if mask_val != 0 {
                     let offset = (b * seq_len + s) * self.dim;
-                    for (e, v) in emb.iter_mut().zip(&output_data[offset..offset + self.dim]) {
+                    for (e, v) in emb
+                        .iter_mut()
+                        .zip(&output_data[offset..offset + self.dim])
+                    {
                         *e += v;
                     }
                     count += 1;
@@ -245,7 +250,11 @@ impl EmbeddingBackend for OrtEmbeddingBackend {
 
 /// L2 归一化（原地）
 fn l2_normalize(vec: &mut [f32]) {
-    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm: f32 = vec
+        .iter()
+        .map(|x| x * x)
+        .sum::<f32>()
+        .sqrt();
     if norm > 1e-12 {
         for x in vec.iter_mut() {
             *x /= norm;
@@ -284,15 +293,15 @@ mod tests {
     }
 
     fn norm(v: &[f32]) -> f32 {
-        v.iter().map(|x| x * x).sum::<f32>().sqrt()
+        v.iter()
+            .map(|x| x * x)
+            .sum::<f32>()
+            .sqrt()
     }
 
     fn assert_unit_norm(v: &[f32], ctx: &str) {
         let n = norm(v);
-        assert!(
-            (n - 1.0).abs() < 0.01,
-            "{ctx}: L2 norm 应约为 1，实际 {n}"
-        );
+        assert!((n - 1.0).abs() < 0.01, "{ctx}: L2 norm 应约为 1，实际 {n}");
     }
 
     // ---------- 加载 / 维度 ----------
@@ -321,7 +330,10 @@ mod tests {
     #[ignore = "requires ONNX model files"]
     async fn embed_chinese_text_normalized() {
         let b = backend();
-        let emb = b.embed("今天天气真好").await.unwrap();
+        let emb = b
+            .embed("今天天气真好")
+            .await
+            .unwrap();
         assert_eq!(emb.len(), b.dimension());
         assert_unit_norm(&emb, "中文短句");
     }
@@ -330,8 +342,14 @@ mod tests {
     #[ignore = "requires ONNX model files"]
     async fn embed_is_deterministic() {
         let b = backend();
-        let e1 = b.embed("你好世界").await.unwrap();
-        let e2 = b.embed("你好世界").await.unwrap();
+        let e1 = b
+            .embed("你好世界")
+            .await
+            .unwrap();
+        let e2 = b
+            .embed("你好世界")
+            .await
+            .unwrap();
         assert_eq!(e1, e2, "同文本应产生完全相同的向量");
     }
 
@@ -341,7 +359,10 @@ mod tests {
         let b = backend();
         let e1 = b.embed("算了").await.unwrap();
         let e2 = b.embed("不说了").await.unwrap();
-        let e3 = b.embed("今天天气好").await.unwrap();
+        let e3 = b
+            .embed("今天天气好")
+            .await
+            .unwrap();
 
         let cos12 = cosine_similarity(&e1, &e2).unwrap();
         let cos13 = cosine_similarity(&e1, &e3).unwrap();
@@ -361,7 +382,11 @@ mod tests {
         let emb = b.embed(&long).await.unwrap();
         assert_eq!(emb.len(), b.dimension(), "截断后维度应不变");
         assert_unit_norm(&emb, "超长文本");
-        assert!(emb.iter().all(|x| x.is_finite()), "向量含 NaN/Inf");
+        assert!(
+            emb.iter()
+                .all(|x| x.is_finite()),
+            "向量含 NaN/Inf"
+        );
     }
 
     #[tokio::test]
@@ -369,12 +394,14 @@ mod tests {
     async fn empty_and_blank_text_is_safe() {
         let b = backend();
         for text in ["", " ", "   \n\t  ", "\u{200b}"] {
-            let emb = b.embed(text).await.unwrap_or_else(|e| {
-                panic!("空白输入 {text:?} 不应报错: {e}")
-            });
+            let emb = b
+                .embed(text)
+                .await
+                .unwrap_or_else(|e| panic!("空白输入 {text:?} 不应报错: {e}"));
             assert_eq!(emb.len(), b.dimension(), "输入 {text:?}");
             assert!(
-                emb.iter().all(|x| x.is_finite()),
+                emb.iter()
+                    .all(|x| x.is_finite()),
                 "空白输入 {text:?} 产生 NaN/Inf"
             );
         }
@@ -384,7 +411,10 @@ mod tests {
     #[ignore = "requires ONNX model files"]
     async fn special_chars_and_mixed_language() {
         let b = backend();
-        let emb = b.embed("🤖 Hello, 世界！\n\t<b>html</b> \u{0}").await.unwrap();
+        let emb = b
+            .embed("🤖 Hello, 世界！\n\t<b>html</b> \u{0}")
+            .await
+            .unwrap();
         assert_eq!(emb.len(), b.dimension());
         assert_unit_norm(&emb, "混合字符");
     }
@@ -401,16 +431,16 @@ mod tests {
             "这是一条明显更长的文本，用来验证批量推理时的 padding 与 attention mask 是否正确。".to_string(),
         ];
 
-        let batch = b.embed_batch(&texts).await.unwrap();
+        let batch = b
+            .embed_batch(&texts)
+            .await
+            .unwrap();
         assert_eq!(batch.len(), texts.len());
 
         for (i, t) in texts.iter().enumerate() {
             let single = b.embed(t).await.unwrap();
             let sim = cosine_similarity(&batch[i], &single).unwrap();
-            assert!(
-                (sim - 1.0).abs() < 1e-4,
-                "第 {i} 条批量与单条结果应一致，cos={sim}"
-            );
+            assert!((sim - 1.0).abs() < 1e-4, "第 {i} 条批量与单条结果应一致，cos={sim}");
         }
     }
 
@@ -418,7 +448,12 @@ mod tests {
     #[ignore = "requires ONNX model files"]
     async fn empty_batch_returns_empty() {
         let b = backend();
-        assert!(b.embed_batch(&[]).await.unwrap().is_empty());
+        assert!(
+            b.embed_batch(&[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // ---------- 并发安全 ----------
@@ -434,7 +469,10 @@ mod tests {
             let b = Arc::clone(&b);
             handles.push(tokio::spawn(async move {
                 let text = format!("并发测试第 {i} 条文本");
-                let emb = b.embed(&text).await.expect("concurrent embed");
+                let emb = b
+                    .embed(&text)
+                    .await
+                    .expect("concurrent embed");
                 assert_eq!(emb.len(), b.dimension());
                 emb
             }));
@@ -447,7 +485,10 @@ mod tests {
         assert_eq!(results.len(), 8);
 
         // 并发结果与串行结果一致
-        let serial = b.embed("并发测试第 0 条文本").await.unwrap();
+        let serial = b
+            .embed("并发测试第 0 条文本")
+            .await
+            .unwrap();
         let sim = cosine_similarity(&results[0], &serial).unwrap();
         assert!((sim - 1.0).abs() < 1e-4, "并发结果应与串行一致，cos={sim}");
     }

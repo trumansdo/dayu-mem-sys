@@ -1,0 +1,128 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"go.uber.org/zap"
+)
+
+var (
+	ErrClosed      = errors.New("scheduler: closed")
+	ErrTaskTimeout = errors.New("scheduler: task timeout")
+)
+
+// Task 是一次可调度的作业。
+type Task struct {
+	ID       string
+	Priority int
+	Run      func(ctx context.Context) error
+	Timeout  time.Duration
+	Retries  int
+}
+
+// Scheduler 维护一个带优先级的任务队列。
+type Scheduler struct {
+	mu       sync.Mutex
+	queue    *priorityQueue
+	workers  int
+	running  atomic.Int64
+	closed   atomic.Bool
+	wg       sync.WaitGroup
+	log      *zap.Logger
+	capacity int
+}
+
+// New 创建调度器。capacity 是队列上限，workers 是并发度。
+func New(capacity, workers int, log *zap.Logger) *Scheduler {
+	if log == nil {
+		log = zap.NewNop()
+	}
+	s := &Scheduler{
+		queue:    newPriorityQueue(capacity),
+		workers:  workers,
+		log:      log,
+		capacity: capacity,
+	}
+	s.wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go s.worker(i)
+	}
+	return s
+}
+
+// Submit 把任务放进队列。队列满时阻塞，直到有空位或 ctx 取消。
+func (s *Scheduler) Submit(ctx context.Context, t *Task) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	if t.Run == nil {
+		return fmt.Errorf("scheduler: task %s has nil Run", t.ID)
+	}
+	select {
+	case s.queue.ch <- t:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Scheduler) worker(id int) {
+	defer s.wg.Done()
+	for {
+		select {
+		case t, ok := <-s.queue.ch:
+			if !ok {
+				return
+			}
+			s.run(id, t)
+		}
+	}
+}
+
+func (s *Scheduler) run(workerID int, t *Task) {
+	s.running.Add(1)
+	defer s.running.Add(-1)
+
+	ctx := context.Background()
+	if t.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t.Timeout)
+		defer cancel()
+	}
+
+	var err error
+	for attempt := 0; attempt <= t.Retries; attempt++ {
+		err = t.Run(ctx)
+		if err == nil {
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = ErrTaskTimeout
+		}
+		s.log.Warn("task failed",
+			zap.String("task", t.ID),
+			zap.Int("worker", workerID),
+			zap.Int("attempt", attempt),
+			zap.Error(err),
+		)
+	}
+}
+
+// Close 停止接收新任务，等待在跑的任务结束。
+func (s *Scheduler) Close() {
+	if !s.closed.CompareAndSwap(false, true) {
+		return
+	}
+	close(s.queue.ch)
+	s.wg.Wait()
+}
+
+// Stats 返回当前运行中的任务数。
+func (s *Scheduler) Stats() int64 {
+	return s.running.Load()
+}

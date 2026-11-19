@@ -1,7 +1,7 @@
 //! Mock 指标记录器：内存 push，零性能影响，用于测试断言
 
-use std::sync::Mutex;
 use crate::traits::MetricsRecorder;
+use std::sync::Mutex;
 
 /// 单条指标记录
 #[derive(Debug, Clone)]
@@ -42,7 +42,10 @@ impl MetricEntry {
 
     /// 查找标签值
     pub fn label_value(&self, key: &str) -> Option<&str> {
-        self.labels().iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.labels()
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -77,7 +80,10 @@ impl MockMetricsRecorder {
     /// 统计不同指标名称的数量
     pub fn distinct_metric_count(&self) -> usize {
         let guard = self.metrics.lock().unwrap();
-        let mut names: Vec<&str> = guard.iter().map(|e| e.name()).collect();
+        let mut names: Vec<&str> = guard
+            .iter()
+            .map(|e| e.name())
+            .collect();
         names.sort();
         names.dedup();
         names.len()
@@ -85,7 +91,10 @@ impl MockMetricsRecorder {
 
     /// 总记录条数
     pub fn total_count(&self) -> usize {
-        self.metrics.lock().unwrap().len()
+        self.metrics
+            .lock()
+            .unwrap()
+            .len()
     }
 }
 
@@ -101,7 +110,10 @@ impl MetricsRecorder for MockMetricsRecorder {
         guard.push(MetricEntry::Counter {
             name: name.to_string(),
             value,
-            labels: labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         });
     }
 
@@ -110,7 +122,10 @@ impl MetricsRecorder for MockMetricsRecorder {
         guard.push(MetricEntry::Gauge {
             name: name.to_string(),
             value,
-            labels: labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         });
     }
 
@@ -119,7 +134,10 @@ impl MetricsRecorder for MockMetricsRecorder {
         guard.push(MetricEntry::Histogram {
             name: name.to_string(),
             value,
-            labels: labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         });
     }
 }

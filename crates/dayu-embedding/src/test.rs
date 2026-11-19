@@ -9,8 +9,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use async_trait::async_trait;
-use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::error::EmbeddingError;
+use dayu_domain::traits::EmbeddingBackend;
 
 /// 确定性测试嵌入后端
 ///
@@ -43,7 +43,11 @@ impl TestEmbeddingBackend {
         }
 
         // L2 归一化
-        let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let norm: f32 = vec
+            .iter()
+            .map(|x| x * x)
+            .sum::<f32>()
+            .sqrt();
         if norm > 1e-12 {
             for x in &mut vec {
                 *x /= norm;
@@ -61,7 +65,10 @@ impl EmbeddingBackend for TestEmbeddingBackend {
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
-        Ok(texts.iter().map(|t| self.hash_to_vec(t)).collect())
+        Ok(texts
+            .iter()
+            .map(|t| self.hash_to_vec(t))
+            .collect())
     }
 
     fn dimension(&self) -> usize {
@@ -76,24 +83,43 @@ mod tests {
     #[tokio::test]
     async fn same_text_same_vector() {
         let backend = TestEmbeddingBackend::new(128);
-        let v1 = backend.embed("你好世界").await.unwrap();
-        let v2 = backend.embed("你好世界").await.unwrap();
+        let v1 = backend
+            .embed("你好世界")
+            .await
+            .unwrap();
+        let v2 = backend
+            .embed("你好世界")
+            .await
+            .unwrap();
         assert_eq!(v1, v2);
     }
 
     #[tokio::test]
     async fn different_texts_different_vectors() {
         let backend = TestEmbeddingBackend::new(128);
-        let v1 = backend.embed("你好").await.unwrap();
-        let v2 = backend.embed("世界").await.unwrap();
+        let v1 = backend
+            .embed("你好")
+            .await
+            .unwrap();
+        let v2 = backend
+            .embed("世界")
+            .await
+            .unwrap();
         assert_ne!(v1, v2);
     }
 
     #[tokio::test]
     async fn vectors_are_normalized() {
         let backend = TestEmbeddingBackend::new(128);
-        let v = backend.embed("测试文本").await.unwrap();
-        let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let v = backend
+            .embed("测试文本")
+            .await
+            .unwrap();
+        let norm: f32 = v
+            .iter()
+            .map(|x| x * x)
+            .sum::<f32>()
+            .sqrt();
         assert!((norm - 1.0).abs() < 0.001);
     }
 
@@ -101,7 +127,10 @@ mod tests {
     async fn batch_matches_single() {
         let backend = TestEmbeddingBackend::new(128);
         let texts: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
-        let batch = backend.embed_batch(&texts).await.unwrap();
+        let batch = backend
+            .embed_batch(&texts)
+            .await
+            .unwrap();
         assert_eq!(batch.len(), 3);
         for (i, t) in texts.iter().enumerate() {
             let single = backend.embed(t).await.unwrap();
@@ -114,7 +143,10 @@ mod tests {
         for dim in [64, 128, 256, 512] {
             let backend = TestEmbeddingBackend::new(dim);
             assert_eq!(backend.dimension(), dim);
-            let v = backend.embed("test").await.unwrap();
+            let v = backend
+                .embed("test")
+                .await
+                .unwrap();
             assert_eq!(v.len(), dim);
         }
     }

@@ -68,8 +68,7 @@ mod tests {
     fn thick_pipe_has_minimal_loss() {
         let cfg = sample_config();
         let loss = flow_loss(1.0, &cfg).get();
-        assert!((loss - cfg.base_loss).abs() < 1e-9,
-            "w_eff=1 should give base_loss={}, got {}", cfg.base_loss, loss);
+        assert!((loss - cfg.base_loss).abs() < 1e-9, "w_eff=1 should give base_loss={}, got {}", cfg.base_loss, loss);
     }
 
     #[test]
@@ -77,8 +76,7 @@ mod tests {
         let cfg = sample_config();
         let thick = flow_loss(1.0, &cfg).get();
         let thin = flow_loss(0.1, &cfg).get();
-        assert!(thin > thick,
-            "thin pipe loss ({}) should exceed thick pipe loss ({})", thin, thick);
+        assert!(thin > thick, "thin pipe loss ({}) should exceed thick pipe loss ({})", thin, thick);
     }
 
     #[test]
@@ -87,8 +85,7 @@ mod tests {
         let mut prev = flow_loss(0.01, &cfg).get();
         for w in [0.1, 0.3, 0.5, 0.7, 0.9, 1.0] {
             let curr = flow_loss(w, &cfg).get();
-            assert!(curr <= prev + 1e-9,
-                "loss should decrease as w increases: w={}, prev={}, curr={}", w, prev, curr);
+            assert!(curr <= prev + 1e-9, "loss should decrease as w increases: w={}, prev={}, curr={}", w, prev, curr);
             prev = curr;
         }
     }
@@ -98,8 +95,7 @@ mod tests {
         let cfg = sample_config();
         for w in [0.001, 0.01, 0.1, 0.5, 1.0] {
             let loss = flow_loss(w, &cfg).get();
-            assert!(loss <= cfg.loss_max,
-                "loss {} exceeds max {} at w={}", loss, cfg.loss_max, w);
+            assert!(loss <= cfg.loss_max, "loss {} exceeds max {} at w={}", loss, cfg.loss_max, w);
         }
     }
 
@@ -108,8 +104,7 @@ mod tests {
         let cfg = sample_config();
         for w in [0.001, 0.01, 0.1, 0.5, 1.0] {
             let loss = flow_loss(w, &cfg).get();
-            assert!(loss >= cfg.base_loss - 1e-9,
-                "loss {} below base {} at w={}", loss, cfg.base_loss, w);
+            assert!(loss >= cfg.base_loss - 1e-9, "loss {} below base {} at w={}", loss, cfg.base_loss, w);
         }
     }
 
@@ -119,9 +114,13 @@ mod tests {
         let model = ConstantLossModel;
         for w in [0.1, 0.5, 1.0] {
             let loss = model.loss(w, &cfg).get();
-            assert!((loss - cfg.base_loss).abs() < 1e-9,
+            assert!(
+                (loss - cfg.base_loss).abs() < 1e-9,
                 "ConstantLossModel should always return base_loss={}, got {} at w={}",
-                cfg.base_loss, loss, w);
+                cfg.base_loss,
+                loss,
+                w
+            );
         }
     }
 
@@ -132,12 +131,19 @@ mod tests {
         let const_model = ConstantLossModel;
 
         let w_thin = 0.1;
-        let pipe_loss = pipe_model.loss(w_thin, &cfg).get();
-        let const_loss = const_model.loss(w_thin, &cfg).get();
+        let pipe_loss = pipe_model
+            .loss(w_thin, &cfg)
+            .get();
+        let const_loss = const_model
+            .loss(w_thin, &cfg)
+            .get();
 
-        assert!(pipe_loss > const_loss,
+        assert!(
+            pipe_loss > const_loss,
             "PipeWeightLossModel ({}) should exceed ConstantLossModel ({}) on thin pipe",
-            pipe_loss, const_loss);
+            pipe_loss,
+            const_loss
+        );
     }
 }
 

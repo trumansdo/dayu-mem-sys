@@ -1,0 +1,17 @@
+{
+  "name": "@dayu/dsh-memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把大禹记忆系统接入 DeepSeek Harness：每轮自动归档，每次推理前自动召回",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

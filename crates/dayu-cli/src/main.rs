@@ -7,12 +7,10 @@
 //! 而系统已无 mock 回退，因此 `onnx` 是默认 feature。
 
 #[cfg(not(any(feature = "onnx", feature = "http", feature = "test-support")))]
-compile_error!(
-    "dayu-cli 至少需要一个嵌入后端 feature：onnx / http / test-support"
-);
+compile_error!("dayu-cli 至少需要一个嵌入后端 feature：onnx / http / test-support");
 
-mod diagnose;
-
+mod diagnose;
+
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -187,10 +185,7 @@ enum MetaAction {
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "dayu=info".into()),
-        )
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "dayu=info".into()))
         .init();
 
     let cli = Cli::parse();
@@ -234,9 +229,7 @@ fn main() -> anyhow::Result<()> {
             max_balls,
             dry_run,
         } => {
-            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
-                .snapshot())
-                .clone();
+            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot()).clone();
             if let Some(t) = threshold {
                 config.merge.offline_threshold = t;
             }
@@ -249,11 +242,8 @@ fn main() -> anyhow::Result<()> {
             if dry_run {
                 config.merge.dry_run = true;
             }
-            let (thr, cap, is_dry) = (
-                config.merge.offline_threshold,
-                config.merge.offline_max_merges,
-                config.merge.dry_run,
-            );
+            let (thr, cap, is_dry) =
+                (config.merge.offline_threshold, config.merge.offline_max_merges, config.merge.dry_run);
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
@@ -285,9 +275,7 @@ fn main() -> anyhow::Result<()> {
             max_splits,
             dry_run,
         } => {
-            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
-                .snapshot())
-                .clone();
+            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot()).clone();
             if let Some(t) = cohesion_threshold {
                 config.split.cohesion_threshold = t;
             }
@@ -307,8 +295,7 @@ fn main() -> anyhow::Result<()> {
                 config.split.dry_run = true;
             }
             // 命令行覆盖后的配置也要过校验：聚类阈值必须 > 内聚度阈值
-            dayu_config::validate_config(&config)
-                .map_err(|e| anyhow::anyhow!("[split] 配置非法: {e}"))?;
+            dayu_config::validate_config(&config).map_err(|e| anyhow::anyhow!("[split] 配置非法: {e}"))?;
             let (coh, min_c, clu, is_dry) = (
                 config.split.cohesion_threshold,
                 config.split.min_contents,
@@ -338,10 +325,11 @@ fn main() -> anyhow::Result<()> {
                 report.scanned, report.eligible, report.split, report.new_balls, report.lowest_cohesion
             );
         }
-        Commands::Archive { inactive_days, max_balls } => {
-            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
-                .snapshot())
-                .clone();
+        Commands::Archive {
+            inactive_days,
+            max_balls,
+        } => {
+            let mut config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot()).clone();
             if let Some(d) = inactive_days {
                 config.archive_inactive_days = d;
             }
@@ -371,10 +359,7 @@ fn main() -> anyhow::Result<()> {
             let report = rt
                 .block_on(core.archive_sweep(&store))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            println!(
-                "[archive] archived={} (inactive_days={}, max_active_balls={})",
-                report.archived, days, cap
-            );
+            println!("[archive] archived={} (inactive_days={}, max_active_balls={})", report.archived, days, cap);
         }
         Commands::DecayPipes { factor, unused_days } => {
             println!("[decay-pipes] factor={factor} unused_days={unused_days}");
@@ -426,10 +411,7 @@ fn main() -> anyhow::Result<()> {
                     };
                     let meta = dayu_storage::meta::StoreMeta::new(model_id, dim, !no_normalize);
                     dayu_storage::meta::write_meta(&path, &meta)?;
-                    println!(
-                        "[meta] 已认领：{}（{} 维，normalized={}）",
-                        meta.model_id, meta.dim, meta.normalized
-                    );
+                    println!("[meta] 已认领：{}（{} 维，normalized={}）", meta.model_id, meta.dim, meta.normalized);
                     println!("[meta] 指纹：{}", meta.fingerprint);
                 }
             }
@@ -439,9 +421,7 @@ fn main() -> anyhow::Result<()> {
             max_balls,
             to,
         } => {
-            let config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?
-                .snapshot())
-                .clone();
+            let config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot()).clone();
             let old_path = cli
                 .store
                 .to_str()
@@ -466,12 +446,8 @@ fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
 
-            let new_path = to.unwrap_or_else(|| {
-                format!(
-                    "{old_path}.reembed-{}",
-                    chrono::Utc::now().format("%Y%m%dT%H%M%S")
-                )
-            });
+            let new_path =
+                to.unwrap_or_else(|| format!("{old_path}.reembed-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S")));
             if new_path == old_path {
                 anyhow::bail!("新库路径不能与旧库相同");
             }
@@ -483,20 +459,10 @@ fn main() -> anyhow::Result<()> {
             // 新库直接写上新模型的元数据：迁移本身就是「换模型」，
             // 新库的指纹必须是新的，否则下次打开又要迁移一次
             let new_meta = dayu_core::store::expected_meta(&config, new_dim);
-            let new = dayu_storage::TriviumStorage::open_checked(
-                &new_path,
-                new_dim,
-                new_meta.as_ref(),
-            )?;
+            let new = dayu_storage::TriviumStorage::open_checked(&new_path, new_dim, new_meta.as_ref())?;
 
             let report = rt
-                .block_on(dayu_core::reembed::reembed_all(
-                    &old,
-                    &new,
-                    backend.as_ref(),
-                    dry_run,
-                    max_balls,
-                ))
+                .block_on(dayu_core::reembed::reembed_all(&old, &new, backend.as_ref(), dry_run, max_balls))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
 
             println!(
@@ -518,10 +484,7 @@ fn main() -> anyhow::Result<()> {
                 .block_on(dayu_core::reembed::verify(&old, &new))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             if check.is_ok() {
-                println!(
-                    "[reembed] 校验通过：{} 球 / {} 管道，逐球字段一致",
-                    check.new_balls, check.new_pipes
-                );
+                println!("[reembed] 校验通过：{} 球 / {} 管道，逐球字段一致", check.new_balls, check.new_pipes);
                 // 校验通过才删旧库：删除不可逆，必须放在最后一步
                 drop(old);
                 drop(new);

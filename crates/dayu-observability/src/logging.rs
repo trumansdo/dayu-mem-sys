@@ -45,18 +45,22 @@ pub struct ObservabilityGuard {
 /// 按配置初始化日志与指标输出
 ///
 /// 重复调用返回 `AlreadyInitialized`，调用方应视为「已初始化」而非致命错误。
-pub fn init(log_dir: &str, log_level: &str, log_retention_days: usize, metrics_enabled: bool, metrics_retention_days: usize) -> Result<ObservabilityGuard, InitError> {
+pub fn init(
+    log_dir: &str,
+    log_level: &str,
+    log_retention_days: usize,
+    metrics_enabled: bool,
+    metrics_retention_days: usize,
+) -> Result<ObservabilityGuard, InitError> {
     let dir = Path::new(log_dir);
     std::fs::create_dir_all(dir)?;
 
-    let level = log_level.trim().to_ascii_lowercase();
+    let level = log_level
+        .trim()
+        .to_ascii_lowercase();
     // 用户没写定向规则时，压掉底层引擎的刷屏日志（triviumdb 每次 flush 打 INFO，
     // ort 加载模型时打几十行图优化日志）
-    let directive = if level.contains('=') {
-        level
-    } else {
-        format!("{level},triviumdb=warn,ort=warn")
-    };
+    let directive = if level.contains('=') { level } else { format!("{level},triviumdb=warn,ort=warn") };
     // 配置写错时降级到 info，但必须说出来——静默降级会让用户以为
     // `log_level = "deubg"` 生效了，实际日志一直停在 info。
     // 此时 subscriber 尚未安装，只能用 stderr。
@@ -101,9 +105,7 @@ pub fn init(log_dir: &str, log_level: &str, log_retention_days: usize, metrics_e
             .json()
             .with_writer(writer)
             .with_ansi(false)
-            .with_filter(filter_fn(|meta| {
-                meta.is_span() || meta.target() == METRIC_TARGET
-            }));
+            .with_filter(filter_fn(|meta| meta.is_span() || meta.target() == METRIC_TARGET));
         (Some(layer), Some(guard))
     } else {
         (None, None)
@@ -161,17 +163,8 @@ mod tests {
         let metrics = read_all("metrics");
 
         assert!(logs.contains("plain log line"), "主日志应含普通日志: {logs}");
-        assert!(
-            !logs.contains("lit_ball_count"),
-            "主日志不应含指标事件: {logs}"
-        );
-        assert!(
-            metrics.contains("lit_ball_count"),
-            "指标文件应含指标事件: {metrics}"
-        );
-        assert!(
-            !metrics.contains("plain log line"),
-            "指标文件不应含普通日志: {metrics}"
-        );
+        assert!(!logs.contains("lit_ball_count"), "主日志不应含指标事件: {logs}");
+        assert!(metrics.contains("lit_ball_count"), "指标文件应含指标事件: {metrics}");
+        assert!(!metrics.contains("plain log line"), "指标文件不应含普通日志: {metrics}");
     }
 }

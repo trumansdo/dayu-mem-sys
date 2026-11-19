@@ -1,5 +1,7 @@
 # 规模冒烟报告：HTTP 嵌入后端全链路
 
+> **注**：本文档记录的是 napi 绑定时期的实现与操作步骤。该 crate 已删除，当前对外入口是 HTTP 服务 `dayu-serve`。正文保留原貌作为历史记录。
+
 > ⚠️ **路径已于 2026-11-10 重构**（`test/` 目录重规划）。本文记录的是重构前的运行，
 > 文中脚本路径与产物路径为历史原样，**新路径见 `test/README.md`**。
 >
@@ -223,7 +225,7 @@ Rust 里跨 await 持有锁为什么编译不过     → 编程技术
 
 ```bash
 # 1. 构建（只要 HTTP 后端，不编译 ONNX / GGUF）
-cargo build -p dayu-napi --release --no-default-features --features http
+cargo build -p dayu-serve --release --no-default-features --features http
 cp target/release/dayu_napi.dll test/dayu_test.node
 
 # 2. 填配置（密钥不入库）

@@ -1,0 +1,51 @@
+用户：我的 Rust 服务在高峰期 CPU 打满，怎么排查？
+
+助手：先确认是哪个线程在烧。用 `top -H -p <pid>` 拿到线程 ID，再转十六进制去 `perf top` 或 `gdb` 里对栈。
+
+用户：拿到了，主线程占 90%，栈顶是 `tokio::runtime::scheduler::multi_thread::worker`。
+
+助手：这说明不是某段业务代码死循环，而是任务太多在排队。看两件事：一是 `spawn_blocking` 用得对不对，二是有没有同步 I/O 混进异步上下文。
+
+用户：我把一个 `std::fs::read` 直接写在 async fn 里了。
+
+助手：那就是它。`std::fs` 会阻塞整个 worker 线程，tokio 的 worker 数量等于 CPU 核数，阻塞几个就瘫痪几个。改成 `tokio::fs::read` 或 `spawn_blocking`。
+
+用户：改成 `tokio::fs::read` 之后 CPU 降下来了，但延迟反而涨了。
+
+助手：`tokio::fs` 内部也是 `spawn_blocking`，只是帮你包了一层。延迟涨说明阻塞任务把 `blocking` 线程池占满了，默认上限 512，但你的读文件很频繁。调 `max_blocking_threads` 或者加缓存。
+
+用户：缓存怎么加？我不想引入新依赖。
+
+助手：用 `std::sync::OnceLock` 加一个 `HashMap<PathBuf, Arc<Vec<u8>>>` 就够。文件内容不变的场景下，启动时加载一次。
+
+用户：文件会变，是配置文件热更新。
+
+助手：那就用 `notify` crate 监听文件变更，变更时重建缓存。或者退一步，用 `arc-swap` 做无锁替换。
+
+用户：`arc-swap` 体积多大？
+
+助手：纯 Rust，无 unsafe 依赖，编译后约 20KB。比 `notify` 小很多。
+
+用户：好，我用 `arc-swap`。那前面说的 `max_blocking_threads` 要不要一起调？
+
+助手：要。两者解决不同问题：`arc-swap` 减少阻塞调用次数，`max_blocking_threads` 提高阻塞容量上限。先上 `arc-swap` 看效果，如果 `blocking` 池仍然满，再调上限。
+
+用户：怎么判断池满了？
+
+助手：`tokio::runtime::Handle::current().metrics()` 里有 `num_blocking_threads` 和 `num_idle_blocking_threads`，前者等于后者说明池已满。
+
+用户：`metrics()` 是 stable 吗？
+
+助手：`tokio 1.30+` 是 stable，更早需要 `tokio_unstable` cfg。
+
+用户：我用的是 1.35。
+
+助手：那直接用。另外注意 `metrics()` 只在 `multi_thread` runtime 下有意义，`current_thread` 下恒为 0。
+
+用户：明白了。那这个方案能撑住多少 QPS？
+
+助手：取决于单次读文件耗时。假设 SSD 上 1ms，`blocking` 池 512 线程，理论上限约 512K QPS。但实际会被内存带宽和文件锁限制，保守估计 5-10 万。
+
+用户：够了。最后确认一下，`arc-swap` 的替换是原子的吗？
+
+助手：是。`ArcSwap::store` 用 `SeqCst` 语义，读侧 `load` 是 `Acquire`，无锁。

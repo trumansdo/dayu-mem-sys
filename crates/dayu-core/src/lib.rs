@@ -8,15 +8,17 @@ pub mod correction;
 pub mod reembed;
 pub mod split;
 
-pub mod store;
 mod merge;
+pub mod store;
 
+use dayu_domain::error::*;
+use dayu_domain::multivec::{MultiVector, content_fingerprint};
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
-use dayu_domain::error::*;
 use dayu_flow::engine::FlowEngine;
-use dayu_flow::settle::SettleEngine;
+use dayu_flow::lexical::Bm25Index;
 use dayu_flow::loss::{LossModel, PipeWeightLossModel};
+use dayu_flow::settle::SettleEngine;
 use dayu_judge::JudgeEngine;
 use std::sync::Arc;
 use tracing::Instrument;
@@ -108,16 +110,18 @@ fn build_ball(
     id: BallId,
     content: &str,
     embedding: &[f32],
-    significance: f64,
+    size: f64,
     source: TurnId,
     now: chrono::DateTime<chrono::Utc>,
     cfg: &CreateConfig,
 ) -> Ball {
-    // 条目 16：初始大小 = 保底值 + 显著性 × 敏感度
+    // 条目 16：初始大小由调用方给定
     //
-    // 保底值存在的理由：初始大小接近零的球释放的补充不足以突破中等阻力管道，
-    // 会变成永远扩散不出去的「死球」。显著性项让强烈的念刚产生时就更有分量。
-    let size = cfg.size_init_min + significance.clamp(0.0, 1.0) * cfg.size_init_factor;
+    // - 正常建球（`create_ball`）传 `cfg.size_init_min`——所有新球一样大
+    // - 批量导入（`create_turn_balls_batch` / `create_balls_batch`）传导入方指定的大小
+    //
+    // 不按「显著性」加权：这个念有多重不靠事前估计，靠事后演化——
+    // 被反复召回的球在结算时自然变大（条目 7.4），长期不用的自然衰减（R(t)）。
     Ball {
         id,
         embedding: embedding.to_vec(),
@@ -160,6 +164,17 @@ pub struct DayuCore {
     judge_engine: JudgeEngine,
     judge_backend: Option<Arc<dyn JudgeBackend>>,
     embedding_backend: Arc<dyn EmbeddingBackend>,
+    /// 多向量后端（`docs/16` §5.1）：`None` 时球不带多向量
+    ///
+    /// 与 `flow_engine` 里那份是**同一个 `Arc`**：检索侧用它算 MaxSim，
+    /// 写入侧用它编码球摘要。两处必须一致，否则「写入的向量」和
+    /// 「检索时的向量」来自不同模型，MaxSim 没有意义。
+    multivec_backend: Option<Arc<dyn MultiVectorBackend>>,
+    /// 词面索引（`docs/16` §3.5）：`None` 时不走 BM25
+    ///
+    /// 与 `flow_engine` 里那份是**同一个 `Arc`**：写入侧建球时 `index()`，
+    /// 检索侧 `search()`。
+    lexical: Option<Arc<std::sync::RwLock<Bm25Index>>>,
 }
 
 /// 按 `config.embedding_backend` 加载嵌入后端
@@ -171,18 +186,23 @@ pub struct DayuCore {
 ///
 /// 不做事后回退：选中的后端不可用就直接报错。
 /// `config.embedding_dim` 为 `None` 时由后端自己报告维度（http 会发一次探测请求）。
-pub async fn load_embedding_backend(
-    config: &Config,
-) -> Result<Arc<dyn EmbeddingBackend>, CoreError> {
-    let kind = config.embedding_backend.trim().to_ascii_lowercase();
+pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn EmbeddingBackend>, CoreError> {
+    let kind = config
+        .embedding_backend
+        .trim()
+        .to_ascii_lowercase();
     match kind.as_str() {
         "http" => {
             #[cfg(feature = "http")]
             {
-                if config.embedding_api_base.is_empty() || config.embedding_api_model.is_empty() {
-                    return Err(CoreError::Config(
-                        "http 后端需要 embedding_api_base 与 embedding_api_model".into(),
-                    ));
+                if config
+                    .embedding_api_base
+                    .is_empty()
+                    || config
+                        .embedding_api_model
+                        .is_empty()
+                {
+                    return Err(CoreError::Config("http 后端需要 embedding_api_base 与 embedding_api_model".into()));
                 }
                 let dim = match config.embedding_dim {
                     Some(d) => d,
@@ -210,9 +230,7 @@ pub async fn load_embedding_backend(
             }
             #[cfg(not(feature = "http"))]
             {
-                Err(CoreError::Config(
-                    "config 选了 http 后端，但编译时未启用 http feature".into(),
-                ))
+                Err(CoreError::Config("config 选了 http 后端，但编译时未启用 http feature".into()))
             }
         }
         "onnx" => {
@@ -220,7 +238,13 @@ pub async fn load_embedding_backend(
             {
                 let model_path = std::path::Path::new(&config.embedding_model_path);
                 let tokenizer_path = std::path::Path::new(&config.embedding_tokenizer_path);
-                if model_path.as_os_str().is_empty() || tokenizer_path.as_os_str().is_empty() {
+                if model_path
+                    .as_os_str()
+                    .is_empty()
+                    || tokenizer_path
+                        .as_os_str()
+                        .is_empty()
+                {
                     return Err(CoreError::Config(
                         "onnx 后端需要 embedding_model_path 与 embedding_tokenizer_path".into(),
                     ));
@@ -231,27 +255,23 @@ pub async fn load_embedding_backend(
             }
             #[cfg(not(feature = "onnx"))]
             {
-                Err(CoreError::Config(
-                    "config 选了 onnx 后端，但编译时未启用 onnx feature".into(),
-                ))
+                Err(CoreError::Config("config 选了 onnx 后端，但编译时未启用 onnx feature".into()))
             }
         }
         "test" => {
             #[cfg(feature = "test-support")]
             {
-                let dim = config.embedding_dim.unwrap_or(512);
+                let dim = config
+                    .embedding_dim
+                    .unwrap_or(512);
                 Ok(Arc::new(dayu_embedding::TestEmbeddingBackend::new(dim)))
             }
             #[cfg(not(feature = "test-support"))]
             {
-                Err(CoreError::Config(
-                    "config 选了 test 后端，但编译时未启用 test-support feature".into(),
-                ))
+                Err(CoreError::Config("config 选了 test 后端，但编译时未启用 test-support feature".into()))
             }
         }
-        other => Err(CoreError::Config(format!(
-            "未知的 embedding_backend: `{other}`（可选 onnx / http / test）"
-        ))),
+        other => Err(CoreError::Config(format!("未知的 embedding_backend: `{other}`（可选 onnx / http / test）"))),
     }
 }
 
@@ -273,16 +293,11 @@ impl DayuCore {
     ///
     /// 使用默认 PipeWeightLossModel。
     /// 若 config.embedding_dim 为 Some(n)，校验后端维度必须等于 n。
-    pub fn new(
-        config: Arc<Config>,
-        embedding_backend: Arc<dyn EmbeddingBackend>,
-    ) -> Result<Self, CoreError> {
+    pub fn new(config: Arc<Config>, embedding_backend: Arc<dyn EmbeddingBackend>) -> Result<Self, CoreError> {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
-        let clock: Arc<dyn dayu_domain::traits::Clock> =
-            Arc::new(dayu_domain::traits::SystemClock);
+        let clock: Arc<dyn dayu_domain::traits::Clock> = Arc::new(dayu_domain::traits::SystemClock);
         let loss_model: Arc<dyn LossModel> = Arc::new(PipeWeightLossModel);
-        let (flow_engine, settle_engine) =
-            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
+        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
@@ -291,6 +306,8 @@ impl DayuCore {
             embedding_backend,
             config,
             clock,
+            multivec_backend: None,
+            lexical: None,
         })
     }
 
@@ -301,10 +318,8 @@ impl DayuCore {
         loss_model: Arc<dyn LossModel>,
     ) -> Result<Self, CoreError> {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
-        let clock: Arc<dyn dayu_domain::traits::Clock> =
-            Arc::new(dayu_domain::traits::SystemClock);
-        let (flow_engine, settle_engine) =
-            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
+        let clock: Arc<dyn dayu_domain::traits::Clock> = Arc::new(dayu_domain::traits::SystemClock);
+        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
@@ -313,7 +328,39 @@ impl DayuCore {
             embedding_backend,
             config,
             clock,
+            multivec_backend: None,
+            lexical: None,
         })
+    }
+
+    /// 注入多向量后端（`docs/16` §5.1）
+    ///
+    /// 同时注入两处：
+    /// - `self.multivec_backend`：写入侧用它编码球的 token 矩阵
+    /// - `flow_engine`：检索侧用它算 MaxSim 重排
+    ///
+    /// 两处必须是**同一个 `Arc`**——不同模型产出的向量空间不通用。
+    pub fn with_multivec(mut self, backend: Arc<dyn MultiVectorBackend>) -> Self {
+        self
+            .flow_engine
+            .set_multivec(Arc::clone(&backend));
+        self.multivec_backend = Some(backend);
+        self
+    }
+
+    /// 注入词面索引（`docs/16` §3.5）
+    ///
+    /// 同时注入两处：`self.lexical`（写入侧建索引）和 `flow_engine`（检索侧重排）。
+    /// 必须传同一个 `Arc`，否则写入和检索看到的是两份不同的索引。
+    pub fn with_lexical(
+        mut self,
+        index: Arc<std::sync::RwLock<Bm25Index>>,
+    ) -> Self {
+        self
+            .flow_engine
+            .set_lexical(Arc::clone(&index));
+        self.lexical = Some(index);
+        self
     }
 
     /// 按配置组装流动/结算引擎（含指标后端）
@@ -329,10 +376,7 @@ impl DayuCore {
         }
         let recorder: Arc<dyn dayu_observability::MetricsRecorder> =
             Arc::new(dayu_observability::TracingMetricsRecorder);
-        (
-            flow.with_metrics(Arc::clone(&recorder)),
-            settle.with_metrics(recorder),
-        )
+        (flow.with_metrics(Arc::clone(&recorder)), settle.with_metrics(recorder))
     }
 
     /// 注入时钟（测试 / 回放）
@@ -357,7 +401,8 @@ impl DayuCore {
 
     /// 当前嵌入后端的实际维度
     pub fn embedding_dimension(&self) -> usize {
-        self.embedding_backend.dimension()
+        self.embedding_backend
+            .dimension()
     }
 
     /// 获取嵌入后端的引用（用于创建 scoped DayuCore）
@@ -389,21 +434,30 @@ impl DayuCore {
     #[cfg(feature = "onnx")]
     pub fn with_ort_embedding(mut self) -> Result<Self, CoreError> {
         let model_path = std::path::Path::new(&self.config.embedding_model_path);
-        let tokenizer_path = std::path::Path::new(&self.config.embedding_tokenizer_path);
+        let tokenizer_path = std::path::Path::new(
+            &self
+                .config
+                .embedding_tokenizer_path,
+        );
 
-        if model_path.as_os_str().is_empty() || tokenizer_path.as_os_str().is_empty() {
-            return Err(CoreError::Config(
-                "embedding_model_path 或 embedding_tokenizer_path 未配置".to_string(),
-            ));
+        if model_path
+            .as_os_str()
+            .is_empty()
+            || tokenizer_path
+                .as_os_str()
+                .is_empty()
+        {
+            return Err(CoreError::Config("embedding_model_path 或 embedding_tokenizer_path 未配置".to_string()));
         }
 
-        let ort_backend = dayu_embedding::OrtEmbeddingBackend::load(model_path, tokenizer_path, 512)
-            .map_err(|e| CoreError::Config(format!(
+        let ort_backend = dayu_embedding::OrtEmbeddingBackend::load(model_path, tokenizer_path, 512).map_err(|e| {
+            CoreError::Config(format!(
                 "ONNX 嵌入后端加载失败: {} (model={}, tokenizer={})",
                 e,
                 model_path.display(),
                 tokenizer_path.display(),
-            )))?;
+            ))
+        })?;
 
         let backend_dim = ort_backend.dimension();
         Self::check_embedding_dim(&self.config, backend_dim)?;
@@ -421,9 +475,19 @@ impl DayuCore {
     #[cfg(feature = "judge-onnx")]
     pub fn with_ort_judge(mut self) -> Result<Self, CoreError> {
         let model_path = std::path::Path::new(&self.config.embedding_model_path);
-        let tokenizer_path = std::path::Path::new(&self.config.embedding_tokenizer_path);
+        let tokenizer_path = std::path::Path::new(
+            &self
+                .config
+                .embedding_tokenizer_path,
+        );
 
-        if model_path.as_os_str().is_empty() || tokenizer_path.as_os_str().is_empty() {
+        if model_path
+            .as_os_str()
+            .is_empty()
+            || tokenizer_path
+                .as_os_str()
+                .is_empty()
+        {
             return Err(CoreError::Config(
                 "embedding_model_path 或 embedding_tokenizer_path 未配置（判别器需要模型）".to_string(),
             ));
@@ -435,11 +499,7 @@ impl DayuCore {
             dayu_judge::DEFAULT_JUDGE_PROMPT_TEMPLATE,
             512,
         )
-        .map_err(|e| CoreError::Config(format!(
-            "ONNX 判别器后端加载失败: {} (model={})",
-            e,
-            model_path.display(),
-        )))?;
+        .map_err(|e| CoreError::Config(format!("ONNX 判别器后端加载失败: {} (model={})", e, model_path.display(),)))?;
 
         tracing::info!(
             model = %model_path.display(),
@@ -455,7 +515,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         op: correction::CorrectionOp,
     ) -> Result<correction::CorrectionOutcome, CoreError> {
-        correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit").await
+        correction::correct_memory(self.config.as_ref(), storage, op, "user_explicit", self.now()).await
     }
 
     /// 按日志回滚一次纠正（条目 92）
@@ -476,13 +536,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         ball_id: BallId,
     ) -> Result<Option<split::SplitOutcome>, CoreError> {
-        split::split_ball(
-            self.config.as_ref(),
-            storage,
-            self.embedding_backend.as_ref(),
-            ball_id,
-        )
-        .await
+        split::split_ball(self.config.as_ref(), storage, self.embedding_backend.as_ref(), ball_id, self.now()).await
     }
 
     /// 条目 63：离线分裂扫描
@@ -493,13 +547,7 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         dry_run: Option<bool>,
     ) -> Result<split::SplitReport, CoreError> {
-        split::sweep(
-            self.config.as_ref(),
-            storage,
-            self.embedding_backend.as_ref(),
-            dry_run,
-        )
-        .await
+        split::sweep(self.config.as_ref(), storage, self.embedding_backend.as_ref(), dry_run, self.now()).await
     }
 
     /// 条目 91：隐式纠正——注入过的记忆与用户后续输入语义矛盾时标记 `contested`
@@ -512,14 +560,7 @@ impl DayuCore {
         user_embedding: &[f32],
         user_text: &str,
     ) -> Result<Vec<BallId>, CoreError> {
-        correction::detect_implicit_correction(
-            self.config.as_ref(),
-            storage,
-            injected,
-            user_embedding,
-            user_text,
-        )
-        .await
+        correction::detect_implicit_correction(self.config.as_ref(), storage, injected, user_embedding, user_text, self.now()).await
     }
 
     /// 条目 85：内容列表空但冷层有内容的球，注入前按需回源
@@ -541,7 +582,9 @@ impl DayuCore {
             if has_active {
                 continue;
             }
-            let cold = storage.load_cold_contents(ball.id).await?;
+            let cold = storage
+                .load_cold_contents(ball.id)
+                .await?;
             if cold.is_empty() {
                 continue;
             }
@@ -567,9 +610,10 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         text: &str,
         embedding: &[f32],
-        significance: f64,
     ) -> Result<ArchiveTurnOutcome, CoreError> {
-        let ball_id = self.create_ball(storage, text, embedding, significance).await?;
+        let ball_id = self
+            .create_ball(storage, text, embedding)
+            .await?;
         let contested = self
             .detect_implicit_correction_from_last_turn(storage, embedding, text)
             .await?;
@@ -590,13 +634,22 @@ impl DayuCore {
         user_embedding: &[f32],
         user_text: &str,
     ) -> Result<Vec<BallId>, CoreError> {
-        let Some(snap) = storage.latest_injection_snapshot().await? else {
+        let Some(snap) = storage
+            .latest_injection_snapshot()
+            .await?
+        else {
             return Ok(Vec::new());
         };
-        let age = self.clock.now()
+        let age = self
+            .clock
+            .now()
             .signed_duration_since(snap.timestamp)
             .num_seconds();
-        if age > self.config.implicit_correction_window_secs as i64 {
+        if age
+            > self
+                .config
+                .implicit_correction_window_secs as i64
+        {
             tracing::debug!(qid = %snap.qid, age, "注入快照超出检测窗口，跳过");
             return Ok(Vec::new());
         }
@@ -604,9 +657,13 @@ impl DayuCore {
             return Ok(Vec::new());
         }
 
-        let balls = storage.get_balls(&snap.ball_ids).await?;
-        let injected: Vec<(BallId, Vec<f32>)> =
-            balls.iter().map(|b| (b.id, b.embedding.clone())).collect();
+        let balls = storage
+            .get_balls(&snap.ball_ids)
+            .await?;
+        let injected: Vec<(BallId, Vec<f32>)> = balls
+            .iter()
+            .map(|b| (b.id, b.embedding.clone()))
+            .collect();
         if injected.is_empty() {
             return Ok(Vec::new());
         }
@@ -618,9 +675,10 @@ impl DayuCore {
     pub async fn correction_logs(
         &self,
         storage: &dyn StorageBackend,
-    ) -> Result<Vec<dayu_domain::types::CorrectionLog>, CoreError>
-    {
-        Ok(storage.list_correction_logs().await?)
+    ) -> Result<Vec<dayu_domain::types::CorrectionLog>, CoreError> {
+        Ok(storage
+            .list_correction_logs()
+            .await?)
     }
 
     /// 条目 99：按配置分派判别器后端
@@ -630,11 +688,7 @@ impl DayuCore {
     pub fn with_judge_from_config(mut self) -> Result<Self, CoreError> {
         match self.config.judge_backend {
             dayu_domain::types::BackendKind::Rule => {
-                self.judge_backend = Some(Arc::new(
-                    dayu_judge::RuleJudgeBackend::with_belong_threshold(
-                        self.config.judge_belong_threshold,
-                    ),
-                ));
+                self.judge_backend = Some(Arc::new(dayu_judge::RuleJudgeBackend::new()));
                 tracing::info!(backend = "rule", "judge backend loaded");
                 Ok(self)
             }
@@ -643,9 +697,9 @@ impl DayuCore {
             #[cfg(feature = "judge-onnx")]
             dayu_domain::types::BackendKind::Ort => self.with_ort_judge(),
             #[cfg(not(feature = "judge-onnx"))]
-            dayu_domain::types::BackendKind::Ort => Err(CoreError::Config(
-                "judge_backend = \"ort\" 需要开启 `judge-onnx` feature".into(),
-            )),
+            dayu_domain::types::BackendKind::Ort => {
+                Err(CoreError::Config("judge_backend = \"ort\" 需要开启 `judge-onnx` feature".into()))
+            }
         }
     }
 
@@ -656,10 +710,9 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_embedding: &[f32],
-        significance: f64,
     ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
-            .recall_with_qid(storage, query_embedding, significance, QueryId::new(), None)
+            .recall_with_qid(storage, query_embedding, QueryId::new(), None)
             .await?;
         Ok(output.injection_blocks)
     }
@@ -672,7 +725,6 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_embedding: &[f32],
-        significance: f64,
         qid: QueryId,
         query_text: Option<&str>,
     ) -> Result<RecallOutput, CoreError> {
@@ -680,7 +732,6 @@ impl DayuCore {
             "recall",
             qid = %qid,
             query_dim = query_embedding.len(),
-            significance,
             starts = tracing::field::Empty,
             lit = tracing::field::Empty,
             strengthened = tracing::field::Empty,
@@ -695,9 +746,13 @@ impl DayuCore {
         let started = std::time::Instant::now();
 
         let result: Result<RecallOutput, CoreError> = async move {
+            // `query_text` 同时喂给三条通道（docs/16）：
+            // - 渲染措辞的「关于 X」（条目 77）
+            // - MaxSim 重排（需要原文，token 级编码无法从池化向量还原）
+            // - BM25 词面重排（需要原文分词）
             let outcome = self
                 .flow_engine
-                .flow(storage, query_embedding, significance)
+                .flow_with_query(storage, query_embedding, query_text)
                 .await?;
             let start_ids: Vec<BallId> = outcome
                 .lit_balls
@@ -705,20 +760,21 @@ impl DayuCore {
                 .filter(|l| l.depth == 0)
                 .map(|l| l.ball_id)
                 .collect();
-            self.wake_archived(storage, &start_ids).await?;
-            let ball_ids: Vec<BallId> = outcome.iter().map(|l| l.ball_id).collect();
-            let sub = storage.load_subgraph(&ball_ids, self.config.max_flow_depth).await?;
-            let sub = self.hydrate_cold_contents(storage, sub).await?;
+            self.wake_archived(storage, &start_ids)
+                .await?;
+            let ball_ids: Vec<BallId> = outcome
+                .iter()
+                .map(|l| l.ball_id)
+                .collect();
+            let sub = storage
+                .load_subgraph(&ball_ids, self.config.max_flow_depth)
+                .await?;
+            let sub = self
+                .hydrate_cold_contents(storage, sub)
+                .await?;
             let settled = self
                 .settle_engine
-                .settle(
-                    storage,
-                    &outcome.lit_balls,
-                    &sub,
-                    &[query_embedding],
-                    &outcome.blocked_pipes,
-                    query_text,
-                )
+                .settle(storage, &outcome.lit_balls, &sub, &[query_embedding], &outcome.blocked_pipes, query_text)
                 .await?;
 
             let stats = RecallStats {
@@ -754,7 +810,9 @@ impl DayuCore {
                 .flat_map(|b| b.ball_ids.iter().copied())
                 .collect();
             if !injected.is_empty() {
-                let mut tx = storage.begin_transaction().await?;
+                let mut tx = storage
+                    .begin_transaction()
+                    .await?;
                 tx.append_injection_snapshot(InjectionSnapshot {
                     qid: qid_out.0.clone(),
                     ball_ids: injected,
@@ -782,12 +840,31 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_text: &str,
-        significance: f64,
     ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
-            .recall_with_text_qid(storage, query_text, significance, QueryId::new())
+            .recall_with_text_qid(storage, query_text, QueryId::new())
             .await?;
         Ok(output.injection_blocks)
+    }
+
+    /// 起始球选择的只读探针（`docs/19` 评测用）
+    ///
+    /// 返回重排后的候选序列，不做扩散和结算。
+    /// 用来看「两条增强通道把谁排到了前面」。
+    pub async fn probe_starts(
+        &self,
+        storage: &dyn StorageBackend,
+        query_text: &str,
+    ) -> Result<Vec<(BallId, f64)>, CoreError> {
+        let emb = self
+            .embedding_backend
+            .embed(query_text)
+            .await
+            .map_err(CoreError::Embedding)?;
+        Ok(self
+            .flow_engine
+            .probe_starts(storage, &emb, Some(query_text))
+            .await?)
     }
 
     /// 回忆（文本输入 + 查询标识）
@@ -795,33 +872,36 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_text: &str,
-        significance: f64,
         qid: QueryId,
     ) -> Result<RecallOutput, CoreError> {
-        let query_embedding = self.embedding_backend.embed(query_text)
+        let query_embedding = self
+            .embedding_backend
+            .embed(query_text)
             .await
             .map_err(CoreError::Embedding)?;
         // 文本一路传到结算层：条目 77 的 X 是「用户当前在问的事」，
         // 只有这里知道它是什么。
-        self.recall_with_qid(storage, &query_embedding, significance, qid, Some(query_text))
+        self.recall_with_qid(storage, &query_embedding, qid, Some(query_text))
             .await
     }
 
     /// 异步判别：对候选片段进行判别，返回处理结果
     ///
     /// 若未设置 judge_backend，返回 `CoreError::Config`。
-    pub async fn judge_turn(
-        &self,
-        input: &JudgeInput,
-    ) -> Result<JudgeResult, CoreError> {
-        let backend = self.judge_backend.as_ref().ok_or_else(|| {
-            CoreError::Config(
-                "判别器未初始化：请在 config 中配置 embedding_model_path 与 \
+    pub async fn judge_turn(&self, input: &JudgeInput) -> Result<JudgeResult, CoreError> {
+        let backend = self
+            .judge_backend
+            .as_ref()
+            .ok_or_else(|| {
+                CoreError::Config(
+                    "判别器未初始化：请在 config 中配置 embedding_model_path 与 \
                  embedding_tokenizer_path（判别需要模型），或改用 recall 系列接口"
-                    .to_string(),
-            )
-        })?;
-        let result = self.judge_engine.judge(backend.as_ref(), input)
+                        .to_string(),
+                )
+            })?;
+        let result = self
+            .judge_engine
+            .judge(backend.as_ref(), input)
             .await
             .map_err(CoreError::Judge)?;
         Ok(result)
@@ -841,10 +921,9 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_embeddings: &[&[f32]],
-        significance: f64,
     ) -> Result<Vec<InjectionBlock>, CoreError> {
         let output = self
-            .recall_multi_with_qid(storage, query_embeddings, significance, QueryId::new())
+            .recall_multi_with_qid(storage, query_embeddings, QueryId::new(), None)
             .await?;
         Ok(output.injection_blocks)
     }
@@ -854,14 +933,13 @@ impl DayuCore {
         &self,
         storage: &dyn StorageBackend,
         query_embeddings: &[&[f32]],
-        significance: f64,
         qid: QueryId,
+        query_text: Option<&str>,
     ) -> Result<RecallOutput, CoreError> {
         let span = tracing::info_span!(
             "recall_multi",
             qid = %qid,
             sources = query_embeddings.len(),
-            significance,
             starts = tracing::field::Empty,
             lit = tracing::field::Empty,
             strengthened = tracing::field::Empty,
@@ -885,7 +963,7 @@ impl DayuCore {
             }
             let outcome = self
                 .flow_engine
-                .flow_multi(storage, query_embeddings, significance)
+                .flow_multi_with_query(storage, query_embeddings, query_text)
                 .await?;
             let start_ids: Vec<BallId> = outcome
                 .lit_balls
@@ -893,22 +971,21 @@ impl DayuCore {
                 .filter(|l| l.depth == 0)
                 .map(|l| l.ball_id)
                 .collect();
-            self.wake_archived(storage, &start_ids).await?;
-            let ball_ids: Vec<BallId> = outcome.iter().map(|l| l.ball_id).collect();
+            self.wake_archived(storage, &start_ids)
+                .await?;
+            let ball_ids: Vec<BallId> = outcome
+                .iter()
+                .map(|l| l.ball_id)
+                .collect();
             let sub = storage
                 .load_subgraph(&ball_ids, self.config.max_flow_depth)
                 .await?;
-            let sub = self.hydrate_cold_contents(storage, sub).await?;
+            let sub = self
+                .hydrate_cold_contents(storage, sub)
+                .await?;
             let settled = self
                 .settle_engine
-                .settle(
-                    storage,
-                    &outcome.lit_balls,
-                    &sub,
-                    query_embeddings,
-                    &outcome.blocked_pipes,
-                None,
-)
+                .settle(storage, &outcome.lit_balls, &sub, query_embeddings, &outcome.blocked_pipes, None)
                 .await?;
 
             let stats = RecallStats {
@@ -949,9 +1026,8 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        significance: f64,
     ) -> Result<BallId, CoreError> {
-        self.create_ball_with_source(storage, content, embedding, significance, TurnId(String::new()))
+        self.create_ball_with_source(storage, content, embedding, TurnId(String::new()))
             .await
     }
 
@@ -965,35 +1041,56 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        significance: f64,
         source: TurnId,
     ) -> Result<BallId, CoreError> {
         // 写入端兜底（docs/13 §6）：内容与已有球高度相似时并进去，不新建
         if self.config.merge.write_enabled
             && let Some(id) = self
-                .absorb_if_duplicate(storage, content, embedding, significance, &source)
+                .absorb_if_duplicate(storage, content, embedding, &source)
                 .await?
         {
             return Ok(id);
         }
 
-        let id = storage.allocate_ball_id().await?;
+        let id = storage
+            .allocate_ball_id()
+            .await?;
         let now = self.clock.now();
-        let ball = build_ball(id, content, embedding, significance, source, now, &self.config.create);
+        let ball = build_ball(id, content, embedding, self.config.create.size_init_min, source, now, &self.config.create);
 
         // 条目 17：新球接图，与建球同一事务——不出现「球建了但管道没建」的半完成状态。
         // 没有球超过阈值时新球就是孤岛，这是正常状态不是故障。
-        let neighbors = self.new_ball_pipes(storage, embedding, id).await?;
+        let neighbors = self
+            .new_ball_pipes(storage, embedding, id)
+            .await?;
 
-        let mut tx = storage.begin_transaction().await?;
+        // 多向量（docs/16 §5.1）：与球同事务提交
+        //
+        // 编码失败不阻断建球——多向量是「增强通道」，不是球的必要属性。
+        // 失败时球照常写入，检索侧看到 `None` 会退化为纯余弦。
+        let mv = self
+            .encode_multivector(content)
+            .await;
+
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         tx.upsert_ball(&ball).await?;
+        if let Some(mv) = mv.as_ref() {
+            tx.upsert_multivector(id, mv).await?;
+        }
         for (other, w) in neighbors {
             let pipe = Pipe {
-                id: storage.allocate_pipe_id().await?,
+                id: storage
+                    .allocate_pipe_id()
+                    .await?,
                 a: id,
                 b: other,
                 pipe_base_thickness: w,
-                pipe_stability: self.config.create.ball_stability_init,
+                pipe_stability: self
+                    .config
+                    .create
+                    .ball_stability_init,
                 last_blocked_at: None,
                 blocked_pass_count_stored: 0,
                 last_flowed: now,
@@ -1004,7 +1101,98 @@ impl DayuCore {
             tx.upsert_pipe(&pipe).await?;
         }
         tx.commit().await?;
+
+        // 词面索引（docs/16 §3.5）：提交后写，失败不影响球
+        //
+        // 顺序很重要：先提交存储再写索引。反过来的话，存储失败时索引里
+        // 会留下一个指向不存在球的倒排项。
+        self.index_lexical(id, content);
+
         Ok(id)
+    }
+
+    /// 写入词面索引（`docs/16` §3.5）
+    ///
+    /// 未注入索引或 `config.lexical.enabled == false` 时静默跳过：
+    /// 词面通道是增强通道，缺了它球仍可用。
+    fn index_lexical(&self, id: BallId, text: &str) {
+        let Some(idx) = self.lexical.as_ref() else {
+            return;
+        };
+        if !self.config.lexical.enabled {
+            return;
+        }
+        match idx.write() {
+            Ok(mut g) => g.index(id, text),
+            Err(e) => tracing::warn!(error = %e, "BM25 索引写入锁中毒，跳过"),
+        }
+    }
+
+    /// 编码一段文本的多向量（`docs/16` §5.1）
+    ///
+    /// 三个前置条件全部不满足时返回 `None`：
+    /// - 未注入多向量后端
+    /// - `config.multivec.enabled` 为 false
+    /// - 编码失败（模型未加载、文本过长等）
+    ///
+    /// 失败只记 warn，不向上传播：多向量是增强通道，缺了它球仍可用。
+    async fn encode_multivector(&self, text: &str) -> Option<MultiVector> {
+        let backend = self.multivec_backend.as_ref()?;
+        if !self.config.multivec.enabled {
+            return None;
+        }
+        match backend.encode_tokens(text).await {
+            Ok(mut mv) => {
+                // 写入指纹，供读取侧判断「多向量是否对应当前内容」
+                mv.content_fingerprint = content_fingerprint(&[text]);
+                Some(mv)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "球多向量编码失败，该球退化为纯余弦");
+                None
+            }
+        }
+    }
+
+    /// 从存储全量重建词面索引（`docs/16` §3.5）
+    ///
+    /// BM25 索引在内存里，进程重启即失。不重建的话，词面通道在
+    /// 重启后对旧球完全失效——只有新写入的球能被召回。
+    ///
+    /// # 为什么扫全部球而不是 active 球
+    ///
+    /// 条目 2.14 规定 `archived` 球仍参与检索（只是权重低），
+    /// 若只索引 active，归档球就永远搜不到，与「归档不等于删除」冲突。
+    ///
+    /// # 代价
+    ///
+    /// 读一遍全库球的 `content_list`。1 万球约 100–300 ms（纯内存操作）。
+    /// 启动时调一次可接受；不要在请求路径上调。
+    pub async fn rebuild_lexical_index(&self, storage: &dyn StorageBackend) -> Result<usize, CoreError> {
+        let Some(idx) = self.lexical.as_ref() else {
+            return Ok(0);
+        };
+        let balls = storage.list_balls(None).await?;
+        let mut guard = idx
+            .write()
+            .map_err(|e| CoreError::Config(format!("BM25 索引锁中毒：{e}")))?;
+        guard.clear();
+        let mut n = 0usize;
+        for ball in &balls {
+            let text: String = ball
+                .content_list
+                .iter()
+                .map(|c| c.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.is_empty() {
+                guard.index(ball.id, &text);
+                n += 1;
+            }
+        }
+        drop(guard);
+        tracing::info!(indexed = n, total = balls.len(), "BM25 索引重建完成");
+        Ok(n)
     }
 
     /// 条目 17：新球接图候选
@@ -1052,7 +1240,6 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         content: &str,
         embedding: &[f32],
-        significance: f64,
         source: &TurnId,
     ) -> Result<Option<BallId>, CoreError> {
         if embedding.is_empty() {
@@ -1060,7 +1247,13 @@ impl DayuCore {
         }
 
         let hits = match storage
-            .search_by_embedding(embedding, self.config.merge.write_top_k.max(1))
+            .search_by_embedding(
+                embedding,
+                self.config
+                    .merge
+                    .write_top_k
+                    .max(1),
+            )
             .await
         {
             Ok(hits) => hits,
@@ -1070,7 +1263,13 @@ impl DayuCore {
 
         let best = hits
             .into_iter()
-            .filter(|(_, sim)| f64::from(*sim) >= self.config.merge.write_threshold)
+            .filter(|(_, sim)| {
+                f64::from(*sim)
+                    >= self
+                        .config
+                        .merge
+                        .write_threshold
+            })
             .fold(None::<(BallId, f32)>, |acc, (id, sim)| match acc {
                 Some((_, s)) if s >= sim => acc,
                 _ => Some((id, sim)),
@@ -1096,15 +1295,24 @@ impl DayuCore {
             created_at: Some(self.clock.now()),
         };
         // 条目 16：已有球不需要「保底可扩散」，所以只加强化项，不叠加 size_init_min
-        let gain = significance.clamp(0.0, 1.0) * self.config.create.size_init_factor;
+        //
+        // 强化量是固定值（`size_init_factor`，现在是「单位强化量」）——
+        // 「这段内容多重」不由调用方声明，由后续被召回的次数自然累积。
+        let gain = self
+            .config
+            .create
+            .size_init_factor;
         if !merge::absorb_content(
             storage,
             &ball,
             item,
             embedding,
             gain,
-            self.config.create.embedding_blend_beta,
-            self.config.ball_stability_decay_days,
+            self.config
+                .create
+                .embedding_blend_beta,
+            self.config
+                .ball_stability_decay_days,
             self.clock.now(),
         )
         .await?
@@ -1115,7 +1323,10 @@ impl DayuCore {
         tracing::debug!(
             ball_id = id.0,
             similarity = f64::from(sim),
-            threshold = self.config.merge.write_threshold,
+            threshold = self
+                .config
+                .merge
+                .write_threshold,
             "写入端兜底合并：内容并进已有球"
         );
         Ok(Some(id))
@@ -1142,24 +1353,25 @@ impl DayuCore {
         // ID 在事务外分配：allocate 失败时尚未写任何数据，重试安全
         let mut ids = Vec::with_capacity(items.len());
         for _ in items {
-            ids.push(storage.allocate_ball_id().await?);
+            ids.push(
+                storage
+                    .allocate_ball_id()
+                    .await?,
+            );
         }
 
         let now = self.clock.now();
-        let mut tx = storage.begin_transaction().await?;
-        let mut last_in_chain: std::collections::HashMap<&str, BallId> =
-            std::collections::HashMap::new();
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
+        let mut last_in_chain: std::collections::HashMap<&str, BallId> = std::collections::HashMap::new();
 
-        for (item, id) in items.iter().zip(ids.iter().copied()) {
-            let ball = build_ball(
-                id,
-                item.content,
-                item.embedding,
-                item.size,
-                item.source.clone(),
-                now,
-                &self.config.create,
-            );
+        for (item, id) in items
+            .iter()
+            .zip(ids.iter().copied())
+        {
+            let ball =
+                build_ball(id, item.content, item.embedding, item.size, item.source.clone(), now, &self.config.create);
             tx.upsert_ball(&ball).await?;
 
             let Some(weight) = link_weight else { continue };
@@ -1169,10 +1381,16 @@ impl DayuCore {
             if let Some(prev) = last_in_chain.insert(key, id) {
                 let (lo, hi) = if prev < id { (prev, id) } else { (id, prev) };
                 let pipe = Pipe {
-                    id: storage.allocate_pipe_id().await?,
+                    id: storage
+                        .allocate_pipe_id()
+                        .await?,
                     a: lo,
                     b: hi,
-                    pipe_base_thickness: weight.clamp(0.0, self.config.pipe_thickness_ceiling),
+                    pipe_base_thickness: weight.clamp(
+                        0.0,
+                        self.config
+                            .pipe_thickness_ceiling,
+                    ),
                     pipe_stability: 3.0,
                     last_blocked_at: None,
                     blocked_pass_count_stored: 0,
@@ -1202,23 +1420,38 @@ impl DayuCore {
             return Ok(Vec::new());
         }
         let now = self.clock.now();
-        let mut tx = storage.begin_transaction().await?;
+
+        // 多向量先全部编完（异步、可能失败），再开事务
+        //
+        // 放到事务里逐条 await 会让事务跨越多个 `.await` 点，
+        // 持锁时间被编码耗时拉长。先编后写把临界区压到只剩存储操作。
+        let mut mvs: Vec<Option<MultiVector>> = Vec::with_capacity(items.len());
+        for (content, _, _) in items {
+            mvs.push(self.encode_multivector(content).await);
+        }
+
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         let mut ids = Vec::with_capacity(items.len());
-        for (content, embedding, size) in items {
-            let id = storage.allocate_ball_id().await?;
-            let ball = build_ball(
-                id,
-                content,
-                embedding,
-                *size,
-                TurnId(String::new()),
-                now,
-                &self.config.create,
-            );
+        for (idx, (content, embedding, size)) in items.iter().enumerate() {
+            let id = storage
+                .allocate_ball_id()
+                .await?;
+            let ball = build_ball(id, content, embedding, *size, TurnId(String::new()), now, &self.config.create);
             tx.upsert_ball(&ball).await?;
+            if let Some(mv) = mvs[idx].as_ref() {
+                tx.upsert_multivector(id, mv).await?;
+            }
             ids.push(id);
         }
         tx.commit().await?;
+
+        // 词面索引：提交后写（理由同 `create_ball`）
+        for (id, (content, _, _)) in ids.iter().zip(items) {
+            self.index_lexical(*id, content);
+        }
+
         Ok(ids)
     }
 
@@ -1233,13 +1466,27 @@ impl DayuCore {
         if a == b {
             return Err(CoreError::Config("不能把球连到它自己".into()));
         }
-        if storage.get_ball(a).await?.is_none() || storage.get_ball(b).await?.is_none() {
+        if storage
+            .get_ball(a)
+            .await?
+            .is_none()
+            || storage
+                .get_ball(b)
+                .await?
+                .is_none()
+        {
             return Err(CoreError::Config(format!("球不存在: {a:?} / {b:?}")));
         }
-        let id = storage.allocate_pipe_id().await?;
+        let id = storage
+            .allocate_pipe_id()
+            .await?;
         let now = self.clock.now();
         let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        let clamped = weight.clamp(0.0, self.config.pipe_thickness_ceiling);
+        let clamped = weight.clamp(
+            0.0,
+            self.config
+                .pipe_thickness_ceiling,
+        );
 
         // 条目 27「唯一性约束」：同一对球只能有一条管道。
         //
@@ -1260,7 +1507,9 @@ impl DayuCore {
             if clamped > existing.pipe_base_thickness {
                 let mut updated = existing.clone();
                 updated.pipe_base_thickness = clamped;
-                let mut tx = storage.begin_transaction().await?;
+                let mut tx = storage
+                    .begin_transaction()
+                    .await?;
                 tx.upsert_pipe(&updated).await?;
                 tx.commit().await?;
             }
@@ -1280,7 +1529,9 @@ impl DayuCore {
             status: PipeStatus::Active,
             revision: 0,
         };
-        let mut tx = storage.begin_transaction().await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         tx.upsert_pipe(&pipe).await?;
         tx.commit().await?;
         Ok(id)
@@ -1327,14 +1578,20 @@ impl DayuCore {
             .map(|p| ((p.a, p.b), p))
             .collect();
 
-        let mut tx = storage.begin_transaction().await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         let mut written = 0usize;
         for (a, b, weight) in edges {
             if a == b || !existing.contains(a) || !existing.contains(b) {
                 continue;
             }
             let (lo, hi) = if a < b { (*a, *b) } else { (*b, *a) };
-            let clamped = weight.clamp(0.0, self.config.pipe_thickness_ceiling);
+            let clamped = weight.clamp(
+                0.0,
+                self.config
+                    .pipe_thickness_ceiling,
+            );
 
             if let Some(prev) = known.get(&(lo, hi)) {
                 if clamped > prev.pipe_base_thickness {
@@ -1347,7 +1604,9 @@ impl DayuCore {
                 continue;
             }
 
-            let id = storage.allocate_pipe_id().await?;
+            let id = storage
+                .allocate_pipe_id()
+                .await?;
             let pipe = Pipe {
                 id,
                 a: lo,
@@ -1370,11 +1629,7 @@ impl DayuCore {
     }
 
     /// 读单个球
-    pub async fn get_ball(
-        &self,
-        storage: &dyn StorageBackend,
-        id: BallId,
-    ) -> Result<Option<Ball>, CoreError> {
+    pub async fn get_ball(&self, storage: &dyn StorageBackend, id: BallId) -> Result<Option<Ball>, CoreError> {
         Ok(storage.get_ball(id).await?)
     }
 
@@ -1384,14 +1639,13 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         status: Option<BallStatus>,
     ) -> Result<Vec<Ball>, CoreError> {
-        Ok(storage.list_balls(status).await?)
+        Ok(storage
+            .list_balls(status)
+            .await?)
     }
 
     /// 列出全部管道
-    pub async fn list_pipes(
-        &self,
-        storage: &dyn StorageBackend,
-    ) -> Result<Vec<Pipe>, CoreError> {
+    pub async fn list_pipes(&self, storage: &dyn StorageBackend) -> Result<Vec<Pipe>, CoreError> {
         Ok(storage.list_pipes().await?)
     }
 
@@ -1402,19 +1656,23 @@ impl DayuCore {
         id: BallId,
         status: BallStatus,
     ) -> Result<(), CoreError> {
-        let mut tx = storage.begin_transaction().await?;
-        tx.update_ball_status(id, status).await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
+        tx.update_ball_status(id, status)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// 统计
-    pub async fn stats(
-        &self,
-        storage: &dyn StorageBackend,
-    ) -> Result<CoreStats, CoreError> {
-        let active = storage.list_balls(Some(BallStatus::Active)).await?;
-        let archived = storage.list_balls(Some(BallStatus::Archived)).await?;
+    pub async fn stats(&self, storage: &dyn StorageBackend) -> Result<CoreStats, CoreError> {
+        let active = storage
+            .list_balls(Some(BallStatus::Active))
+            .await?;
+        let archived = storage
+            .list_balls(Some(BallStatus::Archived))
+            .await?;
         Ok(CoreStats {
             active_balls: active.len(),
             archived_balls: archived.len(),
@@ -1426,11 +1684,8 @@ impl DayuCore {
     ///
     /// 与 `archive_sweep` 对称：都是离线任务，都由 CLI / 定时器驱动。
     /// 见 `merge::sweep` 的算法说明。
-    pub async fn merge_sweep(
-        &self,
-        storage: &dyn StorageBackend,
-    ) -> Result<merge::MergeReport, CoreError> {
-        merge::sweep(storage, self.config.as_ref(), chrono::Utc::now()).await
+    pub async fn merge_sweep(&self, storage: &dyn StorageBackend) -> Result<merge::MergeReport, CoreError> {
+        merge::sweep(storage, self.config.as_ref(), self.now()).await
     }
 
     /// 条目 35③：离线相似补边（孤岛补边 + 衰减管道加粗）
@@ -1445,26 +1700,29 @@ impl DayuCore {
     }
 
     /// 归档扫描：把长期未注水且已衰减的活跃球移出主图
-    pub async fn archive_sweep(
-        &self,
-        storage: &dyn StorageBackend,
-    ) -> Result<ArchiveReport, CoreError> {
-        let now = chrono::Utc::now();
+    pub async fn archive_sweep(&self, storage: &dyn StorageBackend) -> Result<ArchiveReport, CoreError> {
+        let now = self.now();
         let cfg = self.config.as_ref();
-        let active = storage.list_balls(Some(BallStatus::Active)).await?;
+        let active = storage
+            .list_balls(Some(BallStatus::Active))
+            .await?;
 
         let mut victims: Vec<BallId> = active
             .iter()
             .filter(|b| {
-                let idle_days = (now - b.last_watered).num_seconds().max(0) as f64 / 86_400.0;
+                let idle_days = (now - b.last_watered)
+                    .num_seconds()
+                    .max(0) as f64
+                    / 86_400.0;
                 idle_days > cfg.archive_inactive_days
-                    && b.size_effective(now, cfg.ball_stability_decay_days)
-                        < cfg.archive_size_threshold
+                    && b.size_effective(now, cfg.ball_stability_decay_days) < cfg.archive_size_threshold
             })
             .map(|b| b.id)
             .collect();
 
-        let remaining = active.len().saturating_sub(victims.len());
+        let remaining = active
+            .len()
+            .saturating_sub(victims.len());
         if remaining > cfg.max_active_balls {
             let mut rest: Vec<&Ball> = active
                 .iter()
@@ -1477,7 +1735,11 @@ impl DayuCore {
                     .then(a.id.cmp(&b.id))
             });
             let need = remaining - cfg.max_active_balls;
-            victims.extend(rest.into_iter().take(need).map(|b| b.id));
+            victims.extend(
+                rest.into_iter()
+                    .take(need)
+                    .map(|b| b.id),
+            );
         }
 
         // 条目 43：管道归档与球同构——`last_flowed` + `w_eff` 两个条件同时满足
@@ -1487,7 +1749,10 @@ impl DayuCore {
             .into_iter()
             .filter(|p| {
                 p.status == PipeStatus::Active
-                    && (now - p.last_flowed).num_seconds().max(0) as f64 / 86_400.0
+                    && (now - p.last_flowed)
+                        .num_seconds()
+                        .max(0) as f64
+                        / 86_400.0
                         > cfg.pipe_archive_inactive_days
                     && p.effective_thickness(now) < cfg.pipe_archive_thickness_threshold
             })
@@ -1497,9 +1762,12 @@ impl DayuCore {
             return Ok(ArchiveReport::default());
         }
 
-        let mut tx = storage.begin_transaction().await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         for id in &victims {
-            tx.update_ball_status(*id, BallStatus::Archived).await?;
+            tx.update_ball_status(*id, BallStatus::Archived)
+                .await?;
         }
         for mut pipe in pipe_victims.iter().cloned() {
             pipe.status = PipeStatus::Archived;
@@ -1515,11 +1783,7 @@ impl DayuCore {
     }
 
     /// 唤醒归档球
-    pub async fn wake_archived(
-        &self,
-        storage: &dyn StorageBackend,
-        ids: &[BallId],
-    ) -> Result<usize, CoreError> {
+    pub async fn wake_archived(&self, storage: &dyn StorageBackend, ids: &[BallId]) -> Result<usize, CoreError> {
         if ids.is_empty() {
             return Ok(0);
         }
@@ -1542,7 +1806,9 @@ impl DayuCore {
         // 不是强度。强度要靠之后的真实注水。
         let now = self.clock.now();
         let count = archived.len();
-        let mut tx = storage.begin_transaction().await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
         for mut ball in archived {
             ball.status = BallStatus::Active;
             ball.last_watered = now;
@@ -1575,8 +1841,8 @@ mod tests {
         dayu_testkit::ensure_ort_dylib();
 
         let (model_path, tokenizer_path) = dayu_testkit::require_onnx_model_paths();
-        let backend = dayu_embedding::OrtEmbeddingBackend::load(&model_path, &tokenizer_path, 512)
-            .expect("ONNX 模型加载失败");
+        let backend =
+            dayu_embedding::OrtEmbeddingBackend::load(&model_path, &tokenizer_path, 512).expect("ONNX 模型加载失败");
         Arc::new(backend) as Arc<dyn EmbeddingBackend>
     });
 
@@ -1626,20 +1892,50 @@ mod tests {
         let core = make_ort_core();
 
         // 用真实嵌入建球
-        let emb_a = core.embed_text("Rust的所有权系统保证内存安全").await.unwrap();
-        let emb_b = core.embed_text("Python的装饰器是一种高阶函数").await.unwrap();
-        let emb_c = core.embed_text("Rust的借用和生命周期机制").await.unwrap();
+        let emb_a = core
+            .embed_text("Rust的所有权系统保证内存安全")
+            .await
+            .unwrap();
+        let emb_b = core
+            .embed_text("Python的装饰器是一种高阶函数")
+            .await
+            .unwrap();
+        let emb_c = core
+            .embed_text("Rust的借用和生命周期机制")
+            .await
+            .unwrap();
 
-        let a = core.create_ball(&store, "Rust所有权", &emb_a, 3.0).await.unwrap();
-        let b = core.create_ball(&store, "Python装饰器", &emb_b, 3.0).await.unwrap();
-        let c = core.create_ball(&store, "Rust借用生命周期", &emb_c, 3.0).await.unwrap();
+        let a = core
+            .create_ball(&store, "Rust所有权", &emb_a)
+            .await
+            .unwrap();
+        let b = core
+            .create_ball(&store, "Python装饰器", &emb_b)
+            .await
+            .unwrap();
+        let c = core
+            .create_ball(&store, "Rust借用生命周期", &emb_c)
+            .await
+            .unwrap();
 
-        core.link_balls(&store, a, b, 0.3).await.unwrap();
-        core.link_balls(&store, a, c, 0.8).await.unwrap();
-        core.link_balls(&store, c, b, 0.2).await.unwrap();
+        core.link_balls(&store, a, b, 0.3)
+            .await
+            .unwrap();
+        core.link_balls(&store, a, c, 0.8)
+            .await
+            .unwrap();
+        core.link_balls(&store, c, b, 0.2)
+            .await
+            .unwrap();
 
-        let query_emb = core.embed_text("Rust的内存管理机制").await.unwrap();
-        let blocks = core.recall(&store, &query_emb, 1.0).await.unwrap();
+        let query_emb = core
+            .embed_text("Rust的内存管理机制")
+            .await
+            .unwrap();
+        let blocks = core
+            .recall(&store, &query_emb)
+            .await
+            .unwrap();
         assert!(!blocks.is_empty(), "recall should return injection blocks");
     }
 
@@ -1652,11 +1948,22 @@ mod tests {
         let backend = ort_backend();
         let core = DayuCore::with_loss_model(config, backend, loss_model).unwrap();
 
-        let emb = core.embed_text("测试内容").await.unwrap();
-        core.create_ball(&store, "测试", &emb, 3.0).await.unwrap();
+        let emb = core
+            .embed_text("测试内容")
+            .await
+            .unwrap();
+        core.create_ball(&store, "测试", &emb)
+            .await
+            .unwrap();
 
-        let query_emb = core.embed_text("测试查询").await.unwrap();
-        let blocks = core.recall(&store, &query_emb, 1.0).await.unwrap();
+        let query_emb = core
+            .embed_text("测试查询")
+            .await
+            .unwrap();
+        let blocks = core
+            .recall(&store, &query_emb)
+            .await
+            .unwrap();
         assert!(!blocks.is_empty(), "constant loss model should still produce blocks");
     }
 
@@ -1675,10 +1982,7 @@ mod tests {
             Ok(_) => panic!("维度不匹配时构造应失败"),
             Err(e) => e,
         };
-        assert!(
-            matches!(err, CoreError::Config(_)),
-            "维度不匹配应返回 CoreError::Config，实得 {err:?}"
-        );
+        assert!(matches!(err, CoreError::Config(_)), "维度不匹配应返回 CoreError::Config，实得 {err:?}");
 
         // config 不指定维度时不校验，以后端为准
         let cfg = Config {
@@ -1721,14 +2025,27 @@ mod tests {
         )
         .await;
 
-        let report = core.archive_sweep(&store).await.unwrap();
+        let report = core
+            .archive_sweep(&store)
+            .await
+            .unwrap();
         assert_eq!(report.archived, 1);
         assert_eq!(
-            store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             BallStatus::Archived
         );
         assert_eq!(
-            store.get_ball(BallId(2)).await.unwrap().unwrap().status,
+            store
+                .get_ball(BallId(2))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             BallStatus::Active
         );
     }
@@ -1742,18 +2059,13 @@ mod tests {
         let config = Arc::new(cfg);
         let core = DayuCore::new(config, test_backend()).unwrap();
         let store = temp_store();
-        seed(
-            &store,
-            vec![
-                idle_ball(1, 1.0, 30.0, 0),
-                idle_ball(2, 5.0, 30.0, 0),
-                idle_ball(3, 9.0, 30.0, 0),
-            ],
-            vec![],
-        )
-        .await;
+        seed(&store, vec![idle_ball(1, 1.0, 30.0, 0), idle_ball(2, 5.0, 30.0, 0), idle_ball(3, 9.0, 30.0, 0)], vec![])
+            .await;
 
-        let report = core.archive_sweep(&store).await.unwrap();
+        let report = core
+            .archive_sweep(&store)
+            .await
+            .unwrap();
         assert_eq!(report.archived, 2, "超出上限的 2 个应被强制归档");
         let active: Vec<u64> = store
             .list_balls(Some(BallStatus::Active))
@@ -1763,6 +2075,205 @@ mod tests {
             .map(|b| b.id.0)
             .collect();
         assert_eq!(active, vec![3], "应保留最强的球");
+    }
+
+    /// 归档扫描必须用注入的时钟——否则无法测「未来」
+    ///
+    /// 之前 `archive_sweep` 用 `chrono::Utc::now()` 硬编码，测试只能靠
+    /// 把 `last_watered` 改成过去时间来模拟；注入 `MockClock` 后可以直接
+    /// 把时钟拨到未来。
+    #[tokio::test]
+    async fn archive_sweep_uses_injected_clock() {
+        use dayu_domain::traits::MockClock;
+
+        let clock = Arc::new(MockClock::new());
+        let t0 = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        clock.set(t0);
+
+        let core = DayuCore::new(Arc::new(Config::default()), test_backend())
+            .unwrap()
+            .with_clock(clock.clone());
+        let store = temp_store();
+
+        // 球 1：S=7 天，抗遗忘弱
+        let mut weak = sample_ball(1, 0.05, vec![0.1; 512]);
+        weak.ball_stability = 7.0;
+        weak.last_watered = t0;
+        // 球 2：S=100 天，抗遗忘强
+        let mut strong = sample_ball(2, 9.0, vec![0.1; 512]);
+        strong.ball_stability = 100.0;
+        strong.last_watered = t0;
+        seed(&store, vec![weak, strong], vec![]).await;
+
+        // t0 时两个都刚注水，不该归档
+        let at_t0 = core
+            .archive_sweep(&store)
+            .await
+            .unwrap();
+        assert_eq!(at_t0.archived, 0, "刚注水的球不该归档");
+
+        // 拨到 200 天后：弱球应归档，强球存活
+        clock.set(t0 + chrono::Duration::days(200));
+        let later = core
+            .archive_sweep(&store)
+            .await
+            .unwrap();
+        assert_eq!(later.archived, 1, "只有弱球应被归档");
+        assert_eq!(
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            BallStatus::Archived
+        );
+        assert_eq!(
+            store
+                .get_ball(BallId(2))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            BallStatus::Active
+        );
+    }
+
+    /// 方案 7 假设验证：size 小的球是否更快被归档
+    ///
+    /// 默认 `archive_size_threshold = 0.2`、`archive_inactive_days = 90`、
+    /// `ball_stability_decay_days = 365`。90 天不注水时
+    /// `size_effective = size × exp(-90/365) ≈ size × 0.781`，
+    /// 归档临界点约在 `size = 0.2 / 0.781 ≈ 0.256`。
+    ///
+    /// 这决定了「按长度给 size」的长度分档该给到多少才有效。
+    #[tokio::test]
+    async fn archive_threshold_sweep_by_size() {
+        use dayu_domain::traits::MockClock;
+
+        let clock = Arc::new(MockClock::new());
+        let t0 = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        clock.set(t0);
+
+        let core = DayuCore::new(Arc::new(Config::default()), test_backend())
+            .unwrap()
+            .with_clock(clock.clone());
+        let store = temp_store();
+
+        // size 从 0.10 到 0.60，步长 0.05，共 11 个球
+        let sizes: Vec<f64> = (0..11).map(|i| 0.10 + i as f64 * 0.05).collect();
+        let balls: Vec<_> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| {
+                let mut b = sample_ball(i as u64 + 1, s, vec![0.1; 512]);
+                b.ball_stability = 365.0;
+                b.last_watered = t0;
+                b
+            })
+            .collect();
+        seed(&store, balls, vec![]).await;
+
+        // `archive_inactive_days` 是严格大于，拨到 91 天才越过阈值
+        clock.set(t0 + chrono::Duration::days(91));
+        let report = core
+            .archive_sweep(&store)
+            .await
+            .unwrap();
+
+        let mut archived = Vec::new();
+        let mut survived = Vec::new();
+        for (i, &s) in sizes.iter().enumerate() {
+            let b = store
+                .get_ball(BallId(i as u64 + 1))
+                .await
+                .unwrap()
+                .unwrap();
+            if b.status == BallStatus::Archived {
+                archived.push(s);
+            } else {
+                survived.push(s);
+            }
+        }
+
+        assert_eq!(report.archived, archived.len());
+        eprintln!(
+            "91 天后归档的 size: {archived:?}\n存活的 size: {survived:?}\n临界点: {}",
+            archived
+                .iter()
+                .cloned()
+                .fold(f64::MIN, f64::max)
+        );
+        // 归档的必须全部是小的，存活的必须全部是大的（单调性）
+        assert!(
+            archived
+                .iter()
+                .cloned()
+                .fold(f64::MIN, f64::max)
+                < survived
+                    .iter()
+                    .cloned()
+                    .fold(f64::MAX, f64::min),
+            "归档/存活不应交错：archived={archived:?} survived={survived:?}"
+        );
+        // 临界点落在 0.25–0.30 之间
+        let cutoff = archived
+            .iter()
+            .cloned()
+            .fold(f64::MIN, f64::max);
+        assert!(
+            (0.25..=0.30).contains(&cutoff),
+            "90 天归档临界点应在 0.25–0.30，实际 {cutoff}"
+        );
+    }
+
+    /// 方案 7 假设验证：不同 size 的球活多久
+    ///
+    /// size ≤ `archive_size_threshold`（0.2）时，`size_effective` 恒低于阈值，
+    /// 只要 idle > 90 天就归档。size 越大，需要越久才能衰减到 0.2 以下。
+    #[tokio::test]
+    async fn archive_time_to_live_scales_with_size() {
+        use dayu_domain::traits::MockClock;
+
+        let t0 = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+
+        // 测一个 size 在指定天数后是否会被归档
+        async fn archived_after(
+            t0: chrono::DateTime<chrono::Utc>,
+            size: f64,
+            days: i64,
+        ) -> bool {
+            let clock = Arc::new(MockClock::new());
+            clock.set(t0);
+            let core = DayuCore::new(Arc::new(Config::default()), test_backend())
+                .unwrap()
+                .with_clock(clock.clone());
+            let store = temp_store();
+            let mut b = sample_ball(1, size, vec![0.1; 512]);
+            b.ball_stability = 365.0;
+            b.last_watered = t0;
+            seed(&store, vec![b], vec![]).await;
+            clock.set(t0 + chrono::Duration::days(days));
+            core.archive_sweep(&store)
+                .await
+                .unwrap()
+                .archived
+                == 1
+        }
+
+        // size 0.1 < 阈值 0.2：90 天一到就归档
+        assert!(archived_after(t0, 0.1, 91).await, "size 0.1 应 91 天归档");
+        assert!(!archived_after(t0, 0.1, 89).await, "size 0.1 不该 89 天归档");
+
+        // size 0.6：0.6 × exp(-d/365) < 0.2 → d > 365 × ln(3) ≈ 401
+        assert!(!archived_after(t0, 0.6, 90).await, "size 0.6 不该 90 天归档");
+        assert!(archived_after(t0, 0.6, 410).await, "size 0.6 应 410 天归档");
     }
 
     #[tokio::test]
@@ -1780,7 +2291,12 @@ mod tests {
             .unwrap();
         assert_eq!(woken, 1, "只有归档球被翻转");
         assert_eq!(
-            store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             BallStatus::Active
         );
     }
@@ -1799,25 +2315,21 @@ mod tests {
         b.last_watered = chrono::Utc::now() - chrono::Duration::days(120);
         seed(&store, vec![b.clone()], vec![]).await;
 
-        let woken = core.wake_archived(&store, &[BallId(1)]).await.unwrap();
+        let woken = core
+            .wake_archived(&store, &[BallId(1)])
+            .await
+            .unwrap();
         assert_eq!(woken, 1);
 
-        let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let after = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(after.status, BallStatus::Active);
-        assert!(
-            (after.ball_stored_size - 7.5).abs() < 1e-9,
-            "唤醒不该动 size：{}",
-            after.ball_stored_size
-        );
-        assert!(
-            (after.ball_stability - 42.0).abs() < 1e-9,
-            "唤醒不该动 stability：{}",
-            after.ball_stability
-        );
-        assert!(
-            after.last_watered > b.last_watered,
-            "唤醒必须重置 last_watered"
-        );
+        assert!((after.ball_stored_size - 7.5).abs() < 1e-9, "唤醒不该动 size：{}", after.ball_stored_size);
+        assert!((after.ball_stability - 42.0).abs() < 1e-9, "唤醒不该动 stability：{}", after.ball_stability);
+        assert!(after.last_watered > b.last_watered, "唤醒必须重置 last_watered");
     }
 
     /// 唤醒要真正恢复可提取性，不能只翻状态位
@@ -1843,7 +2355,9 @@ mod tests {
             .size_effective(now, 30.0);
         assert!(eff_before < 0.01, "120 天没注水应几乎归零：{eff_before}");
 
-        core.wake_archived(&store, &[BallId(1)]).await.unwrap();
+        core.wake_archived(&store, &[BallId(1)])
+            .await
+            .unwrap();
 
         let eff_after = store
             .get_ball(BallId(1))
@@ -1851,10 +2365,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .size_effective(now, 30.0);
-        assert!(
-            eff_after > 7.99,
-            "唤醒后有效大小应恢复：{eff_before} → {eff_after}"
-        );
+        assert!(eff_after > 7.99, "唤醒后有效大小应恢复：{eff_before} → {eff_after}");
     }
 
     #[tokio::test]
@@ -1865,10 +2376,18 @@ mod tests {
         ball.status = BallStatus::Archived;
         seed(&store, vec![ball], vec![]).await;
 
-        let _ = core.recall(&store, &vec![0.1f32; 512], 1.0).await.unwrap();
+        let _ = core
+            .recall(&store, &vec![0.1f32; 512])
+            .await
+            .unwrap();
 
         assert_eq!(
-            store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             BallStatus::Active,
             "被检索命中的归档球应直接翻回 Active（无临时态）"
         );
@@ -1884,25 +2403,32 @@ mod tests {
         let store = temp_store();
 
         let a = core
-            .create_ball(&store, "第一件事", &basis_embedding(0), 1.0)
+            .create_ball(&store, "第一件事", &basis_embedding(0))
             .await
             .unwrap();
         let b = core
-            .create_ball(&store, "第二件事", &basis_embedding(1), 0.0)
+            .create_ball(&store, "第二件事", &basis_embedding(1))
             .await
             .unwrap();
         assert_ne!(a, b, "ID 必须递增分配");
 
-        let ball = store.get_ball(a).await.unwrap().unwrap();
+        let ball = store
+            .get_ball(a)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(ball.content_list.len(), 1);
         assert_eq!(ball.content_list[0].text, "第一件事");
-        // 条目 16：size = size_init_min + 显著性 × size_init_factor
-        assert_eq!(ball.ball_stored_size, 0.1 + 1.0 * 0.5);
+        // 条目 16：所有新球初始大小都等于 size_init_min
+        assert_eq!(ball.ball_stored_size, 0.1);
         assert_eq!(ball.status, BallStatus::Active);
 
-        // 显著性 0：只剩保底值，不会小于 size_init_min
-        let floor = store.get_ball(b).await.unwrap().unwrap();
-        assert_eq!(floor.ball_stored_size, 0.1);
+        let other = store
+            .get_ball(b)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(other.ball_stored_size, 0.1, "不同内容的新球初始一样大");
     }
 
     /// 条目 17：新球接图 —— 只连超阈值的前 Top-K，初始粗细 = 余弦 × factor
@@ -1922,24 +2448,27 @@ mod tests {
             v
         };
         let a = core
-            .create_ball(&store, "近一", &basis(0.8, 0.6, 0.0), 1.0)
+            .create_ball(&store, "近一", &basis(0.8, 0.6, 0.0))
             .await
             .unwrap();
         let b = core
-            .create_ball(&store, "近二", &basis(0.8, -0.6, 0.0), 1.0)
+            .create_ball(&store, "近二", &basis(0.8, -0.6, 0.0))
             .await
             .unwrap();
         let c = core
-            .create_ball(&store, "远", &basis(0.4, 0.0, 0.9165), 1.0)
+            .create_ball(&store, "远", &basis(0.4, 0.0, 0.9165))
             .await
             .unwrap();
 
         let new_id = core
-            .create_ball(&store, "新球", &basis(1.0, 0.0, 0.0), 1.0)
+            .create_ball(&store, "新球", &basis(1.0, 0.0, 0.0))
             .await
             .unwrap();
 
-        let pipes = store.list_pipes().await.unwrap();
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
         let mine: Vec<_> = pipes
             .iter()
             .filter(|p| p.a == new_id || p.b == new_id)
@@ -1971,19 +2500,27 @@ mod tests {
         // 外部系统把「会话 + 回合」编码进 TurnId，需能原样读回（TriviumDB 重启后也在）
         let source = TurnId(r#"{"session_id":"s1","turn_idx":7}"#.to_string());
         let id = core
-            .create_ball_with_source(&store, "用户说要去成都", &basis_embedding(0), 1.0, source.clone())
+            .create_ball_with_source(&store, "用户说要去成都", &basis_embedding(0), source.clone())
             .await
             .unwrap();
 
-        let ball = store.get_ball(id).await.unwrap().unwrap();
+        let ball = store
+            .get_ball(id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(ball.content_list[0].source, source, "来源回合必须随球落库");
 
         // create_ball 保持旧行为：来源为空串
         let plain = core
-            .create_ball(&store, "无关的一句话", &basis_embedding(1), 1.0)
+            .create_ball(&store, "无关的一句话", &basis_embedding(1))
             .await
             .unwrap();
-        let plain_ball = store.get_ball(plain).await.unwrap().unwrap();
+        let plain_ball = store
+            .get_ball(plain)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(plain_ball.content_list[0].source, TurnId(String::new()));
     }
 
@@ -2000,13 +2537,7 @@ mod tests {
             source: TurnId(sid.to_string()),
             chain_key: Some(sid.to_string()),
         };
-        let items = vec![
-            mk("s1-0", "s1"),
-            mk("s2-0", "s2"),
-            mk("s1-1", "s1"),
-            mk("s2-1", "s2"),
-            mk("s1-2", "s1"),
-        ];
+        let items = vec![mk("s1-0", "s1"), mk("s2-0", "s2"), mk("s1-1", "s1"), mk("s2-1", "s2"), mk("s1-2", "s1")];
 
         let ids = core
             .create_turn_balls_batch(&store, &items, Some(0.5))
@@ -2014,19 +2545,26 @@ mod tests {
             .unwrap();
         assert_eq!(ids.len(), 5);
 
-        let pipes = store.list_pipes().await.unwrap();
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
         // 只有同 session 的相邻回合连边：s1 两条、s2 一条；跨会话不得连
         assert_eq!(pipes.len(), 3, "实际管道：{pipes:?}");
         let has = |a: BallId, b: BallId| {
             let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-            pipes.iter().any(|p| p.a == lo && p.b == hi)
+            pipes
+                .iter()
+                .any(|p| p.a == lo && p.b == hi)
         };
         assert!(has(ids[0], ids[2]), "s1 的 0↔1 应连边");
         assert!(has(ids[2], ids[4]), "s1 的 1↔2 应连边");
         assert!(has(ids[1], ids[3]), "s2 的 0↔1 应连边");
         assert!(!has(ids[0], ids[1]), "不同会话不得连边");
         assert!(
-            pipes.iter().all(|p| (p.pipe_base_thickness - 0.5).abs() < 1e-9),
+            pipes
+                .iter()
+                .all(|p| (p.pipe_base_thickness - 0.5).abs() < 1e-9),
             "管道粗细应等于 link_weight"
         );
 
@@ -2035,7 +2573,13 @@ mod tests {
         core.create_turn_balls_batch(&store2, &items, None)
             .await
             .unwrap();
-        assert!(store2.list_pipes().await.unwrap().is_empty());
+        assert!(
+            store2
+                .list_pipes()
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -2043,13 +2587,20 @@ mod tests {
         let core = archive_test_core();
         let store = temp_store();
         let a = core
-            .create_ball(&store, "A", &basis_embedding(0), 1.0)
+            .create_ball(&store, "A", &basis_embedding(0))
             .await
             .unwrap();
 
-        assert!(core.link_balls(&store, a, a, 0.5).await.is_err(), "自连应报错");
         assert!(
-            core.link_balls(&store, a, BallId(999), 0.5).await.is_err(),
+            core.link_balls(&store, a, a, 0.5)
+                .await
+                .is_err(),
+            "自连应报错"
+        );
+        assert!(
+            core.link_balls(&store, a, BallId(999), 0.5)
+                .await
+                .is_err(),
             "球不存在应报错"
         );
     }
@@ -2058,12 +2609,28 @@ mod tests {
     async fn link_balls_creates_pipe_with_clamped_weight() {
         let core = archive_test_core();
         let store = temp_store();
-        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
-        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
+        let a = core
+            .create_ball(&store, "A", &basis_embedding(0))
+            .await
+            .unwrap();
+        let b = core
+            .create_ball(&store, "B", &basis_embedding(1))
+            .await
+            .unwrap();
 
-        let pid = core.link_balls(&store, b, a, 5.0).await.unwrap();
-        let sub = store.load_subgraph(&[a], 1).await.unwrap();
-        let pipe = sub.pipes.iter().find(|p| p.id == pid).expect("管道应存在");
+        let pid = core
+            .link_balls(&store, b, a, 5.0)
+            .await
+            .unwrap();
+        let sub = store
+            .load_subgraph(&[a], 1)
+            .await
+            .unwrap();
+        let pipe = sub
+            .pipes
+            .iter()
+            .find(|p| p.id == pid)
+            .expect("管道应存在");
         assert_eq!(pipe.pipe_base_thickness, 1.0, "粗细应夹到 pipe_thickness_ceiling");
         assert_eq!((pipe.a, pipe.b), (a, b), "端点应规范化成 (min, max)");
         assert_eq!(pipe.source, PipeSource::Manual);
@@ -2078,16 +2645,31 @@ mod tests {
     async fn link_balls_reuses_existing_pipe() {
         let core = archive_test_core();
         let store = temp_store();
-        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
-        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
+        let a = core
+            .create_ball(&store, "A", &basis_embedding(0))
+            .await
+            .unwrap();
+        let b = core
+            .create_ball(&store, "B", &basis_embedding(1))
+            .await
+            .unwrap();
 
-        let first = core.link_balls(&store, a, b, 0.3).await.unwrap();
+        let first = core
+            .link_balls(&store, a, b, 0.3)
+            .await
+            .unwrap();
 
         // 反向再建一条更粗的：必须复用同一个 PipeId，粗细取 max
-        let second = core.link_balls(&store, b, a, 0.5).await.unwrap();
+        let second = core
+            .link_balls(&store, b, a, 0.5)
+            .await
+            .unwrap();
         assert_eq!(first, second, "同一对球必须复用同一个 PipeId");
 
-        let pipes = store.list_pipes().await.unwrap();
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
         assert_eq!(pipes.len(), 1, "库里只能有一条边，实际 {} 条", pipes.len());
         assert!(
             (pipes[0].pipe_base_thickness - 0.5).abs() < 1e-9,
@@ -2096,9 +2678,15 @@ mod tests {
         );
 
         // 再建一条更细的：不能把已有的粗边降回去
-        let third = core.link_balls(&store, a, b, 0.1).await.unwrap();
+        let third = core
+            .link_balls(&store, a, b, 0.1)
+            .await
+            .unwrap();
         assert_eq!(third, first);
-        let pipes = store.list_pipes().await.unwrap();
+        let pipes = store
+            .list_pipes()
+            .await
+            .unwrap();
         assert_eq!(pipes.len(), 1);
         assert!(
             (pipes[0].pipe_base_thickness - 0.5).abs() < 1e-9,
@@ -2113,11 +2701,15 @@ mod tests {
         let store = temp_store();
         let qa = vec![0.1f32; 512];
         let qb = vec![0.2f32; 512];
-        core.create_ball(&store, "关于 A", &qa, 3.0).await.unwrap();
-        core.create_ball(&store, "关于 B", &qb, 3.0).await.unwrap();
+        core.create_ball(&store, "关于 A", &qa)
+            .await
+            .unwrap();
+        core.create_ball(&store, "关于 B", &qb)
+            .await
+            .unwrap();
 
         let blocks = core
-            .recall_multi(&store, &[&qa, &qb], 1.0)
+            .recall_multi(&store, &[&qa, &qb])
             .await
             .unwrap();
         assert!(!blocks.is_empty(), "多源回忆应返回注入块");
@@ -2127,18 +2719,37 @@ mod tests {
     async fn stats_counts_active_and_archived() {
         let core = archive_test_core();
         let store = temp_store();
-        let a = core.create_ball(&store, "A", &basis_embedding(0), 1.0).await.unwrap();
-        let b = core.create_ball(&store, "B", &basis_embedding(1), 1.0).await.unwrap();
-        core.set_ball_status(&store, b, BallStatus::Archived).await.unwrap();
+        let a = core
+            .create_ball(&store, "A", &basis_embedding(0))
+            .await
+            .unwrap();
+        let b = core
+            .create_ball(&store, "B", &basis_embedding(1))
+            .await
+            .unwrap();
+        core.set_ball_status(&store, b, BallStatus::Archived)
+            .await
+            .unwrap();
 
-        let stats = core.stats(&store).await.unwrap();
+        let stats = core
+            .stats(&store)
+            .await
+            .unwrap();
         assert_eq!(stats.active_balls, 1);
         assert_eq!(stats.archived_balls, 1);
 
         assert_eq!(
-            core.list_balls(&store, Some(BallStatus::Active)).await.unwrap().len(),
+            core.list_balls(&store, Some(BallStatus::Active))
+                .await
+                .unwrap()
+                .len(),
             1
         );
-        assert!(core.get_ball(&store, a).await.unwrap().is_some());
+        assert!(
+            core.get_ball(&store, a)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }

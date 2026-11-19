@@ -1,0 +1,240 @@
+{"ts":"2026-11-14 14:00:00","level":"error","pid":12345,"conn":1000,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.0.0","server":"api.example.com"}
+{"ts":"2026-11-14 14:00:01","level":"crit","pid":12345,"conn":1001,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.1.7","server":"api.example.com"}
+{"ts":"2026-11-14 14:01:02","level":"crit","pid":12345,"conn":1002,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.2.14","server":"api.example.com"}
+{"ts":"2026-11-14 14:01:03","level":"crit","pid":12345,"conn":1003,"msg":"no live upstreams while connecting to upstream","client":"10.0.3.21","server":"api.example.com"}
+{"ts":"2026-11-14 14:02:04","level":"crit","pid":12345,"conn":1004,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.4.28","server":"api.example.com"}
+{"ts":"2026-11-14 14:02:05","level":"warn","pid":12345,"conn":1005,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.5.35","server":"api.example.com"}
+{"ts":"2026-11-14 14:03:06","level":"crit","pid":12345,"conn":1006,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.6.42","server":"api.example.com"}
+{"ts":"2026-11-14 14:03:07","level":"error","pid":12345,"conn":1007,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.7.49","server":"api.example.com"}
+{"ts":"2026-11-14 14:04:08","level":"crit","pid":12345,"conn":1008,"msg":"no live upstreams while connecting to upstream","client":"10.0.8.56","server":"api.example.com"}
+{"ts":"2026-11-14 14:04:09","level":"crit","pid":12345,"conn":1009,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.9.63","server":"api.example.com"}
+{"ts":"2026-11-14 14:05:10","level":"warn","pid":12345,"conn":1010,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.10.70","server":"api.example.com"}
+{"ts":"2026-11-14 14:05:11","level":"crit","pid":12345,"conn":1011,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.11.77","server":"api.example.com"}
+{"ts":"2026-11-14 14:06:12","level":"crit","pid":12345,"conn":1012,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.12.84","server":"api.example.com"}
+{"ts":"2026-11-14 14:06:13","level":"crit","pid":12345,"conn":1013,"msg":"no live upstreams while connecting to upstream","client":"10.0.13.91","server":"api.example.com"}
+{"ts":"2026-11-14 14:07:14","level":"error","pid":12345,"conn":1014,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.14.98","server":"api.example.com"}
+{"ts":"2026-11-14 14:07:15","level":"warn","pid":12345,"conn":1015,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.15.105","server":"api.example.com"}
+{"ts":"2026-11-14 14:08:16","level":"crit","pid":12345,"conn":1016,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.16.112","server":"api.example.com"}
+{"ts":"2026-11-14 14:08:17","level":"crit","pid":12345,"conn":1017,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.17.119","server":"api.example.com"}
+{"ts":"2026-11-14 14:09:18","level":"crit","pid":12345,"conn":1018,"msg":"no live upstreams while connecting to upstream","client":"10.0.18.126","server":"api.example.com"}
+{"ts":"2026-11-14 14:09:19","level":"crit","pid":12345,"conn":1019,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.19.133","server":"api.example.com"}
+{"ts":"2026-11-14 14:10:20","level":"warn","pid":12345,"conn":1020,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.20.140","server":"api.example.com"}
+{"ts":"2026-11-14 14:10:21","level":"error","pid":12345,"conn":1021,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.21.147","server":"api.example.com"}
+{"ts":"2026-11-14 14:11:22","level":"crit","pid":12345,"conn":1022,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.22.154","server":"api.example.com"}
+{"ts":"2026-11-14 14:11:23","level":"crit","pid":12345,"conn":1023,"msg":"no live upstreams while connecting to upstream","client":"10.0.23.161","server":"api.example.com"}
+{"ts":"2026-11-14 14:12:24","level":"crit","pid":12345,"conn":1024,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.24.168","server":"api.example.com"}
+{"ts":"2026-11-14 14:12:25","level":"warn","pid":12345,"conn":1025,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.25.175","server":"api.example.com"}
+{"ts":"2026-11-14 14:13:26","level":"crit","pid":12345,"conn":1026,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.26.182","server":"api.example.com"}
+{"ts":"2026-11-14 14:13:27","level":"crit","pid":12345,"conn":1027,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.27.189","server":"api.example.com"}
+{"ts":"2026-11-14 14:14:28","level":"error","pid":12345,"conn":1028,"msg":"no live upstreams while connecting to upstream","client":"10.0.28.196","server":"api.example.com"}
+{"ts":"2026-11-14 14:14:29","level":"crit","pid":12345,"conn":1029,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.29.203","server":"api.example.com"}
+{"ts":"2026-11-14 14:15:30","level":"warn","pid":12345,"conn":1030,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.30.210","server":"api.example.com"}
+{"ts":"2026-11-14 14:15:31","level":"crit","pid":12345,"conn":1031,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.31.217","server":"api.example.com"}
+{"ts":"2026-11-14 14:16:32","level":"crit","pid":12345,"conn":1032,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.32.224","server":"api.example.com"}
+{"ts":"2026-11-14 14:16:33","level":"crit","pid":12345,"conn":1033,"msg":"no live upstreams while connecting to upstream","client":"10.0.33.231","server":"api.example.com"}
+{"ts":"2026-11-14 14:17:34","level":"crit","pid":12345,"conn":1034,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.34.238","server":"api.example.com"}
+{"ts":"2026-11-14 14:17:35","level":"error","pid":12345,"conn":1035,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.35.245","server":"api.example.com"}
+{"ts":"2026-11-14 14:18:36","level":"crit","pid":12345,"conn":1036,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.36.252","server":"api.example.com"}
+{"ts":"2026-11-14 14:18:37","level":"crit","pid":12345,"conn":1037,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.37.3","server":"api.example.com"}
+{"ts":"2026-11-14 14:19:38","level":"crit","pid":12345,"conn":1038,"msg":"no live upstreams while connecting to upstream","client":"10.0.38.10","server":"api.example.com"}
+{"ts":"2026-11-14 14:19:39","level":"crit","pid":12345,"conn":1039,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.39.17","server":"api.example.com"}
+{"ts":"2026-11-14 14:20:40","level":"warn","pid":12345,"conn":1040,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.40.24","server":"api.example.com"}
+{"ts":"2026-11-14 14:20:41","level":"crit","pid":12345,"conn":1041,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.41.31","server":"api.example.com"}
+{"ts":"2026-11-14 14:21:42","level":"error","pid":12345,"conn":1042,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.42.38","server":"api.example.com"}
+{"ts":"2026-11-14 14:21:43","level":"crit","pid":12345,"conn":1043,"msg":"no live upstreams while connecting to upstream","client":"10.0.43.45","server":"api.example.com"}
+{"ts":"2026-11-14 14:22:44","level":"crit","pid":12345,"conn":1044,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.44.52","server":"api.example.com"}
+{"ts":"2026-11-14 14:22:45","level":"warn","pid":12345,"conn":1045,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.45.59","server":"api.example.com"}
+{"ts":"2026-11-14 14:23:46","level":"crit","pid":12345,"conn":1046,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.46.66","server":"api.example.com"}
+{"ts":"2026-11-14 14:23:47","level":"crit","pid":12345,"conn":1047,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.47.73","server":"api.example.com"}
+{"ts":"2026-11-14 14:24:48","level":"crit","pid":12345,"conn":1048,"msg":"no live upstreams while connecting to upstream","client":"10.0.48.80","server":"api.example.com"}
+{"ts":"2026-11-14 14:24:49","level":"error","pid":12345,"conn":1049,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.49.87","server":"api.example.com"}
+{"ts":"2026-11-14 14:25:50","level":"warn","pid":12345,"conn":1050,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.50.94","server":"api.example.com"}
+{"ts":"2026-11-14 14:25:51","level":"crit","pid":12345,"conn":1051,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.51.101","server":"api.example.com"}
+{"ts":"2026-11-14 14:26:52","level":"crit","pid":12345,"conn":1052,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.52.108","server":"api.example.com"}
+{"ts":"2026-11-14 14:26:53","level":"crit","pid":12345,"conn":1053,"msg":"no live upstreams while connecting to upstream","client":"10.0.53.115","server":"api.example.com"}
+{"ts":"2026-11-14 14:27:54","level":"crit","pid":12345,"conn":1054,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.54.122","server":"api.example.com"}
+{"ts":"2026-11-14 14:27:55","level":"warn","pid":12345,"conn":1055,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.55.129","server":"api.example.com"}
+{"ts":"2026-11-14 14:28:56","level":"error","pid":12345,"conn":1056,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.56.136","server":"api.example.com"}
+{"ts":"2026-11-14 14:28:57","level":"crit","pid":12345,"conn":1057,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.57.143","server":"api.example.com"}
+{"ts":"2026-11-14 14:29:58","level":"crit","pid":12345,"conn":1058,"msg":"no live upstreams while connecting to upstream","client":"10.0.58.150","server":"api.example.com"}
+{"ts":"2026-11-14 14:29:59","level":"crit","pid":12345,"conn":1059,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.59.157","server":"api.example.com"}
+{"ts":"2026-11-14 14:30:00","level":"warn","pid":12345,"conn":1060,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.60.164","server":"api.example.com"}
+{"ts":"2026-11-14 14:30:01","level":"crit","pid":12345,"conn":1061,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.61.171","server":"api.example.com"}
+{"ts":"2026-11-14 14:31:02","level":"crit","pid":12345,"conn":1062,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.62.178","server":"api.example.com"}
+{"ts":"2026-11-14 14:31:03","level":"error","pid":12345,"conn":1063,"msg":"no live upstreams while connecting to upstream","client":"10.0.63.185","server":"api.example.com"}
+{"ts":"2026-11-14 14:32:04","level":"crit","pid":12345,"conn":1064,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.64.192","server":"api.example.com"}
+{"ts":"2026-11-14 14:32:05","level":"warn","pid":12345,"conn":1065,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.65.199","server":"api.example.com"}
+{"ts":"2026-11-14 14:33:06","level":"crit","pid":12345,"conn":1066,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.66.206","server":"api.example.com"}
+{"ts":"2026-11-14 14:33:07","level":"crit","pid":12345,"conn":1067,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.67.213","server":"api.example.com"}
+{"ts":"2026-11-14 14:34:08","level":"crit","pid":12345,"conn":1068,"msg":"no live upstreams while connecting to upstream","client":"10.0.68.220","server":"api.example.com"}
+{"ts":"2026-11-14 14:34:09","level":"crit","pid":12345,"conn":1069,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.69.227","server":"api.example.com"}
+{"ts":"2026-11-14 14:35:10","level":"error","pid":12345,"conn":1070,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.70.234","server":"api.example.com"}
+{"ts":"2026-11-14 14:35:11","level":"crit","pid":12345,"conn":1071,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.71.241","server":"api.example.com"}
+{"ts":"2026-11-14 14:36:12","level":"crit","pid":12345,"conn":1072,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.72.248","server":"api.example.com"}
+{"ts":"2026-11-14 14:36:13","level":"crit","pid":12345,"conn":1073,"msg":"no live upstreams while connecting to upstream","client":"10.0.73.255","server":"api.example.com"}
+{"ts":"2026-11-14 14:37:14","level":"crit","pid":12345,"conn":1074,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.74.6","server":"api.example.com"}
+{"ts":"2026-11-14 14:37:15","level":"warn","pid":12345,"conn":1075,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.75.13","server":"api.example.com"}
+{"ts":"2026-11-14 14:38:16","level":"crit","pid":12345,"conn":1076,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.76.20","server":"api.example.com"}
+{"ts":"2026-11-14 14:38:17","level":"error","pid":12345,"conn":1077,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.77.27","server":"api.example.com"}
+{"ts":"2026-11-14 14:39:18","level":"crit","pid":12345,"conn":1078,"msg":"no live upstreams while connecting to upstream","client":"10.0.78.34","server":"api.example.com"}
+{"ts":"2026-11-14 14:39:19","level":"crit","pid":12345,"conn":1079,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.79.41","server":"api.example.com"}
+{"ts":"2026-11-14 14:40:20","level":"warn","pid":12345,"conn":1080,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.80.48","server":"api.example.com"}
+{"ts":"2026-11-14 14:40:21","level":"crit","pid":12345,"conn":1081,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.81.55","server":"api.example.com"}
+{"ts":"2026-11-14 14:41:22","level":"crit","pid":12345,"conn":1082,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.82.62","server":"api.example.com"}
+{"ts":"2026-11-14 14:41:23","level":"crit","pid":12345,"conn":1083,"msg":"no live upstreams while connecting to upstream","client":"10.0.83.69","server":"api.example.com"}
+{"ts":"2026-11-14 14:42:24","level":"error","pid":12345,"conn":1084,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.84.76","server":"api.example.com"}
+{"ts":"2026-11-14 14:42:25","level":"warn","pid":12345,"conn":1085,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.85.83","server":"api.example.com"}
+{"ts":"2026-11-14 14:43:26","level":"crit","pid":12345,"conn":1086,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.86.90","server":"api.example.com"}
+{"ts":"2026-11-14 14:43:27","level":"crit","pid":12345,"conn":1087,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.87.97","server":"api.example.com"}
+{"ts":"2026-11-14 14:44:28","level":"crit","pid":12345,"conn":1088,"msg":"no live upstreams while connecting to upstream","client":"10.0.88.104","server":"api.example.com"}
+{"ts":"2026-11-14 14:44:29","level":"crit","pid":12345,"conn":1089,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.89.111","server":"api.example.com"}
+{"ts":"2026-11-14 14:45:30","level":"warn","pid":12345,"conn":1090,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.90.118","server":"api.example.com"}
+{"ts":"2026-11-14 14:45:31","level":"error","pid":12345,"conn":1091,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.91.125","server":"api.example.com"}
+{"ts":"2026-11-14 14:46:32","level":"crit","pid":12345,"conn":1092,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.92.132","server":"api.example.com"}
+{"ts":"2026-11-14 14:46:33","level":"crit","pid":12345,"conn":1093,"msg":"no live upstreams while connecting to upstream","client":"10.0.93.139","server":"api.example.com"}
+{"ts":"2026-11-14 14:47:34","level":"crit","pid":12345,"conn":1094,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.94.146","server":"api.example.com"}
+{"ts":"2026-11-14 14:47:35","level":"warn","pid":12345,"conn":1095,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.95.153","server":"api.example.com"}
+{"ts":"2026-11-14 14:48:36","level":"crit","pid":12345,"conn":1096,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.96.160","server":"api.example.com"}
+{"ts":"2026-11-14 14:48:37","level":"crit","pid":12345,"conn":1097,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.97.167","server":"api.example.com"}
+{"ts":"2026-11-14 14:49:38","level":"error","pid":12345,"conn":1098,"msg":"no live upstreams while connecting to upstream","client":"10.0.98.174","server":"api.example.com"}
+{"ts":"2026-11-14 14:49:39","level":"crit","pid":12345,"conn":1099,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.99.181","server":"api.example.com"}
+{"ts":"2026-11-14 14:50:40","level":"warn","pid":12345,"conn":1100,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.100.188","server":"api.example.com"}
+{"ts":"2026-11-14 14:50:41","level":"crit","pid":12345,"conn":1101,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.101.195","server":"api.example.com"}
+{"ts":"2026-11-14 14:51:42","level":"crit","pid":12345,"conn":1102,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.102.202","server":"api.example.com"}
+{"ts":"2026-11-14 14:51:43","level":"crit","pid":12345,"conn":1103,"msg":"no live upstreams while connecting to upstream","client":"10.0.103.209","server":"api.example.com"}
+{"ts":"2026-11-14 14:52:44","level":"crit","pid":12345,"conn":1104,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.104.216","server":"api.example.com"}
+{"ts":"2026-11-14 14:52:45","level":"error","pid":12345,"conn":1105,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.105.223","server":"api.example.com"}
+{"ts":"2026-11-14 14:53:46","level":"crit","pid":12345,"conn":1106,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.106.230","server":"api.example.com"}
+{"ts":"2026-11-14 14:53:47","level":"crit","pid":12345,"conn":1107,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.107.237","server":"api.example.com"}
+{"ts":"2026-11-14 14:54:48","level":"crit","pid":12345,"conn":1108,"msg":"no live upstreams while connecting to upstream","client":"10.0.108.244","server":"api.example.com"}
+{"ts":"2026-11-14 14:54:49","level":"crit","pid":12345,"conn":1109,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.109.251","server":"api.example.com"}
+{"ts":"2026-11-14 14:55:50","level":"warn","pid":12345,"conn":1110,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.110.2","server":"api.example.com"}
+{"ts":"2026-11-14 14:55:51","level":"crit","pid":12345,"conn":1111,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.111.9","server":"api.example.com"}
+{"ts":"2026-11-14 14:56:52","level":"error","pid":12345,"conn":1112,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.112.16","server":"api.example.com"}
+{"ts":"2026-11-14 14:56:53","level":"crit","pid":12345,"conn":1113,"msg":"no live upstreams while connecting to upstream","client":"10.0.113.23","server":"api.example.com"}
+{"ts":"2026-11-14 14:57:54","level":"crit","pid":12345,"conn":1114,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.114.30","server":"api.example.com"}
+{"ts":"2026-11-14 14:57:55","level":"warn","pid":12345,"conn":1115,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.115.37","server":"api.example.com"}
+{"ts":"2026-11-14 14:58:56","level":"crit","pid":12345,"conn":1116,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.116.44","server":"api.example.com"}
+{"ts":"2026-11-14 14:58:57","level":"crit","pid":12345,"conn":1117,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.117.51","server":"api.example.com"}
+{"ts":"2026-11-14 14:59:58","level":"crit","pid":12345,"conn":1118,"msg":"no live upstreams while connecting to upstream","client":"10.0.118.58","server":"api.example.com"}
+{"ts":"2026-11-14 14:59:59","level":"error","pid":12345,"conn":1119,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.119.65","server":"api.example.com"}
+{"ts":"2026-11-14 15:00:00","level":"warn","pid":12345,"conn":1120,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.120.72","server":"api.example.com"}
+{"ts":"2026-11-14 15:00:01","level":"crit","pid":12345,"conn":1121,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.121.79","server":"api.example.com"}
+{"ts":"2026-11-14 15:01:02","level":"crit","pid":12345,"conn":1122,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.122.86","server":"api.example.com"}
+{"ts":"2026-11-14 15:01:03","level":"crit","pid":12345,"conn":1123,"msg":"no live upstreams while connecting to upstream","client":"10.0.123.93","server":"api.example.com"}
+{"ts":"2026-11-14 15:02:04","level":"crit","pid":12345,"conn":1124,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.124.100","server":"api.example.com"}
+{"ts":"2026-11-14 15:02:05","level":"warn","pid":12345,"conn":1125,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.125.107","server":"api.example.com"}
+{"ts":"2026-11-14 15:03:06","level":"error","pid":12345,"conn":1126,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.126.114","server":"api.example.com"}
+{"ts":"2026-11-14 15:03:07","level":"crit","pid":12345,"conn":1127,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.127.121","server":"api.example.com"}
+{"ts":"2026-11-14 15:04:08","level":"crit","pid":12345,"conn":1128,"msg":"no live upstreams while connecting to upstream","client":"10.0.128.128","server":"api.example.com"}
+{"ts":"2026-11-14 15:04:09","level":"crit","pid":12345,"conn":1129,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.129.135","server":"api.example.com"}
+{"ts":"2026-11-14 15:05:10","level":"warn","pid":12345,"conn":1130,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.130.142","server":"api.example.com"}
+{"ts":"2026-11-14 15:05:11","level":"crit","pid":12345,"conn":1131,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.131.149","server":"api.example.com"}
+{"ts":"2026-11-14 15:06:12","level":"crit","pid":12345,"conn":1132,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.132.156","server":"api.example.com"}
+{"ts":"2026-11-14 15:06:13","level":"error","pid":12345,"conn":1133,"msg":"no live upstreams while connecting to upstream","client":"10.0.133.163","server":"api.example.com"}
+{"ts":"2026-11-14 15:07:14","level":"crit","pid":12345,"conn":1134,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.134.170","server":"api.example.com"}
+{"ts":"2026-11-14 15:07:15","level":"warn","pid":12345,"conn":1135,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.135.177","server":"api.example.com"}
+{"ts":"2026-11-14 15:08:16","level":"crit","pid":12345,"conn":1136,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.136.184","server":"api.example.com"}
+{"ts":"2026-11-14 15:08:17","level":"crit","pid":12345,"conn":1137,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.137.191","server":"api.example.com"}
+{"ts":"2026-11-14 15:09:18","level":"crit","pid":12345,"conn":1138,"msg":"no live upstreams while connecting to upstream","client":"10.0.138.198","server":"api.example.com"}
+{"ts":"2026-11-14 15:09:19","level":"crit","pid":12345,"conn":1139,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.139.205","server":"api.example.com"}
+{"ts":"2026-11-14 15:10:20","level":"error","pid":12345,"conn":1140,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.140.212","server":"api.example.com"}
+{"ts":"2026-11-14 15:10:21","level":"crit","pid":12345,"conn":1141,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.141.219","server":"api.example.com"}
+{"ts":"2026-11-14 15:11:22","level":"crit","pid":12345,"conn":1142,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.142.226","server":"api.example.com"}
+{"ts":"2026-11-14 15:11:23","level":"crit","pid":12345,"conn":1143,"msg":"no live upstreams while connecting to upstream","client":"10.0.143.233","server":"api.example.com"}
+{"ts":"2026-11-14 15:12:24","level":"crit","pid":12345,"conn":1144,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.144.240","server":"api.example.com"}
+{"ts":"2026-11-14 15:12:25","level":"warn","pid":12345,"conn":1145,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.145.247","server":"api.example.com"}
+{"ts":"2026-11-14 15:13:26","level":"crit","pid":12345,"conn":1146,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.146.254","server":"api.example.com"}
+{"ts":"2026-11-14 15:13:27","level":"error","pid":12345,"conn":1147,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.147.5","server":"api.example.com"}
+{"ts":"2026-11-14 15:14:28","level":"crit","pid":12345,"conn":1148,"msg":"no live upstreams while connecting to upstream","client":"10.0.148.12","server":"api.example.com"}
+{"ts":"2026-11-14 15:14:29","level":"crit","pid":12345,"conn":1149,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.149.19","server":"api.example.com"}
+{"ts":"2026-11-14 15:15:30","level":"warn","pid":12345,"conn":1150,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.150.26","server":"api.example.com"}
+{"ts":"2026-11-14 15:15:31","level":"crit","pid":12345,"conn":1151,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.151.33","server":"api.example.com"}
+{"ts":"2026-11-14 15:16:32","level":"crit","pid":12345,"conn":1152,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.152.40","server":"api.example.com"}
+{"ts":"2026-11-14 15:16:33","level":"crit","pid":12345,"conn":1153,"msg":"no live upstreams while connecting to upstream","client":"10.0.153.47","server":"api.example.com"}
+{"ts":"2026-11-14 15:17:34","level":"error","pid":12345,"conn":1154,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.154.54","server":"api.example.com"}
+{"ts":"2026-11-14 15:17:35","level":"warn","pid":12345,"conn":1155,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.155.61","server":"api.example.com"}
+{"ts":"2026-11-14 15:18:36","level":"crit","pid":12345,"conn":1156,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.156.68","server":"api.example.com"}
+{"ts":"2026-11-14 15:18:37","level":"crit","pid":12345,"conn":1157,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.157.75","server":"api.example.com"}
+{"ts":"2026-11-14 15:19:38","level":"crit","pid":12345,"conn":1158,"msg":"no live upstreams while connecting to upstream","client":"10.0.158.82","server":"api.example.com"}
+{"ts":"2026-11-14 15:19:39","level":"crit","pid":12345,"conn":1159,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.159.89","server":"api.example.com"}
+{"ts":"2026-11-14 15:20:40","level":"warn","pid":12345,"conn":1160,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.160.96","server":"api.example.com"}
+{"ts":"2026-11-14 15:20:41","level":"error","pid":12345,"conn":1161,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.161.103","server":"api.example.com"}
+{"ts":"2026-11-14 15:21:42","level":"crit","pid":12345,"conn":1162,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.162.110","server":"api.example.com"}
+{"ts":"2026-11-14 15:21:43","level":"crit","pid":12345,"conn":1163,"msg":"no live upstreams while connecting to upstream","client":"10.0.163.117","server":"api.example.com"}
+{"ts":"2026-11-14 15:22:44","level":"crit","pid":12345,"conn":1164,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.164.124","server":"api.example.com"}
+{"ts":"2026-11-14 15:22:45","level":"warn","pid":12345,"conn":1165,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.165.131","server":"api.example.com"}
+{"ts":"2026-11-14 15:23:46","level":"crit","pid":12345,"conn":1166,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.166.138","server":"api.example.com"}
+{"ts":"2026-11-14 15:23:47","level":"crit","pid":12345,"conn":1167,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.167.145","server":"api.example.com"}
+{"ts":"2026-11-14 15:24:48","level":"error","pid":12345,"conn":1168,"msg":"no live upstreams while connecting to upstream","client":"10.0.168.152","server":"api.example.com"}
+{"ts":"2026-11-14 15:24:49","level":"crit","pid":12345,"conn":1169,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.169.159","server":"api.example.com"}
+{"ts":"2026-11-14 15:25:50","level":"warn","pid":12345,"conn":1170,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.170.166","server":"api.example.com"}
+{"ts":"2026-11-14 15:25:51","level":"crit","pid":12345,"conn":1171,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.171.173","server":"api.example.com"}
+{"ts":"2026-11-14 15:26:52","level":"crit","pid":12345,"conn":1172,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.172.180","server":"api.example.com"}
+{"ts":"2026-11-14 15:26:53","level":"crit","pid":12345,"conn":1173,"msg":"no live upstreams while connecting to upstream","client":"10.0.173.187","server":"api.example.com"}
+{"ts":"2026-11-14 15:27:54","level":"crit","pid":12345,"conn":1174,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.174.194","server":"api.example.com"}
+{"ts":"2026-11-14 15:27:55","level":"error","pid":12345,"conn":1175,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.175.201","server":"api.example.com"}
+{"ts":"2026-11-14 15:28:56","level":"crit","pid":12345,"conn":1176,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.176.208","server":"api.example.com"}
+{"ts":"2026-11-14 15:28:57","level":"crit","pid":12345,"conn":1177,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.177.215","server":"api.example.com"}
+{"ts":"2026-11-14 15:29:58","level":"crit","pid":12345,"conn":1178,"msg":"no live upstreams while connecting to upstream","client":"10.0.178.222","server":"api.example.com"}
+{"ts":"2026-11-14 15:29:59","level":"crit","pid":12345,"conn":1179,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.179.229","server":"api.example.com"}
+{"ts":"2026-11-14 15:30:00","level":"warn","pid":12345,"conn":1180,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.180.236","server":"api.example.com"}
+{"ts":"2026-11-14 15:30:01","level":"crit","pid":12345,"conn":1181,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.181.243","server":"api.example.com"}
+{"ts":"2026-11-14 15:31:02","level":"error","pid":12345,"conn":1182,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.182.250","server":"api.example.com"}
+{"ts":"2026-11-14 15:31:03","level":"crit","pid":12345,"conn":1183,"msg":"no live upstreams while connecting to upstream","client":"10.0.183.1","server":"api.example.com"}
+{"ts":"2026-11-14 15:32:04","level":"crit","pid":12345,"conn":1184,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.184.8","server":"api.example.com"}
+{"ts":"2026-11-14 15:32:05","level":"warn","pid":12345,"conn":1185,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.185.15","server":"api.example.com"}
+{"ts":"2026-11-14 15:33:06","level":"crit","pid":12345,"conn":1186,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.186.22","server":"api.example.com"}
+{"ts":"2026-11-14 15:33:07","level":"crit","pid":12345,"conn":1187,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.187.29","server":"api.example.com"}
+{"ts":"2026-11-14 15:34:08","level":"crit","pid":12345,"conn":1188,"msg":"no live upstreams while connecting to upstream","client":"10.0.188.36","server":"api.example.com"}
+{"ts":"2026-11-14 15:34:09","level":"error","pid":12345,"conn":1189,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.189.43","server":"api.example.com"}
+{"ts":"2026-11-14 15:35:10","level":"warn","pid":12345,"conn":1190,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.190.50","server":"api.example.com"}
+{"ts":"2026-11-14 15:35:11","level":"crit","pid":12345,"conn":1191,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.191.57","server":"api.example.com"}
+{"ts":"2026-11-14 15:36:12","level":"crit","pid":12345,"conn":1192,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.192.64","server":"api.example.com"}
+{"ts":"2026-11-14 15:36:13","level":"crit","pid":12345,"conn":1193,"msg":"no live upstreams while connecting to upstream","client":"10.0.193.71","server":"api.example.com"}
+{"ts":"2026-11-14 15:37:14","level":"crit","pid":12345,"conn":1194,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.194.78","server":"api.example.com"}
+{"ts":"2026-11-14 15:37:15","level":"warn","pid":12345,"conn":1195,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.195.85","server":"api.example.com"}
+{"ts":"2026-11-14 15:38:16","level":"error","pid":12345,"conn":1196,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.196.92","server":"api.example.com"}
+{"ts":"2026-11-14 15:38:17","level":"crit","pid":12345,"conn":1197,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.197.99","server":"api.example.com"}
+{"ts":"2026-11-14 15:39:18","level":"crit","pid":12345,"conn":1198,"msg":"no live upstreams while connecting to upstream","client":"10.0.198.106","server":"api.example.com"}
+{"ts":"2026-11-14 15:39:19","level":"crit","pid":12345,"conn":1199,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.199.113","server":"api.example.com"}
+{"ts":"2026-11-14 15:40:20","level":"warn","pid":12345,"conn":1200,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.200.120","server":"api.example.com"}
+{"ts":"2026-11-14 15:40:21","level":"crit","pid":12345,"conn":1201,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.201.127","server":"api.example.com"}
+{"ts":"2026-11-14 15:41:22","level":"crit","pid":12345,"conn":1202,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.202.134","server":"api.example.com"}
+{"ts":"2026-11-14 15:41:23","level":"error","pid":12345,"conn":1203,"msg":"no live upstreams while connecting to upstream","client":"10.0.203.141","server":"api.example.com"}
+{"ts":"2026-11-14 15:42:24","level":"crit","pid":12345,"conn":1204,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.204.148","server":"api.example.com"}
+{"ts":"2026-11-14 15:42:25","level":"warn","pid":12345,"conn":1205,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.205.155","server":"api.example.com"}
+{"ts":"2026-11-14 15:43:26","level":"crit","pid":12345,"conn":1206,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.206.162","server":"api.example.com"}
+{"ts":"2026-11-14 15:43:27","level":"crit","pid":12345,"conn":1207,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.207.169","server":"api.example.com"}
+{"ts":"2026-11-14 15:44:28","level":"crit","pid":12345,"conn":1208,"msg":"no live upstreams while connecting to upstream","client":"10.0.208.176","server":"api.example.com"}
+{"ts":"2026-11-14 15:44:29","level":"crit","pid":12345,"conn":1209,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.209.183","server":"api.example.com"}
+{"ts":"2026-11-14 15:45:30","level":"error","pid":12345,"conn":1210,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.210.190","server":"api.example.com"}
+{"ts":"2026-11-14 15:45:31","level":"crit","pid":12345,"conn":1211,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.211.197","server":"api.example.com"}
+{"ts":"2026-11-14 15:46:32","level":"crit","pid":12345,"conn":1212,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.212.204","server":"api.example.com"}
+{"ts":"2026-11-14 15:46:33","level":"crit","pid":12345,"conn":1213,"msg":"no live upstreams while connecting to upstream","client":"10.0.213.211","server":"api.example.com"}
+{"ts":"2026-11-14 15:47:34","level":"crit","pid":12345,"conn":1214,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.214.218","server":"api.example.com"}
+{"ts":"2026-11-14 15:47:35","level":"warn","pid":12345,"conn":1215,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.215.225","server":"api.example.com"}
+{"ts":"2026-11-14 15:48:36","level":"crit","pid":12345,"conn":1216,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.216.232","server":"api.example.com"}
+{"ts":"2026-11-14 15:48:37","level":"error","pid":12345,"conn":1217,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.217.239","server":"api.example.com"}
+{"ts":"2026-11-14 15:49:38","level":"crit","pid":12345,"conn":1218,"msg":"no live upstreams while connecting to upstream","client":"10.0.218.246","server":"api.example.com"}
+{"ts":"2026-11-14 15:49:39","level":"crit","pid":12345,"conn":1219,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.219.253","server":"api.example.com"}
+{"ts":"2026-11-14 15:50:40","level":"warn","pid":12345,"conn":1220,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.220.4","server":"api.example.com"}
+{"ts":"2026-11-14 15:50:41","level":"crit","pid":12345,"conn":1221,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.221.11","server":"api.example.com"}
+{"ts":"2026-11-14 15:51:42","level":"crit","pid":12345,"conn":1222,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.222.18","server":"api.example.com"}
+{"ts":"2026-11-14 15:51:43","level":"crit","pid":12345,"conn":1223,"msg":"no live upstreams while connecting to upstream","client":"10.0.223.25","server":"api.example.com"}
+{"ts":"2026-11-14 15:52:44","level":"error","pid":12345,"conn":1224,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.224.32","server":"api.example.com"}
+{"ts":"2026-11-14 15:52:45","level":"warn","pid":12345,"conn":1225,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.225.39","server":"api.example.com"}
+{"ts":"2026-11-14 15:53:46","level":"crit","pid":12345,"conn":1226,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.226.46","server":"api.example.com"}
+{"ts":"2026-11-14 15:53:47","level":"crit","pid":12345,"conn":1227,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.227.53","server":"api.example.com"}
+{"ts":"2026-11-14 15:54:48","level":"crit","pid":12345,"conn":1228,"msg":"no live upstreams while connecting to upstream","client":"10.0.228.60","server":"api.example.com"}
+{"ts":"2026-11-14 15:54:49","level":"crit","pid":12345,"conn":1229,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.229.67","server":"api.example.com"}
+{"ts":"2026-11-14 15:55:50","level":"warn","pid":12345,"conn":1230,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.230.74","server":"api.example.com"}
+{"ts":"2026-11-14 15:55:51","level":"error","pid":12345,"conn":1231,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.231.81","server":"api.example.com"}
+{"ts":"2026-11-14 15:56:52","level":"crit","pid":12345,"conn":1232,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.232.88","server":"api.example.com"}
+{"ts":"2026-11-14 15:56:53","level":"crit","pid":12345,"conn":1233,"msg":"no live upstreams while connecting to upstream","client":"10.0.233.95","server":"api.example.com"}
+{"ts":"2026-11-14 15:57:54","level":"crit","pid":12345,"conn":1234,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.234.102","server":"api.example.com"}
+{"ts":"2026-11-14 15:57:55","level":"warn","pid":12345,"conn":1235,"msg":"connect() failed (111: Connection refused) while connecting to upstream","client":"10.0.235.109","server":"api.example.com"}
+{"ts":"2026-11-14 15:58:56","level":"crit","pid":12345,"conn":1236,"msg":"upstream prematurely closed connection while reading response header","client":"10.0.236.116","server":"api.example.com"}
+{"ts":"2026-11-14 15:58:57","level":"crit","pid":12345,"conn":1237,"msg":"recv() failed (104: Connection reset by peer) while reading response header","client":"10.0.237.123","server":"api.example.com"}
+{"ts":"2026-11-14 15:59:58","level":"error","pid":12345,"conn":1238,"msg":"no live upstreams while connecting to upstream","client":"10.0.238.130","server":"api.example.com"}
+{"ts":"2026-11-14 15:59:59","level":"crit","pid":12345,"conn":1239,"msg":"SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking","client":"10.0.239.137","server":"api.example.com"}

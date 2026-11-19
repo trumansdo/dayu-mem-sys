@@ -1,0 +1,20 @@
+用户：我们线上有个 Rust 服务，用的是 axum 加 tokio，最近偶发 502 错误。
+用户：日志里只有 connection reset by peer，没有更多信息。
+用户：约束是不能重启服务，不能改部署方式，只能改代码。
+用户：排查下来怀疑是 hyper 的连接池配置问题，但不确定具体是哪一项。
+助手：可以先看 pool_max_idle_per_host 这个参数，默认值是 2，对高并发场景偏小。
+助手：同时建议检查 pool_idle_timeout，如果设得比上游的 keepalive 短，会出现连接被对端关闭后仍被复用的情况。
+用户：那这个值设多少合适呢，我们的 QPS 大概在 3000 左右。
+助手：QPS 3000 的话建议 pool_max_idle_per_host 设到 32 到 64 之间，配合 pool_idle_timeout 设成 30 秒。
+用户：顺便问一下，tokio 的 spawn_blocking 一般什么场景下用比较合适。
+助手：spawn_blocking 用于把阻塞操作移到专门的线程池，避免卡住异步运行时的工作线程。
+助手：典型场景是文件 IO、CPU 密集计算、调用同步的第三方库。
+用户：明白了。那再说回 502 的问题，如果我改了连接池配置，怎么验证有效。
+助手：可以观察三个指标：一是 502 的每分钟计数，二是连接建立次数与请求数的比值，三是 TIME_WAIT 状态的连接数量。
+助手：如果 502 下降但连接建立次数上升，说明连接复用率低，需要调大 pool_idle_timeout。
+用户：另外补充一个背景，我们的服务前面有一层 nginx 做反向代理，nginx 的 keepalive_timeout 是 65 秒。
+助手：那 pool_idle_timeout 必须小于 65 秒，否则会出现 nginx 已经关闭连接但 Rust 服务仍在复用的竞态，这正好能解释 connection reset。
+用户：所以根因可能是 pool_idle_timeout 默认值比 nginx 的 keepalive_timeout 大。
+助手：对，hyper 默认的 pool_idle_timeout 是 90 秒，大于 nginx 的 65 秒，这个组合必然产生竞态。
+用户：那修复方案就是把 pool_idle_timeout 调到 30 秒左右。
+助手：是的，同时 pool_max_idle_per_host 调到 64，两个参数配合调整效果最好。

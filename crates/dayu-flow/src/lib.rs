@@ -4,9 +4,10 @@
 //! 结算：路径相关性 → 强化写入 → 注入排序 → 渲染
 
 pub mod engine;
+pub mod lexical;
 pub mod loss;
 pub mod settle;
 
 pub use engine::FlowEngine;
-pub use loss::{flow_loss, ConstantLossModel, LossModel, PipeWeightLossModel};
+pub use loss::{ConstantLossModel, LossModel, PipeWeightLossModel, flow_loss};
 pub use settle::{SettleEngine, SettleResult};

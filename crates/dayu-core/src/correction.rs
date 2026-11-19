@@ -9,7 +9,7 @@
 //!
 //! 隐式纠正（条目 91）不在这里——它只标记 `contested`，等离线巩固确认。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use dayu_domain::error::CoreError;
 use dayu_domain::traits::StorageBackend;
 use dayu_domain::types::*;
@@ -29,7 +29,6 @@ pub enum CorrectionOp {
     /// 用户确认：增加强度、S 按注水增长，`contested` 恢复 `active`
     Confirm {
         ball_id: BallId,
-        significance: f64,
         reason: String,
     },
     /// 移除一条内容：内容软删 + 按条数占比扣减强度
@@ -92,10 +91,12 @@ pub async fn correct_memory(
     storage: &dyn StorageBackend,
     op: CorrectionOp,
     source: &str,
+    now: DateTime<Utc>,
 ) -> Result<CorrectionOutcome, CoreError> {
-    let now = Utc::now();
     let ball_id = op.target();
-    let ball = storage.get_ball(ball_id).await?;
+    let ball = storage
+        .get_ball(ball_id)
+        .await?;
 
     // 目标不存在：日志仍写入（记录「曾经想纠正什么」），状态变更跳过
     let Some(ball) = ball else {
@@ -112,8 +113,11 @@ pub async fn correct_memory(
             reversible: false,
         };
         let log_id = log.id;
-        let mut tx = storage.begin_transaction().await?;
-        tx.append_correction_log(log).await?;
+        let mut tx = storage
+            .begin_transaction()
+            .await?;
+        tx.append_correction_log(log)
+            .await?;
         tx.commit().await?;
         tracing::warn!(ball_id = ball_id.0, "纠正目标不存在，仅记录审计日志");
         return Ok(CorrectionOutcome {
@@ -133,20 +137,20 @@ pub async fn correct_memory(
     match &op {
         CorrectionOp::Negate { severity, .. } => {
             // 条目 89：按贡献扣减，不为负
-            let cut = (size_before * severity.clamp(0.0, 1.0) * config.negate_ratio)
-                .min(size_before);
+            let cut = (size_before * severity.clamp(0.0, 1.0) * config.negate_ratio).min(size_before);
             updated.ball_stored_size = (size_before - cut).max(0.0);
             // 条目 90：否定不删、不归零，标记争议等离线确认
             updated.status = BallStatus::Contested;
         }
-        CorrectionOp::Confirm { significance, .. } => {
+        CorrectionOp::Confirm { .. } => {
             // 条目 90：确认 = 一次额外注水。饱和后 size 停涨，但 S 仍增长（条目 15）
-            let gain = config.base_reinforcement * significance.clamp(0.0, 1.0);
-            updated.ball_stored_size =
-                (size_before + gain).min(updated.ball_size_ceiling);
+            //
+            // 强化量是固定值：确认动作本身不带「程度」——用户说「对」就是「对」，
+            // 没有「对的程度」。需要更强的记忆就让后续召回自然累积（条目 7.4）。
+            let gain = config.base_reinforcement;
+            updated.ball_stored_size = (size_before + gain).min(updated.ball_size_ceiling);
             updated.last_watered = now;
-            updated.ball_stability = (updated.ball_stability + gain)
-                .min(config.ball_stability_max);
+            updated.ball_stability = (updated.ball_stability + gain).min(config.ball_stability_max);
             if updated.status == BallStatus::Contested {
                 updated.status = BallStatus::Active;
             }
@@ -159,12 +163,15 @@ pub async fn correct_memory(
                 .filter(|c| c.status == ContentStatus::Active)
                 .count()
                 .max(1);
-            if let Some(c) = updated.content_list.iter_mut().find(|c| c.id == *content_id) {
+            if let Some(c) = updated
+                .content_list
+                .iter_mut()
+                .find(|c| c.id == *content_id)
+            {
                 // 条目 88：软删内容，留在温层但不参与渲染
                 c.status = ContentStatus::Archived;
                 removed_content = Some(*content_id);
-                updated.ball_stored_size =
-                    (size_before * (1.0 - 1.0 / active as f64)).max(0.0);
+                updated.ball_stored_size = (size_before * (1.0 - 1.0 / active as f64)).max(0.0);
             }
         }
         CorrectionOp::Forget { hard, .. } => {
@@ -199,9 +206,12 @@ pub async fn correct_memory(
     let log_id = log.id;
     let status_after = updated.status;
 
-    let mut tx = storage.begin_transaction().await?;
+    let mut tx = storage
+        .begin_transaction()
+        .await?;
     // 条目 87：审计先行——日志必须在状态变更之前进同一事务
-    tx.append_correction_log(log).await?;
+    tx.append_correction_log(log)
+        .await?;
     if hard_delete {
         tx.delete_ball(ball_id).await?;
     } else {
@@ -240,14 +250,16 @@ pub async fn detect_implicit_correction(
     injected: &[(BallId, Vec<f32>)],
     user_embedding: &[f32],
     user_text: &str,
+    now: DateTime<Utc>,
 ) -> Result<Vec<BallId>, CoreError> {
     if injected.is_empty() || user_embedding.is_empty() {
         return Ok(Vec::new());
     }
     let threshold = config.implicit_contradiction_threshold;
-    let now = Utc::now();
     let mut marked = Vec::new();
-    let mut tx = storage.begin_transaction().await?;
+    let mut tx = storage
+        .begin_transaction()
+        .await?;
 
     for (ball_id, emb) in injected {
         // 维度不匹配（切过模型）：无法判断矛盾，保守地不标记
@@ -257,7 +269,10 @@ pub async fn detect_implicit_correction(
         if cos >= threshold {
             continue;
         }
-        let Some(ball) = storage.get_ball(*ball_id).await? else {
+        let Some(ball) = storage
+            .get_ball(*ball_id)
+            .await?
+        else {
             continue;
         };
         // 已经争议或已归档的不重复标记
@@ -285,18 +300,15 @@ pub async fn detect_implicit_correction(
             reversible: true,
         };
 
-        tx.append_correction_log(log).await?;
+        tx.append_correction_log(log)
+            .await?;
         tx.upsert_ball(&updated).await?;
         marked.push(*ball_id);
     }
 
     tx.commit().await?;
     if !marked.is_empty() {
-        tracing::info!(
-            count = marked.len(),
-            threshold,
-            "隐式纠正：标记 contested，等离线巩固确认"
-        );
+        tracing::info!(count = marked.len(), threshold, "隐式纠正：标记 contested，等离线巩固确认");
     }
     Ok(marked)
 }
@@ -320,20 +332,17 @@ fn cosine(a: &[f32], b: &[f32]) -> Option<f64> {
 ///
 /// 多次纠正同一球时按日志逆序回退，每次回退一步——所以要先撤最近的那条。
 /// 回退本身也写日志（回退的回退），保持审计链完整。
-pub async fn undo_correction(
-    storage: &dyn StorageBackend,
-    log_id: uuid::Uuid,
-) -> Result<CorrectionOutcome, CoreError> {
-    let logs = storage.list_correction_logs().await?;
+pub async fn undo_correction(storage: &dyn StorageBackend, log_id: uuid::Uuid) -> Result<CorrectionOutcome, CoreError> {
+    let logs = storage
+        .list_correction_logs()
+        .await?;
     let target = logs
         .iter()
         .find(|l| l.id == log_id)
         .ok_or_else(|| CoreError::Config(format!("[CORRECTION] 日志不存在: {log_id}")))?;
 
     if !target.reversible {
-        return Err(CoreError::Config(format!(
-            "[CORRECTION] 该纠正不可逆（硬删）: {log_id}"
-        )));
+        return Err(CoreError::Config(format!("[CORRECTION] 该纠正不可逆（硬删）: {log_id}")));
     }
 
     let old: Ball = serde_json::from_value(target.old_value.clone())
@@ -361,8 +370,11 @@ pub async fn undo_correction(
     };
     let undo_id = undo_log.id;
 
-    let mut tx = storage.begin_transaction().await?;
-    tx.append_correction_log(undo_log).await?;
+    let mut tx = storage
+        .begin_transaction()
+        .await?;
+    tx.append_correction_log(undo_log)
+        .await?;
     // 原值整颗球覆盖回去：size / status / content_list 一并恢复
     tx.upsert_ball(&old).await?;
     tx.commit().await?;
@@ -370,7 +382,9 @@ pub async fn undo_correction(
     tracing::info!(ball_id = old.id.0, log_id = %log_id, "纠正已回滚");
     Ok(CorrectionOutcome {
         log_id: undo_id,
-        size_before: restored.map(|b| b.ball_stored_size).unwrap_or(0.0),
+        size_before: restored
+            .map(|b| b.ball_stored_size)
+            .unwrap_or(0.0),
         size_after: old.ball_stored_size,
         status_after: old.status,
         applied: true,

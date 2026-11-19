@@ -27,13 +27,20 @@ impl std::ops::Deref for Store {
 fn new_store(dim: usize) -> Store {
     let dir = tempfile::tempdir().expect("[TEST] 建临时目录失败");
     let path = dir.path().join("test.tdb");
-    let db = TriviumStorage::with_dim(path.to_str().expect("[TEST] 路径非 UTF-8"), dim)
-        .expect("[TEST] 打开 TriviumDB 失败");
+    let db = TriviumStorage::with_dim(
+        path.to_str()
+            .expect("[TEST] 路径非 UTF-8"),
+        dim,
+    )
+    .expect("[TEST] 打开 TriviumDB 失败");
     Store { _dir: dir, db }
 }
 
 async fn seed(store: &Store, balls: Vec<Ball>, pipes: Vec<Pipe>) {
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     for b in &balls {
         tx.upsert_ball(b).await.unwrap();
     }
@@ -63,7 +70,10 @@ async fn allocated_ball_ids_are_monotonic_and_unique() {
     let mut seen = std::collections::HashSet::new();
     let mut prev = 0u64;
     for _ in 0..50 {
-        let id = store.allocate_ball_id().await.unwrap();
+        let id = store
+            .allocate_ball_id()
+            .await
+            .unwrap();
         assert!(id.0 > prev, "ID 必须严格递增：{} 之后是 {}", prev, id.0);
         assert!(seen.insert(id.0), "ID 不得重复：{}", id.0);
         prev = id.0;
@@ -76,7 +86,11 @@ async fn upsert_then_get_roundtrips_every_field() {
     let original = ball(1, 3.5, 8);
     seed(&store, vec![original.clone()], vec![]).await;
 
-    let got = store.get_ball(BallId(1)).await.unwrap().expect("球必须存在");
+    let got = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .expect("球必须存在");
 
     assert_eq!(got.id, original.id);
     assert!((got.ball_stored_size - 3.5).abs() < 1e-9, "size 必须原样读回");
@@ -93,21 +107,36 @@ async fn upsert_then_get_roundtrips_every_field() {
 #[tokio::test]
 async fn get_balls_matches_individual_gets() {
     let store = new_store(8);
-    let balls: Vec<Ball> = (1..=5).map(|i| ball(i, i as f64, 8)).collect();
+    let balls: Vec<Ball> = (1..=5)
+        .map(|i| ball(i, i as f64, 8))
+        .collect();
     seed(&store, balls.clone(), vec![]).await;
 
-    let ids: Vec<BallId> = balls.iter().map(|b| b.id).collect();
-    let batch = store.get_balls(&ids).await.unwrap();
+    let ids: Vec<BallId> = balls
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    let batch = store
+        .get_balls(&ids)
+        .await
+        .unwrap();
     assert_eq!(batch.len(), 5);
 
     for b in &batch {
-        let single = store.get_ball(b.id).await.unwrap().unwrap();
+        let single = store
+            .get_ball(b.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(single.ball_stored_size, b.ball_stored_size);
         assert_eq!(single.embedding, b.embedding);
     }
 
     // 不存在的 ID 必须被静默跳过，而不是报错或返回占位
-    let missing = store.get_balls(&[BallId(999)]).await.unwrap();
+    let missing = store
+        .get_balls(&[BallId(999)])
+        .await
+        .unwrap();
     assert!(missing.is_empty(), "不存在的球应被跳过：{missing:?}");
 }
 
@@ -115,7 +144,9 @@ async fn get_balls_matches_individual_gets() {
 async fn load_subgraph_respects_depth() {
     let store = new_store(8);
     // 链：1 - 2 - 3 - 4，粗细 0.5
-    let balls: Vec<Ball> = (1..=4).map(|i| ball(i, 1.0, 8)).collect();
+    let balls: Vec<Ball> = (1..=4)
+        .map(|i| ball(i, 1.0, 8))
+        .collect();
     let pipes = vec![
         dayu_testkit::sample_pipe(1, 1, 2, 0.5),
         dayu_testkit::sample_pipe(2, 2, 3, 0.5),
@@ -123,23 +154,37 @@ async fn load_subgraph_respects_depth() {
     ];
     seed(&store, balls, pipes).await;
 
-    let depth1 = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
-    let ids1: std::collections::HashSet<u64> = depth1.balls.iter().map(|b| b.id.0).collect();
+    let depth1 = store
+        .load_subgraph(&[BallId(1)], 1)
+        .await
+        .unwrap();
+    let ids1: std::collections::HashSet<u64> = depth1
+        .balls
+        .iter()
+        .map(|b| b.id.0)
+        .collect();
     assert_eq!(ids1, [1, 2].into_iter().collect(), "depth=1 只到直接邻居");
 
-    let depth2 = store.load_subgraph(&[BallId(1)], 2).await.unwrap();
-    let ids2: std::collections::HashSet<u64> = depth2.balls.iter().map(|b| b.id.0).collect();
+    let depth2 = store
+        .load_subgraph(&[BallId(1)], 2)
+        .await
+        .unwrap();
+    let ids2: std::collections::HashSet<u64> = depth2
+        .balls
+        .iter()
+        .map(|b| b.id.0)
+        .collect();
     assert_eq!(ids2, [1, 2, 3].into_iter().collect(), "depth=2 到两跳");
 
-    let depth9 = store.load_subgraph(&[BallId(1)], 9).await.unwrap();
+    let depth9 = store
+        .load_subgraph(&[BallId(1)], 9)
+        .await
+        .unwrap();
     assert_eq!(depth9.balls.len(), 4, "深度超过链路长度时返回整条链");
 
     // 子图里的管道两端必须都在子图内，否则上层会拿到悬空边
     for p in &depth2.pipes {
-        assert!(
-            ids2.contains(&p.a.0) && ids2.contains(&p.b.0),
-            "子图管道端点必须在球集合内：{p:?}"
-        );
+        assert!(ids2.contains(&p.a.0) && ids2.contains(&p.b.0), "子图管道端点必须在球集合内：{p:?}");
     }
 }
 
@@ -153,29 +198,37 @@ async fn increment_ball_size_materializes_decay() {
     seed(&store, vec![original], vec![]).await;
 
     let now = chrono::Utc::now();
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     // size_gamma = 0 → 不乘饱和因子，只验衰减物化
     tx.add_ball_water(
         BallId(1),
         1.0,
         true,
         now,
-        &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+        &WaterParams {
+            size_gamma: 0.0,
+            s_decay_days: 0.0,
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
     tx.commit().await.unwrap();
 
-    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
         after.ball_stored_size < 5.0,
         "衰减必须物化：30 天后 5.0 + 1.0 不应得到 ≥6.0，实际 {}",
         after.ball_stored_size
     );
-    assert!(
-        after.last_watered > now - chrono::Duration::seconds(5),
-        "浇水时间必须刷新"
-    );
+    assert!(after.last_watered > now - chrono::Duration::seconds(5), "浇水时间必须刷新");
 }
 
 #[tokio::test]
@@ -183,17 +236,33 @@ async fn rollback_discards_all_writes() {
     let store = new_store(8);
     seed(&store, vec![ball(1, 1.0, 8)], vec![]).await;
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.upsert_ball(&ball(2, 9.0, 8)).await.unwrap();
-    tx.update_ball_status(BallId(1), BallStatus::Archived).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.upsert_ball(&ball(2, 9.0, 8))
+        .await
+        .unwrap();
+    tx.update_ball_status(BallId(1), BallStatus::Archived)
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
 
     assert!(
-        store.get_ball(BallId(2)).await.unwrap().is_none(),
+        store
+            .get_ball(BallId(2))
+            .await
+            .unwrap()
+            .is_none(),
         "回滚后新球不得存在"
     );
     assert_eq!(
-        store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
         BallStatus::Active,
         "回滚后状态必须复原"
     );
@@ -202,15 +271,36 @@ async fn rollback_discards_all_writes() {
 #[tokio::test]
 async fn list_balls_filters_by_status() {
     let store = new_store(8);
-    seed(&store, (1..=3).map(|i| ball(i, 1.0, 8)).collect(), vec![]).await;
+    seed(
+        &store,
+        (1..=3)
+            .map(|i| ball(i, 1.0, 8))
+            .collect(),
+        vec![],
+    )
+    .await;
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.update_ball_status(BallId(2), BallStatus::Archived).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.update_ball_status(BallId(2), BallStatus::Archived)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
-    let active = store.list_balls(Some(BallStatus::Active)).await.unwrap();
-    let archived = store.list_balls(Some(BallStatus::Archived)).await.unwrap();
-    let all = store.list_balls(None).await.unwrap();
+    let active = store
+        .list_balls(Some(BallStatus::Active))
+        .await
+        .unwrap();
+    let archived = store
+        .list_balls(Some(BallStatus::Archived))
+        .await
+        .unwrap();
+    let all = store
+        .list_balls(None)
+        .await
+        .unwrap();
 
     assert_eq!(active.len(), 2);
     assert_eq!(archived.len(), 1);
@@ -229,14 +319,12 @@ async fn pipe_endpoints_are_normalized() {
     )
     .await;
 
-    let pipes = store.list_pipes().await.unwrap();
+    let pipes = store
+        .list_pipes()
+        .await
+        .unwrap();
     assert_eq!(pipes.len(), 1);
-    assert!(
-        pipes[0].a < pipes[0].b,
-        "管道端点必须规范化成 a<b，实际 a={:?} b={:?}",
-        pipes[0].a,
-        pipes[0].b
-    );
+    assert!(pipes[0].a < pipes[0].b, "管道端点必须规范化成 a<b，实际 a={:?} b={:?}", pipes[0].a, pipes[0].b);
 }
 
 #[tokio::test]
@@ -254,28 +342,57 @@ async fn search_by_embedding_returns_nearest_first() {
     // 查询贴近轴 2
     let mut q = vec![0.0f32; dim];
     q[2] = 1.0;
-    let hits = store.search_by_embedding(&q, 2).await.unwrap();
+    let hits = store
+        .search_by_embedding(&q, 2)
+        .await
+        .unwrap();
 
     assert_eq!(hits.len(), 2, "top_k 必须被遵守");
     assert_eq!(hits[0].0, BallId(2), "最近的必须排第一");
     assert!(
         hits[0].1 > hits[1].1,
         "相似度必须降序：{:?}",
-        hits.iter().map(|(id, s)| (id.0, s)).collect::<Vec<_>>()
+        hits.iter()
+            .map(|(id, s)| (id.0, s))
+            .collect::<Vec<_>>()
     );
 }
 
 #[tokio::test]
 async fn active_ball_count_ignores_archived() {
     let store = new_store(8);
-    seed(&store, (1..=4).map(|i| ball(i, 1.0, 8)).collect(), vec![]).await;
-    assert_eq!(store.active_ball_count().await.unwrap(), 4);
+    seed(
+        &store,
+        (1..=4)
+            .map(|i| ball(i, 1.0, 8))
+            .collect(),
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        store
+            .active_ball_count()
+            .await
+            .unwrap(),
+        4
+    );
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.update_ball_status(BallId(1), BallStatus::Archived).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.update_ball_status(BallId(1), BallStatus::Archived)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
-    assert_eq!(store.active_ball_count().await.unwrap(), 3);
+    assert_eq!(
+        store
+            .active_ball_count()
+            .await
+            .unwrap(),
+        3
+    );
 }
 
 // ============================================================
@@ -289,30 +406,56 @@ async fn active_ball_count_ignores_archived() {
 async fn delete_ball_removes_ball_and_its_edges() {
     let store = new_store(8);
     // 1—2—3 链，外加 4 孤立
-    let pipes = vec![
-        dayu_testkit::sample_pipe(1, 1, 2, 0.5),
-        dayu_testkit::sample_pipe(2, 2, 3, 0.5),
-    ];
+    let pipes = vec![dayu_testkit::sample_pipe(1, 1, 2, 0.5), dayu_testkit::sample_pipe(2, 2, 3, 0.5)];
     seed(
         &store,
-        (1..=4).map(|i| ball(i, 1.0, 8)).collect(),
+        (1..=4)
+            .map(|i| ball(i, 1.0, 8))
+            .collect(),
         pipes,
     )
     .await;
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.delete_ball(BallId(2)).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.delete_ball(BallId(2))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
-    assert!(store.get_ball(BallId(2)).await.unwrap().is_none(), "球必须被物理删除");
-    assert!(store.get_ball(BallId(1)).await.unwrap().is_some(), "邻居不能被误删");
+    assert!(
+        store
+            .get_ball(BallId(2))
+            .await
+            .unwrap()
+            .is_none(),
+        "球必须被物理删除"
+    );
+    assert!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .is_some(),
+        "邻居不能被误删"
+    );
 
     // 子图里不能再有指向 2 的边——否则流动会走到不存在的球
-    let sub = store.load_subgraph(&[BallId(1), BallId(3)], 1).await.unwrap();
+    let sub = store
+        .load_subgraph(&[BallId(1), BallId(3)], 1)
+        .await
+        .unwrap();
     assert!(
-        sub.pipes.iter().all(|p| p.a != BallId(2) && p.b != BallId(2)),
+        sub.pipes
+            .iter()
+            .all(|p| p.a != BallId(2) && p.b != BallId(2)),
         "删除后不该留下指向它的管道: {:?}",
-        sub.pipes.iter().map(|p| (p.a.0, p.b.0)).collect::<Vec<_>>()
+        sub.pipes
+            .iter()
+            .map(|p| (p.a.0, p.b.0))
+            .collect::<Vec<_>>()
     );
     assert_eq!(sub.pipes.len(), 0, "1—2—3 链在 2 被删后不该还剩边");
 }
@@ -323,21 +466,56 @@ async fn delete_ball_is_idempotent_and_rollback_safe() {
     seed(&store, vec![ball(1, 1.0, 8)], vec![]).await;
 
     // 事务回滚 → 球必须还在
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.delete_ball(BallId(1)).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.delete_ball(BallId(1))
+        .await
+        .unwrap();
     drop(tx);
-    assert!(store.get_ball(BallId(1)).await.unwrap().is_some(), "未提交的删除不该生效");
+    assert!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .is_some(),
+        "未提交的删除不该生效"
+    );
 
     // 已提交后再删一次：不存在的球不该报错（幂等）
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.delete_ball(BallId(1)).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.delete_ball(BallId(1))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    assert!(store.get_ball(BallId(1)).await.unwrap().is_none());
+    assert!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.delete_ball(BallId(1)).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.delete_ball(BallId(1))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    assert!(store.get_ball(BallId(1)).await.unwrap().is_none(), "重复删除应幂等");
+    assert!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .is_none(),
+        "重复删除应幂等"
+    );
 }
 
 /// 条目 78：图版本号只在写事务提交后递增，只读不动它
@@ -345,18 +523,49 @@ async fn delete_ball_is_idempotent_and_rollback_safe() {
 async fn graph_version_advances_only_on_writes() {
     let store = new_store(2);
     seed(&store, vec![ball(0, 1.0, 2)], vec![]).await;
-    let v0 = store.graph_version().await.unwrap();
+    let v0 = store
+        .graph_version()
+        .await
+        .unwrap();
     assert!(v0 >= 1, "seed 之后版本号必须 ≥ 1，实际 {v0}");
 
-    let _ = store.list_balls(None).await.unwrap();
-    let _ = store.list_pipes().await.unwrap();
-    let _ = store.get_ball(BallId(0)).await.unwrap();
-    assert_eq!(store.graph_version().await.unwrap(), v0, "只读操作不能改版本号");
+    let _ = store
+        .list_balls(None)
+        .await
+        .unwrap();
+    let _ = store
+        .list_pipes()
+        .await
+        .unwrap();
+    let _ = store
+        .get_ball(BallId(0))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .graph_version()
+            .await
+            .unwrap(),
+        v0,
+        "只读操作不能改版本号"
+    );
 
-    let mut tx = store.begin_transaction().await.unwrap();
-    tx.upsert_ball(&ball(1, 1.0, 2)).await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    tx.upsert_ball(&ball(1, 1.0, 2))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(store.graph_version().await.unwrap(), v0 + 1, "写事务必须递增");
+    assert_eq!(
+        store
+            .graph_version()
+            .await
+            .unwrap(),
+        v0 + 1,
+        "写事务必须递增"
+    );
 }
 
 /// 条目 78：版本号跨重开保持，否则重启后第一次结算必然误判为「没变过」
@@ -369,8 +578,13 @@ async fn graph_version_survives_reopen() {
     let v1 = {
         let s = TriviumStorage::with_dim(p, 2).unwrap();
         assert_eq!(s.graph_version().await.unwrap(), 0, "新库从 0 开始");
-        let mut tx = s.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball(0, 1.0, 2)).await.unwrap();
+        let mut tx = s
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball(0, 1.0, 2))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         s.flush().unwrap();
         s.graph_version().await.unwrap()
@@ -378,7 +592,13 @@ async fn graph_version_survives_reopen() {
     assert_eq!(v1, 1);
 
     let s2 = TriviumStorage::with_dim(p, 2).unwrap();
-    assert_eq!(s2.graph_version().await.unwrap(), v1, "重开后必须恢复版本号");
+    assert_eq!(
+        s2.graph_version()
+            .await
+            .unwrap(),
+        v1,
+        "重开后必须恢复版本号"
+    );
 }
 
 // ============================================================
@@ -398,33 +618,51 @@ async fn cold_contents_are_appended_and_reloadable() {
         source: TurnId(format!("t{id}")),
         injected_count: 0,
         status: ContentStatus::Evicted,
-    created_at: Some(chrono::Utc::now()),
+        created_at: Some(chrono::Utc::now()),
     };
 
     // 第一轮：转 2 条
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx.append_cold_contents(BallId(7), vec![mk(1, "第一条"), mk(2, "第二条")])
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
-    let cold = store.load_cold_contents(BallId(7)).await.unwrap();
+    let cold = store
+        .load_cold_contents(BallId(7))
+        .await
+        .unwrap();
     assert_eq!(cold.len(), 2);
     assert_eq!(cold[0].text, "第一条");
 
     // 第二轮：再转 1 条，必须是追加不是覆盖
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx.append_cold_contents(BallId(7), vec![mk(3, "第三条")])
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
-    let cold = store.load_cold_contents(BallId(7)).await.unwrap();
+    let cold = store
+        .load_cold_contents(BallId(7))
+        .await
+        .unwrap();
     assert_eq!(cold.len(), 3, "冷层追加不覆盖");
     assert_eq!(cold[2].text, "第三条");
 
     // 没转过的球返回空
-    assert!(store.load_cold_contents(BallId(99)).await.unwrap().is_empty());
+    assert!(
+        store
+            .load_cold_contents(BallId(99))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// 条目 85：冷层内容不进 `list_balls`，不污染活跃球扫描
@@ -435,7 +673,10 @@ async fn cold_nodes_do_not_pollute_ball_listing() {
     let store = new_store(8);
     seed(&store, vec![ball(1, 1.0, 8)], vec![]).await;
 
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx.append_cold_contents(
         BallId(1),
         vec![Content {
@@ -445,7 +686,7 @@ async fn cold_nodes_do_not_pollute_ball_listing() {
             source: TurnId("t".into()),
             injected_count: 0,
             status: ContentStatus::Evicted,
-        created_at: Some(chrono::Utc::now()),
+            created_at: Some(chrono::Utc::now()),
         }],
     )
     .await
@@ -453,7 +694,11 @@ async fn cold_nodes_do_not_pollute_ball_listing() {
     tx.commit().await.unwrap();
 
     assert_eq!(
-        store.list_balls(None).await.unwrap().len(),
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
         1,
         "冷层节点不能被当成球"
     );
@@ -487,8 +732,14 @@ async fn concurrent_reinforcements_both_survive() {
     };
 
     // 两个事务「同时」开始：都还没有看到对方的写入
-    let mut tx1 = store.begin_transaction().await.unwrap();
-    let mut tx2 = store.begin_transaction().await.unwrap();
+    let mut tx1 = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    let mut tx2 = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx1.add_ball_water(BallId(1), 0.1, true, now, &params)
         .await
         .unwrap();
@@ -497,7 +748,11 @@ async fn concurrent_reinforcements_both_survive() {
         .unwrap();
 
     tx1.commit().await.unwrap();
-    let after_a = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let after_a = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     let expect_a = 1.0 + 0.1 * 0.9;
     assert!(
         (after_a.ball_stored_size - expect_a).abs() < 1e-9,
@@ -506,7 +761,11 @@ async fn concurrent_reinforcements_both_survive() {
     );
 
     tx2.commit().await.unwrap();
-    let after_b = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let after_b = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     let room_b = 1.0 - expect_a / 10.0;
     let expect_b = expect_a + 0.1 * room_b;
     assert!(
@@ -514,11 +773,7 @@ async fn concurrent_reinforcements_both_survive() {
         "第二次强化必须基于最新值叠加：期望 {expect_b}，实际 {}",
         after_b.ball_stored_size
     );
-    assert!(
-        after_b.ball_stored_size > 1.17,
-        "两次强化都要留下痕迹（不能退化成一次）：{}",
-        after_b.ball_stored_size
-    );
+    assert!(after_b.ball_stored_size > 1.17, "两次强化都要留下痕迹（不能退化成一次）：{}", after_b.ball_stored_size);
     assert_eq!(after_b.revision, 2, "两次提交各升一次版本");
 }
 
@@ -534,8 +789,14 @@ async fn concurrent_pipe_strengthen_both_survive() {
     seed(&store, vec![a, b], vec![pipe]).await;
 
     let now = chrono::Utc::now();
-    let mut tx1 = store.begin_transaction().await.unwrap();
-    let mut tx2 = store.begin_transaction().await.unwrap();
+    let mut tx1 = store
+        .begin_transaction()
+        .await
+        .unwrap();
+    let mut tx2 = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx1.add_pipe_weight(PipeId(1), BallId(1), BallId(2), 0.05, now, 1.0)
         .await
         .unwrap();
@@ -550,12 +811,12 @@ async fn concurrent_pipe_strengthen_both_survive() {
         .load_subgraph(&[BallId(1), BallId(2)], 1)
         .await
         .unwrap();
-    let got = sub.pipes.iter().find(|p| p.id == PipeId(1)).unwrap();
-    assert!(
-        (got.pipe_base_thickness - 0.6).abs() < 1e-6,
-        "两次增量都要在：期望 0.6，实际 {}",
-        got.pipe_base_thickness
-    );
+    let got = sub
+        .pipes
+        .iter()
+        .find(|p| p.id == PipeId(1))
+        .unwrap();
+    assert!((got.pipe_base_thickness - 0.6).abs() < 1e-6, "两次增量都要在：期望 0.6，实际 {}", got.pipe_base_thickness);
 }
 
 /// 同一个球在**同一事务内**多次加水要累加，而不是后者覆盖前者
@@ -574,7 +835,10 @@ async fn repeated_water_in_one_tx_accumulates() {
         s_decay_days: 0.0,
         ..Default::default()
     };
-    let mut tx = store.begin_transaction().await.unwrap();
+    let mut tx = store
+        .begin_transaction()
+        .await
+        .unwrap();
     tx.add_ball_water(BallId(1), 0.1, true, now, &params)
         .await
         .unwrap();
@@ -583,7 +847,11 @@ async fn repeated_water_in_one_tx_accumulates() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let got = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     // 0.2 的水一次性乘 room(1.0)=0.9
     assert!(
         (got.ball_stored_size - 1.18).abs() < 1e-9,

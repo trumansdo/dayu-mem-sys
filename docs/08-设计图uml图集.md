@@ -66,7 +66,7 @@ flowchart TD
     end
 
     subgraph Boundary[边界]
-        N[dayu-napi<br/>DTO 翻译]
+        N[dayu-serve<br/>HTTP 适配 + 归档切分]
         CLI[dayu-cli<br/>离线巩固]
     end
 
@@ -83,7 +83,7 @@ flowchart TD
     C --> CLI
 ```
 
-**为什么必要**：依赖方向必须单向——`dayu-domain` 零依赖，`dayu-flow`/`dayu-judge` 只依赖 trait 不依赖实现，`dayu-core` 是唯一知道所有实现的地方，`dayu-napi` 只做 DTO 翻译。这张图是“模块可独立测试、可替换”的编译期依据。
+**为什么必要**：依赖方向必须单向——`dayu-domain` 零依赖，`dayu-flow`/`dayu-judge` 只依赖 trait 不依赖实现，`dayu-core` 是唯一知道所有实现的地方，`dayu-serve` 只做 HTTP 适配。这张图是“模块可独立测试、可替换”的编译期依据。
 
 ---
 
@@ -328,18 +328,20 @@ flowchart TD
 
 ## 八、部署图（必要）
 
-回答“dsh、pi、napi、TriviumDB、ONNX 模型在物理上怎么放”。
+回答“dsh、pi、dayu-serve、TriviumDB、ONNX 模型在物理上怎么放”。
 
 ```mermaid
 flowchart TB
     subgraph DshProc[dsh 进程]
         DshPlugin[TS 薄适配层<br/>session/event + agent/pre-step]
-        DshNode[dayu-napi.node]
     end
 
     subgraph PiProc[pi 进程]
         PiPlugin[TS 薄适配层<br/>before_agent_start + turn_end]
-        PiNode[dayu-napi.node]
+    end
+
+    subgraph ServeProc[dayu-serve 进程]
+        Http[HTTP 服务<br/>/mem/archive · /mem/recall]
     end
 
     subgraph Shared[共享本地资源]

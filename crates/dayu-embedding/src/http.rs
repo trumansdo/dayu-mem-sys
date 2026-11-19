@@ -72,28 +72,16 @@ impl HttpBackend {
     ///
     /// 失败会重试（见 `PROBE_MAX_ATTEMPTS`）：本地推理服务的模型是懒加载的，
     /// 首次请求往往直接 400，重试几次等模型进显存即可成功。
-    pub async fn probe_dimension(
-        api_base: &str,
-        api_key: &str,
-        model: &str,
-    ) -> Result<usize, EmbeddingError> {
+    pub async fn probe_dimension(api_base: &str, api_key: &str, model: &str) -> Result<usize, EmbeddingError> {
         let probe = Self::new(api_base, api_key, model, 0);
-        probe_with_retry(
-            || probe.embed_once("维度探测"),
-            PROBE_MAX_ATTEMPTS,
-            PROBE_BACKOFF,
-        )
-        .await
+        probe_with_retry(|| probe.embed_once("维度探测"), PROBE_MAX_ATTEMPTS, PROBE_BACKOFF).await
     }
 
     /// 执行一次 HTTP 嵌入请求（不重试）
     ///
     /// 重试由调用方决定：`request_embeddings` 对冷加载做运行期兜底，
     /// `probe_with_retry` 自己管探测重试。两层分开，避免 6×3 次退避叠成上百秒。
-    async fn request_embeddings_once(
-        &self,
-        texts: &[String],
-    ) -> Result<Vec<Vec<f32>>, EmbeddingError> {
+    async fn request_embeddings_once(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
         if texts.is_empty() {
             return Ok(vec![]);
         }
@@ -117,10 +105,11 @@ impl HttpBackend {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
-            return Err(EmbeddingError::InferenceFailed(format!(
-                "http {status}: {text}"
-            )));
+            let text = response
+                .text()
+                .await
+                .unwrap_or_default();
+            return Err(EmbeddingError::InferenceFailed(format!("http {status}: {text}")));
         }
 
         let result: EmbeddingResponse = response
@@ -159,7 +148,10 @@ impl HttpBackend {
         let mut last_err: Option<EmbeddingError> = None;
 
         for attempt_no in 1..=EMBED_MAX_ATTEMPTS {
-            match self.request_embeddings_once(texts).await {
+            match self
+                .request_embeddings_once(texts)
+                .await
+            {
                 Ok(v) => {
                     if attempt_no > 1 {
                         tracing::info!(attempt = attempt_no, count = v.len(), "嵌入请求在模型重新加载后成功");
@@ -181,9 +173,7 @@ impl HttpBackend {
             }
         }
 
-        Err(last_err.unwrap_or_else(|| {
-            EmbeddingError::InferenceFailed("嵌入请求重试耗尽".into())
-        }))
+        Err(last_err.unwrap_or_else(|| EmbeddingError::InferenceFailed("嵌入请求重试耗尽".into())))
     }
 }
 
@@ -209,11 +199,7 @@ fn is_retryable(e: &EmbeddingError) -> bool {
 ///
 /// 与传输层解耦：`attempt` 只负责“发一次请求并返回向量”，重试策略在这里。
 /// 这样测试可以注入假请求（无需起 HTTP 服务），也不用把重试逻辑复制一遍。
-async fn probe_with_retry<F, Fut>(
-    mut attempt: F,
-    max_attempts: u32,
-    backoff: Duration,
-) -> Result<usize, EmbeddingError>
+async fn probe_with_retry<F, Fut>(mut attempt: F, max_attempts: u32, backoff: Duration) -> Result<usize, EmbeddingError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<Vec<f32>, EmbeddingError>>,
@@ -229,8 +215,7 @@ where
                 return Ok(emb.len());
             }
             Ok(_) => {
-                last_err =
-                    EmbeddingError::InferenceFailed("probe 返回空向量，无法确定维度".into());
+                last_err = EmbeddingError::InferenceFailed("probe 返回空向量，无法确定维度".into());
             }
             Err(e) => last_err = e,
         }
@@ -247,9 +232,7 @@ where
         }
     }
 
-    Err(EmbeddingError::InferenceFailed(format!(
-        "探测 {max_attempts} 次仍失败（最后一次：{last_err}）"
-    )))
+    Err(EmbeddingError::InferenceFailed(format!("探测 {max_attempts} 次仍失败（最后一次：{last_err}）")))
 }
 
 #[cfg(test)]
@@ -287,9 +270,7 @@ mod probe_retry_tests {
                 async move {
                     // 模拟 LM Studio 冷加载：前 3 次 400
                     if n <= 3 {
-                        Err(EmbeddingError::InferenceFailed(
-                            "http 400: Failed to load model".into(),
-                        ))
+                        Err(EmbeddingError::InferenceFailed("http 400: Failed to load model".into()))
                     } else {
                         Ok(vec_of_dim(1024))
                     }
@@ -310,11 +291,7 @@ mod probe_retry_tests {
         let err = probe_with_retry(
             || {
                 calls += 1;
-                async {
-                    Err::<Vec<f32>, _>(EmbeddingError::InferenceFailed(
-                        "http 400: Failed to load model".into(),
-                    ))
-                }
+                async { Err::<Vec<f32>, _>(EmbeddingError::InferenceFailed("http 400: Failed to load model".into())) }
             },
             4,
             Duration::from_millis(1),
@@ -340,7 +317,10 @@ mod probe_retry_tests {
         .await
         .expect_err("空向量不能当成功");
         assert_eq!(calls, 3);
-        assert!(err.to_string().contains("空向量"));
+        assert!(
+            err.to_string()
+                .contains("空向量")
+        );
     }
 }
 
@@ -374,16 +354,16 @@ mod retryable_tests {
     #[test]
     fn auth_and_config_errors_are_not_retryable() {
         assert!(!is_retryable(&failed("http 401: invalid api key")));
-        assert!(!is_retryable(&failed(
-            "http 404: {\"error\":\"model not found\"}"
-        )));
+        assert!(!is_retryable(&failed("http 404: {\"error\":\"model not found\"}")));
     }
 }
 
 #[async_trait]
 impl EmbeddingBackend for HttpBackend {
     async fn embed(&self, text: &str) -> Result<Vec<f32>, EmbeddingError> {
-        let results = self.request_embeddings(&[text.to_string()]).await?;
+        let results = self
+            .request_embeddings(&[text.to_string()])
+            .await?;
         results
             .into_iter()
             .next()
@@ -391,7 +371,8 @@ impl EmbeddingBackend for HttpBackend {
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
-        self.request_embeddings(texts).await
+        self.request_embeddings(texts)
+            .await
     }
 
     fn dimension(&self) -> usize {
@@ -401,7 +382,11 @@ impl EmbeddingBackend for HttpBackend {
 
 /// L2 归一化（原地）
 fn l2_normalize(vec: &mut [f32]) {
-    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm: f32 = vec
+        .iter()
+        .map(|x| x * x)
+        .sum::<f32>()
+        .sqrt();
     if norm > 1e-12 {
         for x in vec.iter_mut() {
             *x /= norm;
@@ -442,8 +427,7 @@ mod tests {
     fn test_backend() -> HttpBackend {
         let api_base = std::env::var("DAYU_HTTP_API_BASE").unwrap_or_default();
         let api_key = std::env::var("DAYU_HTTP_API_KEY").unwrap_or_default();
-        let model = std::env::var("DAYU_HTTP_MODEL")
-            .unwrap_or_else(|_| "Qwen3-Embedding-8B".to_string());
+        let model = std::env::var("DAYU_HTTP_MODEL").unwrap_or_else(|_| "Qwen3-Embedding-8B".to_string());
         let dim = std::env::var("DAYU_HTTP_DIM")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -461,9 +445,16 @@ mod tests {
     #[ignore = "requires DAYU_HTTP_API_BASE / DAYU_HTTP_API_KEY"]
     async fn embed_single_text() {
         let backend = test_backend();
-        let emb = backend.embed("今天天气真好").await.unwrap();
+        let emb = backend
+            .embed("今天天气真好")
+            .await
+            .unwrap();
         assert_eq!(emb.len(), 4096);
-        let norm: f32 = emb.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let norm: f32 = emb
+            .iter()
+            .map(|x| x * x)
+            .sum::<f32>()
+            .sqrt();
         assert!((norm - 1.0).abs() < 0.01, "L2 norm should be ~1, got {norm}");
     }
 
@@ -472,7 +463,10 @@ mod tests {
     async fn embed_batch() {
         let backend = test_backend();
         let texts: Vec<String> = vec!["你好".into(), "世界".into(), "测试".into()];
-        let batch = backend.embed_batch(&texts).await.unwrap();
+        let batch = backend
+            .embed_batch(&texts)
+            .await
+            .unwrap();
         assert_eq!(batch.len(), 3);
         for emb in &batch {
             assert_eq!(emb.len(), 4096);
@@ -483,6 +477,12 @@ mod tests {
     #[ignore = "requires DAYU_HTTP_API_BASE / DAYU_HTTP_API_KEY"]
     async fn empty_batch_returns_empty() {
         let backend = test_backend();
-        assert!(backend.embed_batch(&[]).await.unwrap().is_empty());
+        assert!(
+            backend
+                .embed_batch(&[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

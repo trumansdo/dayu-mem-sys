@@ -11,7 +11,7 @@ mod ort;
 mod rule;
 
 pub use engine::{JudgeEngine, VerdictPostProcessor};
-pub use rule::RuleJudgeBackend;
+pub use ort::DEFAULT_JUDGE_PROMPT_TEMPLATE;
 #[cfg(feature = "onnx")]
 pub use ort::OrtJudgeBackend;
-pub use ort::DEFAULT_JUDGE_PROMPT_TEMPLATE;
+pub use rule::RuleJudgeBackend;

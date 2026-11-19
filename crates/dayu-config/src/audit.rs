@@ -85,10 +85,7 @@ pub fn snapshot_path(store_path: &str) -> PathBuf {
 ///
 /// 快照文件损坏时**不阻断启动**：删掉旧快照重写一份，并打 warn。
 /// 配置审计是运维辅助，不该成为启动的失败点。
-pub fn check_and_record(
-    config: &Config,
-    store_path: &str,
-) -> Result<Option<ConfigAudit>, ConfigError> {
+pub fn check_and_record(config: &Config, store_path: &str) -> Result<Option<ConfigAudit>, ConfigError> {
     let path = snapshot_path(store_path);
     let current = serde_json::to_value(config)
         .map_err(|e| ConfigError::Validation(format!("[CONFIG_AUDIT] 序列化配置失败: {e}")))?;
@@ -138,20 +135,11 @@ pub fn check_and_record(
 /// 递归比较两个 JSON 值，把叶子差异收集成点分路径
 ///
 /// 只比较**两边都有**的字段——新增/删除字段也记，因为配置结构变化同样重要。
-fn diff_values(
-    prefix: &str,
-    old: &serde_json::Value,
-    new: &serde_json::Value,
-    out: &mut Vec<FieldChange>,
-) {
+fn diff_values(prefix: &str, old: &serde_json::Value, new: &serde_json::Value, out: &mut Vec<FieldChange>) {
     match (old, new) {
         (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
             for (k, av) in a {
-                let path = if prefix.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{prefix}.{k}")
-                };
+                let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
                 match b.get(k) {
                     Some(bv) => diff_values(&path, av, bv, out),
                     None => out.push(FieldChange {
@@ -163,11 +151,7 @@ fn diff_values(
             }
             for (k, bv) in b {
                 if !a.contains_key(k) {
-                    let path = if prefix.is_empty() {
-                        k.clone()
-                    } else {
-                        format!("{prefix}.{k}")
-                    };
+                    let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
                     out.push(FieldChange {
                         path,
                         old: serde_json::Value::Null,
@@ -212,14 +196,21 @@ mod tests {
     use super::*;
 
     fn store_path(dir: &tempfile::TempDir) -> String {
-        dir.path().join("dayu.tdb").to_string_lossy().into_owned()
+        dir.path()
+            .join("dayu.tdb")
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[test]
     fn first_run_writes_snapshot_without_audit() {
         let dir = tempfile::tempdir().unwrap();
         let p = store_path(&dir);
-        assert!(check_and_record(&Config::default(), &p).unwrap().is_none());
+        assert!(
+            check_and_record(&Config::default(), &p)
+                .unwrap()
+                .is_none()
+        );
         assert!(snapshot_path(&p).exists(), "首次运行必须写快照");
     }
 
@@ -229,7 +220,11 @@ mod tests {
         let p = store_path(&dir);
         let config = Config::default();
         check_and_record(&config, &p).unwrap();
-        assert!(check_and_record(&config, &p).unwrap().is_none());
+        assert!(
+            check_and_record(&config, &p)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -242,7 +237,9 @@ mod tests {
             base_loss: 0.42,
             ..Config::default()
         };
-        let audit = check_and_record(&next, &p).unwrap().expect("应记录变更");
+        let audit = check_and_record(&next, &p)
+            .unwrap()
+            .expect("应记录变更");
 
         assert_eq!(audit.version, 2, "版本号必须递增");
         assert_eq!(audit.changes.len(), 1);
@@ -264,7 +261,9 @@ mod tests {
             },
             ..Config::default()
         };
-        let audit = check_and_record(&next, &p).unwrap().expect("应记录变更");
+        let audit = check_and_record(&next, &p)
+            .unwrap()
+            .expect("应记录变更");
         assert_eq!(audit.changes[0].path, "merge.write_threshold");
     }
 
@@ -274,11 +273,29 @@ mod tests {
         let p = store_path(&dir);
         check_and_record(&Config::default(), &p).unwrap();
 
-        let a1 = Config { base_loss: 0.1, ..Config::default() };
-        assert_eq!(check_and_record(&a1, &p).unwrap().unwrap().version, 2);
+        let a1 = Config {
+            base_loss: 0.1,
+            ..Config::default()
+        };
+        assert_eq!(
+            check_and_record(&a1, &p)
+                .unwrap()
+                .unwrap()
+                .version,
+            2
+        );
 
-        let a2 = Config { base_loss: 0.2, ..Config::default() };
-        assert_eq!(check_and_record(&a2, &p).unwrap().unwrap().version, 3);
+        let a2 = Config {
+            base_loss: 0.2,
+            ..Config::default()
+        };
+        assert_eq!(
+            check_and_record(&a2, &p)
+                .unwrap()
+                .unwrap()
+                .version,
+            3
+        );
     }
 
     #[test]
@@ -288,7 +305,11 @@ mod tests {
         std::fs::write(snapshot_path(&p), b"{ this is not json").unwrap();
 
         // 不返回错误，而是重建快照
-        assert!(check_and_record(&Config::default(), &p).unwrap().is_none());
+        assert!(
+            check_and_record(&Config::default(), &p)
+                .unwrap()
+                .is_none()
+        );
         let text = std::fs::read_to_string(snapshot_path(&p)).unwrap();
         assert!(text.contains("\"version\""), "快照必须被重写");
     }
@@ -301,8 +322,13 @@ mod tests {
 
         // SAFETY: 单线程测试内设置环境变量；其它测试不读 DAYU_OPERATOR
         unsafe { std::env::set_var("DAYU_OPERATOR", "tester") };
-        let next = Config { base_loss: 0.33, ..Config::default() };
-        let audit = check_and_record(&next, &p).unwrap().unwrap();
+        let next = Config {
+            base_loss: 0.33,
+            ..Config::default()
+        };
+        let audit = check_and_record(&next, &p)
+            .unwrap()
+            .unwrap();
         assert_eq!(audit.operator, "tester");
         unsafe { std::env::remove_var("DAYU_OPERATOR") };
     }
@@ -310,13 +336,11 @@ mod tests {
     #[test]
     fn diff_detects_added_and_removed_keys() {
         let mut out = Vec::new();
-        diff_values(
-            "",
-            &serde_json::json!({"a": 1, "b": 2}),
-            &serde_json::json!({"a": 1, "c": 3}),
-            &mut out,
-        );
-        let paths: Vec<&str> = out.iter().map(|c| c.path.as_str()).collect();
+        diff_values("", &serde_json::json!({"a": 1, "b": 2}), &serde_json::json!({"a": 1, "c": 3}), &mut out);
+        let paths: Vec<&str> = out
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect();
         assert!(paths.contains(&"b"), "删除的字段要记");
         assert!(paths.contains(&"c"), "新增的字段要记");
         assert!(!paths.contains(&"a"), "未变的字段不记");

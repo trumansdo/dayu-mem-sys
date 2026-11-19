@@ -8,7 +8,7 @@
 
 use axum::{
     body::Body,
-    http::{header, StatusCode, Uri},
+    http::{StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use rust_embed::RustEmbed;
@@ -27,7 +27,9 @@ struct Assets;
 /// 回落本身也可能失败——`dist` 没构建时嵌入的是空目录，此时返回 503
 /// 并提示怎么构建，而不是 404 让人以为是路径写错了。
 pub async fn serve(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
+    let path = uri
+        .path()
+        .trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
 
     if let Some(res) = asset(path) {
@@ -37,10 +39,7 @@ pub async fn serve(uri: Uri) -> Response {
         return res;
     }
 
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "前端资源未嵌入：请先在 web/ 下执行 `trunk build --release` 再重新编译",
-    )
+    (StatusCode::SERVICE_UNAVAILABLE, "前端资源未嵌入：请先在 web/ 下执行 `trunk build --release` 再重新编译")
         .into_response()
 }
 

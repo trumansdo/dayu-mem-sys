@@ -33,9 +33,7 @@ fn main() {
         return;
     }
 
-    let manifest_dir = PathBuf::from(
-        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR 由 cargo 注入"),
-    );
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR 由 cargo 注入"));
     let web_dir = manifest_dir
         .parent()
         .and_then(Path::parent)
@@ -47,7 +45,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", web_dir.join(rel).display());
     }
 
-    let dist_entry = web_dir.join("dist").join(DIST_ENTRY);
+    let dist_entry = web_dir
+        .join("dist")
+        .join(DIST_ENTRY);
     if !needs_rebuild(&web_dir, &dist_entry) {
         return;
     }
@@ -68,23 +68,31 @@ fn needs_rebuild(web_dir: &Path, dist_entry: &Path) -> bool {
 
     dirs.iter()
         .filter_map(|rel| newest_mtime(&web_dir.join(rel)))
-        .chain(
-            files
-                .iter()
-                .filter_map(|rel| fs::metadata(web_dir.join(rel)).ok()?.modified().ok()),
-        )
+        .chain(files.iter().filter_map(|rel| {
+            fs::metadata(web_dir.join(rel))
+                .ok()?
+                .modified()
+                .ok()
+        }))
         .any(|t| t > dist_time)
 }
 
 /// 递归取目录内最新 mtime；目录不存在时返回 `None`。
 fn newest_mtime(dir: &Path) -> Option<SystemTime> {
-    let mut newest = fs::metadata(dir).ok().and_then(|m| m.modified().ok());
-    for entry in fs::read_dir(dir).ok()?.flatten() {
+    let mut newest = fs::metadata(dir)
+        .ok()
+        .and_then(|m| m.modified().ok());
+    for entry in fs::read_dir(dir)
+        .ok()?
+        .flatten()
+    {
         let path = entry.path();
         let candidate = if path.is_dir() {
             newest_mtime(&path)
         } else {
-            fs::metadata(&path).ok().and_then(|m| m.modified().ok())
+            fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
         };
         if let Some(t) = candidate {
             newest = Some(newest.map_or(t, |cur| cur.max(t)));
@@ -99,12 +107,7 @@ fn build_frontend(web_dir: &Path) -> Result<(), String> {
 
     // [1/3] 编译到 wasm32。`web` 是独立 workspace，cwd 必须在 web 下，
     // 否则 cargo 会把它当成主 workspace 的成员、用 host target 编译而失败。
-    run(
-        &cargo,
-        &["build", "--release", "--target", WASM_TARGET],
-        web_dir,
-        "编译 wasm",
-    )?;
+    run(&cargo, &["build", "--release", "--target", WASM_TARGET], web_dir, "编译 wasm")?;
 
     // [2/3] wasm-bindgen 生成 JS 胶水层
     let wasm_bindgen = find_tool("wasm-bindgen")?;
@@ -122,16 +125,20 @@ fn build_frontend(web_dir: &Path) -> Result<(), String> {
     }
 
     run(
-        wasm_bindgen.to_str().unwrap_or("wasm-bindgen"),
+        wasm_bindgen
+            .to_str()
+            .unwrap_or("wasm-bindgen"),
         &[
             "--target",
             "web",
             "--no-typescript",
             "--out-dir",
-            dist.to_str().ok_or("dist 路径非 UTF-8")?,
+            dist.to_str()
+                .ok_or("dist 路径非 UTF-8")?,
             "--out-name",
             CRATE_NAME,
-            wasm.to_str().ok_or("wasm 路径非 UTF-8")?,
+            wasm.to_str()
+                .ok_or("wasm 路径非 UTF-8")?,
         ],
         web_dir,
         "wasm-bindgen",
@@ -142,10 +149,7 @@ fn build_frontend(web_dir: &Path) -> Result<(), String> {
     for rel in ["index.html", "styles.css"] {
         copy_file(&web_dir.join(rel), &dist.join(rel))?;
     }
-    copy_file(
-        &web_dir.join("node_modules/three/build/three.module.js"),
-        &dist.join("three.module.js"),
-    )?;
+    copy_file(&web_dir.join("node_modules/three/build/three.module.js"), &dist.join("three.module.js"))?;
     copy_dir(&web_dir.join("js"), &dist.join("js"))?;
 
     Ok(())
@@ -178,10 +182,7 @@ fn run(program: &str, args: &[&str], cwd: &Path, what: &str) -> Result<(), Strin
         .collect::<Vec<_>>()
         .join("\n");
 
-    Err(format!(
-        "{what} 失败（退出码 {:?}）：\n{tail}",
-        output.status.code()
-    ))
+    Err(format!("{what} 失败（退出码 {:?}）：\n{tail}", output.status.code()))
 }
 
 /// 剔除外层 cargo 注入给 build script 的环境变量。
@@ -216,7 +217,9 @@ fn strip_inherited_cargo_env(cmd: &mut Command) {
 fn find_tool(name: &str) -> Result<PathBuf, String> {
     if let Ok(home) = std::env::var("CARGO_HOME") {
         for candidate in [format!("{name}.exe"), name.to_string()] {
-            let path = Path::new(&home).join("bin").join(candidate);
+            let path = Path::new(&home)
+                .join("bin")
+                .join(candidate);
             if path.is_file() {
                 return Ok(path);
             }

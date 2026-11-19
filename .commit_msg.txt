@@ -1,0 +1,57 @@
+feat: MaxSim 多向量与 BM25 词面召回
+
+按 docs/16 实现两条增强通道，实测给出结论（docs/19）。
+
+## 新增能力
+
+- `dayu-embedding::gguf`：进程内 GGUF 后端（llama-cpp-2）
+  - `GgufEmbeddingBackend`：Cls pooling 整句向量
+  - `GgufMultiVectorBackend`：None pooling 逐 token 向量
+  - 两者共用 `GgufInner`，模型只加载一次
+- `dayu-embedding::colbert`：`ColbertLinear` 裸 f16 加载 + `W@x+b`
+  - bge-m3 的 GGUF 不含 `colbert_linear`，需外挂权重
+- `dayu-flow::lexical`：BM25 索引（汉字 unigram+bigram，ASCII 词整体）
+
+## 配置（全部进 dayu-config，有默认值）
+
+- `MultiVectorConfig`：enabled/beta/bias/max_tokens/top_k/gate_min_cos/fingerprint_check/dim
+- `LexicalConfig`：enabled/k1/b/top_k/beta/bias
+
+## 存储
+
+多向量单独存节点 `MULTIVECTOR_BASE - ball_id`（`u64::MAX / 3`）：
+1024 维 × 32 token = 128 KB/球，塞进 Ball payload 会让所有读球路径被迫拖着它。
+
+## 关键设计
+
+1. **叠加式而非加权平均**：`cos + β·max(0, maxsim + bias − cos)`
+   加权平均会让 `cos=0.8, maxsim=0.2` 的球掉到 0.5，召回率下降。
+
+2. **`bias` 尺度校正**：实测 `maxsim_norm` 均值比 `cos` 低 0.03，
+   不校正时叠加项只有 19% 情况非零。
+
+3. **两条通道并行取 max，不串行叠加**：串行会让 BM25 先把错误球拉高，
+   MaxSim 再无空间，实测 A 类从 87.5% 掉到 75%。
+
+4. **BM25 池内相对归一化到 `[0.45, 0.70]`**：绝对尺度永不触发，
+   映射到 1.0 会压过余弦。
+
+## 实测结论（20 查询 × 30 球，bge-m3 GGUF）
+
+| 配置 | Top-1 | Top-3 | MRR |
+|:--|--:|--:|--:|
+| 纯余弦 | 85.0% | 100% | 0.925 |
+| +词面 | 85.0% | 95.0% | 0.910 |
+| +多向量 | 90.0% | 100% | 0.950 |
+| +两者 | 85.0% | 95.0% | 0.910 |
+
+- **多向量有效**：A 类语义改写 87.5% → 100%
+- **BM25 无效且有害**：Top-3 从 100% 掉到 95%
+- 生产默认：`multivec.enabled = true`，`lexical.enabled = false`
+
+## 其他
+
+- `rebuild_lexical_index`：启动时从全库重建 BM25 索引（内存索引重启即失）
+- `probe_starts`：暴露起始球选择，供评测观察重排效应
+- `build.ps1` / `build.bat`：MSVC 构建入口（cygwin bash 会破坏 PATH）
+- 577 测试通过，clippy 0 错误

@@ -218,11 +218,7 @@ pub fn meta_path(db_path: &str) -> PathBuf {
 /// - 无 meta 但库里有数据 → `MissingButNotEmpty`（来源不明，必须显式认领）
 /// - 指纹一致 → `Match`
 /// - 指纹不符 → `Mismatch`（维度可能相同，但向量空间不同）
-pub fn check_meta(
-    db_path: &str,
-    expected: &StoreMeta,
-    has_data: bool,
-) -> Result<MetaCheck, MetaError> {
+pub fn check_meta(db_path: &str, expected: &StoreMeta, has_data: bool) -> Result<MetaCheck, MetaError> {
     match read_meta(db_path)? {
         None if has_data => Ok(MetaCheck::MissingButNotEmpty),
         None => Ok(MetaCheck::Missing),
@@ -232,10 +228,7 @@ pub fn check_meta(
             } else {
                 Ok(MetaCheck::Mismatch {
                     stored: format!("{} ({}d, norm={})", stored.model_id, stored.dim, stored.normalized),
-                    current: format!(
-                        "{} ({}d, norm={})",
-                        expected.model_id, expected.dim, expected.normalized
-                    ),
+                    current: format!("{} ({}d, norm={})", expected.model_id, expected.dim, expected.normalized),
                 })
             }
         }
@@ -255,7 +248,10 @@ fn is_store_file(name: &str, stem: &str) -> bool {
     if name == stem {
         return true;
     }
-    let Some(suffix) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
+    let Some(suffix) = name
+        .strip_prefix(stem)
+        .and_then(|r| r.strip_prefix('.'))
+    else {
         return false;
     };
     matches!(suffix, "vec" | "wal" | "flush_ok" | "lock" | "gver" | "meta.json")
@@ -272,7 +268,9 @@ fn is_store_file(name: &str, stem: &str) -> bool {
 /// 只删已知后缀，不做通配删除——避免误伤同目录下的同名兄弟文件。
 pub fn remove_store(db_path: &str) -> Result<Vec<PathBuf>, std::io::Error> {
     let base = Path::new(db_path);
-    let dir = base.parent().unwrap_or_else(|| Path::new("."));
+    let dir = base
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
     let stem = base
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -285,7 +283,10 @@ pub fn remove_store(db_path: &str) -> Result<Vec<PathBuf>, std::io::Error> {
         Err(e) => return Err(e),
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = entry
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
         // 命中规则：完全同名，或「同名 + 已知后缀」
         if !is_store_file(&name, &stem) {
             continue;
@@ -308,18 +309,18 @@ mod tests {
         let base = fingerprint_of("m", 512, true);
         assert_ne!(base, fingerprint_of("m2", 512, true), "换模型必须换指纹");
         assert_ne!(base, fingerprint_of("m", 1024, true), "换维度必须换指纹");
-        assert_ne!(
-            base,
-            fingerprint_of("m", 512, false),
-            "归一化方式变了就是另一个空间"
-        );
+        assert_ne!(base, fingerprint_of("m", 512, false), "归一化方式变了就是另一个空间");
         assert_eq!(base, fingerprint_of("m", 512, true), "同参数必须稳定");
     }
 
     #[test]
     fn same_dim_different_model_is_mismatch() {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("x.tdb").to_string_lossy().into_owned();
+        let db = dir
+            .path()
+            .join("x.tdb")
+            .to_string_lossy()
+            .into_owned();
 
         let stored = StoreMeta::new("pizza-embed-zh-small", 512, true);
         write_meta(&db, &stored).unwrap();
@@ -327,10 +328,7 @@ mod tests {
         // 维度相同、模型不同：这正是 TriviumDB 拦不住的那一类
         let current = StoreMeta::new("bge-small-zh-v1.5", 512, true);
         assert_eq!(current.dim, stored.dim);
-        assert!(matches!(
-            check_meta(&db, &current, true).unwrap(),
-            MetaCheck::Mismatch { .. }
-        ));
+        assert!(matches!(check_meta(&db, &current, true).unwrap(), MetaCheck::Mismatch { .. }));
 
         // 完全一致才算 Match
         assert_eq!(check_meta(&db, &stored, true).unwrap(), MetaCheck::Match);
@@ -339,7 +337,11 @@ mod tests {
     #[test]
     fn empty_store_without_meta_can_be_created() {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("y.tdb").to_string_lossy().into_owned();
+        let db = dir
+            .path()
+            .join("y.tdb")
+            .to_string_lossy()
+            .into_owned();
         let expected = StoreMeta::new("m", 512, true);
         assert_eq!(check_meta(&db, &expected, false).unwrap(), MetaCheck::Missing);
     }
@@ -348,22 +350,20 @@ mod tests {
     fn populated_store_without_meta_requires_adoption() {
         // 这是 B 方案的核心：有数据但没 meta，来源不明，不能静默接管
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("z.tdb").to_string_lossy().into_owned();
+        let db = dir
+            .path()
+            .join("z.tdb")
+            .to_string_lossy()
+            .into_owned();
         let expected = StoreMeta::new("m", 512, true);
-        assert_eq!(
-            check_meta(&db, &expected, true).unwrap(),
-            MetaCheck::MissingButNotEmpty
-        );
+        assert_eq!(check_meta(&db, &expected, true).unwrap(), MetaCheck::MissingButNotEmpty);
     }
 
     #[test]
     fn meta_path_handles_trailing_slash_and_windows_sep() {
         assert_eq!(meta_path("/data/dayu.tdb"), PathBuf::from("/data/dayu.tdb.meta.json"));
         assert_eq!(meta_path("/data/dayu.tdb/"), PathBuf::from("/data/dayu.tdb.meta.json"));
-        assert_eq!(
-            meta_path(r"C:\data\dayu.tdb"),
-            PathBuf::from(r"C:\data\dayu.tdb.meta.json")
-        );
+        assert_eq!(meta_path(r"C:\data\dayu.tdb"), PathBuf::from(r"C:\data\dayu.tdb.meta.json"));
         assert_eq!(meta_path("dayu"), PathBuf::from("dayu.meta.json"));
     }
 
@@ -383,13 +383,7 @@ mod tests {
         ] {
             assert!(is_store_file(ok, stem), "{ok} 应被判定为库文件");
         }
-        for no in [
-            "dayu.tdb.bak",
-            "dayu.tdb2",
-            "other.tdb",
-            "dayu.tdbsomething",
-            "dayu.tdb.",
-        ] {
+        for no in ["dayu.tdb.bak", "dayu.tdb2", "other.tdb", "dayu.tdbsomething", "dayu.tdb."] {
             assert!(!is_store_file(no, stem), "{no} 不该被判定为库文件");
         }
     }
@@ -397,7 +391,11 @@ mod tests {
     #[test]
     fn remove_store_deletes_all_companion_files_but_not_neighbours() {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("dayu.tdb").to_string_lossy().into_owned();
+        let db = dir
+            .path()
+            .join("dayu.tdb")
+            .to_string_lossy()
+            .into_owned();
         let files = [
             "dayu.tdb",
             "dayu.tdb.vec",
@@ -407,9 +405,9 @@ mod tests {
             "dayu.tdb.meta.json",
             "dayu.tdb.lock",
             "dayu.tdb.flush_ok",
-            "dayu.tdb.bak",       // 用户自己备份的，不能删
-            "dayu.tdb2",          // 另一个库，不能删
-            "other.tdb",          // 另一个库，不能删
+            "dayu.tdb.bak", // 用户自己备份的，不能删
+            "dayu.tdb2",    // 另一个库，不能删
+            "other.tdb",    // 另一个库，不能删
         ];
         for f in files {
             std::fs::write(dir.path().join(f), b"x").unwrap();
@@ -418,7 +416,12 @@ mod tests {
         let removed = remove_store(&db).unwrap();
         let names: Vec<String> = removed
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
 
         assert_eq!(
@@ -434,8 +437,21 @@ mod tests {
                 "dayu.tdb.wal",
             ]
         );
-        assert!(dir.path().join("dayu.tdb.bak").exists(), "备份文件必须保留");
-        assert!(dir.path().join("dayu.tdb2").exists());
-        assert!(dir.path().join("other.tdb").exists());
+        assert!(
+            dir.path()
+                .join("dayu.tdb.bak")
+                .exists(),
+            "备份文件必须保留"
+        );
+        assert!(
+            dir.path()
+                .join("dayu.tdb2")
+                .exists()
+        );
+        assert!(
+            dir.path()
+                .join("other.tdb")
+                .exists()
+        );
     }
 }

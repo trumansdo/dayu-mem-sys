@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 dayu-core = { path = "../dayu-core" }
+dayu-chunk = { path = "../dayu-chunk" }
 dayu-domain = { path = "../dayu-domain" }
 dayu-storage = { path = "../dayu-storage" }
 dayu-config = { path = "../dayu-config" }

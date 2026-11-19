@@ -1,7 +1,7 @@
 //! 系统配置
 
-use serde::{Deserialize, Serialize};
 use super::enums::{BackendKind, InjectionMode, SplitMode};
+use serde::{Deserialize, Serialize};
 
 /// 系统配置（流动 + 结算 + 注入参数）
 ///
@@ -276,16 +276,156 @@ pub struct Config {
     pub implicit_correction_window_secs: u64,
     /// 判别器后端（条目 99）：`Rule` 不需要模型，`Ort` 需要 embedding 模型路径
     pub judge_backend: BackendKind,
-    /// 规则判别器的归属阈值（条目 8.3）
-    ///
-    /// 候选与已有球余弦超过它，判定为「同一条记忆」而不是起新念。
-    /// 只在 `judge_backend = "rule"` 时生效；`ort` 后端用模型自己的判断。
-    /// 条目 9.7「所有系数都要做成配置」——判别器阈值不该例外。
-    pub judge_belong_threshold: f64,
-
     // --- 新球创建参数 ---
     /// 新球创建（docs/01 条目 16/17/20/35）
     pub create: CreateConfig,
+
+    // --- 多向量与词面召回（docs/16） ---
+    /// 多向量通道（ColBERT MaxSim）
+    pub multivec: MultiVectorConfig,
+    /// 词面召回通道（BM25）
+    pub lexical: LexicalConfig,
+}
+
+/// 多向量通道配置（`docs/16` §5）
+///
+/// 双通道之一：球的摘要文本经 ColBERT 编码成 `N × dim` token 矩阵，
+/// 与 query 的 token 矩阵算 MaxSim，作为「词级证据」叠加到余弦上。
+///
+/// # 为什么是叠加而不是加权平均
+///
+/// 加权平均 `w·cos + (1-w)·maxsim` 会让两项都低的球得分更低——
+/// 本来 `cos=0.8` 的球可能因为 `maxsim=0.2` 被拉到 0.5，**召回率反而下降**。
+/// 叠加式 `cos + β·max(0, maxsim − cos)` 只在「词级证据强于整体语义」时
+/// 加分，最坏情况退化为纯余弦（`docs/16` §5.2.2）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultiVectorConfig {
+    /// 是否启用多向量通道
+    ///
+    /// 默认 `false`：需要 GGUF 后端 + ColBERT 权重，不是所有部署都有。
+    /// 打开后球写入时要多一次 token 级编码（约 +30% 写入耗时）。
+    pub enabled: bool,
+    /// 每个球最多保留多少 token 向量
+    ///
+    /// 32 是存储与召回质量的折中（`docs/16` §5.1）：
+    /// 1024 维 × 32 token × 4 字节 = 128 KB/球；
+    /// 1 万球 → 1.28 GB。再大就超出「本地单机」的内存预算。
+    ///
+    /// 截断取**前 N 个** token，不是随机采样——前 N 个包含标题、首句、
+    /// 主谓宾，信息密度最高。
+    pub max_tokens: usize,
+    /// 叠加系数 β
+    ///
+    /// `combined = cos + β·max(0, maxsim_norm − cos)`。
+    ///
+    /// 0.5 的含义：「词级证据比整体语义强多少，就补一半」。
+    /// 取 1.0 会让 MaxSim 完全覆盖余弦（丢掉整体语义），
+    /// 取 0 等于关掉通道。
+    pub beta: f64,
+    /// 尺度校正偏置（`combined_calibrated` 的 `bias`）
+    ///
+    /// 实测 bge-m3 的 `maxsim_norm` 均值比 `cos` 低约 0.03，
+    /// 不校正的话叠加项只有 19% 的情况非零。换模型需重测。
+    ///
+    /// 0.15 的依据：实测 beta=0.5/bias=0.15 时 Top-1 从 85% 提到 90%，
+    /// 且 A 类（语义改写）从 87.5% 提到 100%；bias=0.03 时通道几乎不触发。
+    pub bias: f64,
+    /// 候选池大小：对余弦 Top-K 个球算 MaxSim
+    ///
+    /// 不做全库 MaxSim 的原因：MaxSim 是 `O(n_tokens × m_tokens × dim)`，
+    /// 比一次点积贵 2–3 个数量级。先用余弦粗筛，只对可能入选的球精算。
+    ///
+    /// 64 的依据：`start_top_n` 默认 3，`start_ball_relative_threshold` 0.85
+    /// 意味着实际入选的球通常在余弦 Top-10 内；64 留 6 倍余量。
+    pub top_k: usize,
+    /// 余弦门限：低于此值的球不算 MaxSim
+    ///
+    /// `docs/16` §5.2.3 要点 4：余弦极低说明「根本不是同一件事」，
+    /// 此时 MaxSim 再高也是噪声（共享几个虚词就能拉高）。
+    pub gate_min_cos: f64,
+    /// 是否校验内容指纹
+    ///
+    /// 球的内容列表变了（追加/淘汰），旧的多向量就过期了。
+    /// 打开时发现指纹不符 → 跳过该球（不回退到重算，避免在 recall 路径上
+    /// 触发写入）。
+    pub fingerprint_check: bool,
+    /// token 向量维度；`0` → 由后端决定
+    ///
+    /// bge-m3 的 `colbert_linear` 输出 1024 维；独立小模型可能是 128 维。
+    /// 填 0 时从 `MultiVectorBackend::token_dim()` 取。
+    pub dim: usize,
+}
+
+impl Default for MultiVectorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_tokens: 32,
+            beta: 0.5,
+            bias: 0.15,
+            top_k: 64,
+            gate_min_cos: 0.2,
+            fingerprint_check: true,
+            dim: 0,
+        }
+    }
+}
+
+/// 词面召回配置（`docs/16` §3.5）
+///
+/// 第二条通道：BM25 词面匹配。与多向量的区别是**不需要模型**——
+/// 纯统计，靠词频和文档频率。
+///
+/// # 为什么需要它
+///
+/// 嵌入模型对「专有名词、型号、编号、错误码」这类**低频精确串**天然不敏感：
+/// `HTTP 502` 和 `HTTP 503` 在语义空间里几乎重合。BM25 靠精确词匹配
+/// 把这类查询救回来（`docs/16` §3.1 场景 5/12）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LexicalConfig {
+    /// 是否启用词面召回
+    pub enabled: bool,
+    /// BM25 词频饱和参数 k1
+    ///
+    /// 1.2 是经典默认（Robertson & Walker 1994）：
+    /// 词频到第 2–3 次后收益迅速递减，k1 控制饱和速度。
+    pub k1: f64,
+    /// BM25 长度归一化参数 b
+    ///
+    /// 0.75 是经典默认：0 = 完全不归一化（长文档占优），
+    /// 1 = 完全归一化（长文档被过度惩罚）。
+    pub b: f64,
+    /// 候选池大小
+    pub top_k: usize,
+    /// 叠加系数
+    ///
+    /// 与 `multivec.beta` 同构：`combined = cos + β·max(0, bm25_norm − cos)`。
+    /// 取值比多向量略高（0.6），因为 BM25 的精确匹配证据更可靠。
+    pub beta: f64,
+    /// 尺度校正偏置
+    ///
+    /// 与 `MultiVectorConfig::bias` 同构。BM25 的归一化分数
+    /// `1 - exp(-score/8)` 典型在 0.3–0.6，而余弦在 0.5–0.9，
+    /// 不校正时 `max(0, bm25 − cos)` 几乎恒为 0。
+    ///
+    /// 0.25 的依据：单个强匹配词的 BM25 归一化分约 0.35–0.55，
+    /// 与典型余弦的差距约 0.2–0.3。
+    pub bias: f64,
+}
+
+impl Default for LexicalConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            k1: 1.2,
+            b: 0.75,
+            top_k: 64,
+            beta: 0.6,
+            bias: 0.25,
+        }
+    }
 }
 
 /// 新球创建配置（`docs/01` 条目 16/17/20/35）
@@ -295,15 +435,21 @@ pub struct Config {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreateConfig {
-    /// 新球初始大小保底值：`size = size_init_min + 显著性 × size_init_factor`
+    /// 新球初始大小
     ///
     /// 存在的理由：初始大小接近零的球释放的补充不足以突破任何中等阻力管道，
     /// 会变成永远扩散不出去的「死球」。这个保底值保证新球至少能扩散一次。
-    pub size_init_min: f64,
-    /// 显著性 → 初始大小的敏感度
     ///
-    /// 强烈的念刚产生时就更有分量：显著性 0.8 的球初始约 0.5，
-    /// 显著性 0.5 的球初始约 0.35。
+    /// **所有新球初始一样大**——「这个念有多重」不靠事前估计，靠事后演化：
+    /// 被反复召回的球在结算时自然变大（条目 7.4），长期不用的自然衰减（`R(t)`）。
+    /// 早期实现用 `size_init_min + 显著性 × size_init_factor` 按判别器给的显著性
+    /// 加权，但「值不值得记」只能事后知道，事前给一个值等于用猜测替代演化，
+    /// 已废除（`docs/14` 12.15）。
+    pub size_init_min: f64,
+    /// 单位强化量：确认/归属已有球时叠加到 `size` 的增量
+    ///
+    /// 名字里的 `init` 是历史残留（它曾经是「显著性 → 初始大小」的系数）。
+    /// 现在 `size` 不再随显著性变化，这个值只用于条目 7.4 的强化。
     pub size_init_factor: f64,
     /// 稳定性初始值（天）
     ///
@@ -599,8 +745,9 @@ impl Default for Config {
             pipe_archive_inactive_days: 180.0,
             pipe_archive_thickness_threshold: 0.01,
             judge_backend: BackendKind::Rule,
-            judge_belong_threshold: 0.90,
             create: CreateConfig::default(),
+            multivec: MultiVectorConfig::default(),
+            lexical: LexicalConfig::default(),
         }
     }
 }

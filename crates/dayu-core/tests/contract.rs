@@ -10,29 +10,20 @@
 
 use std::sync::Arc;
 
-use dayu_core::correction::CorrectionOp;
 use dayu_core::DayuCore;
+use dayu_core::correction::CorrectionOp;
 use dayu_domain::traits::StorageBackend;
-use dayu_domain::types::{
-    Ball, BallId, BallStatus, Config, ContentEncoding, ContentId, ContentStatus, TurnId,
-};
+use dayu_domain::types::{Ball, BallId, BallStatus, Config, ContentEncoding, ContentId, ContentStatus, TurnId};
 use dayu_storage::testing::{seed, temp_store};
 
 fn core() -> DayuCore {
-    DayuCore::new(
-        Arc::new(Config::default()),
-        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
-    )
-    .expect("[TEST] 构造 DayuCore 失败")
+    DayuCore::new(Arc::new(Config::default()), Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)))
+        .expect("[TEST] 构造 DayuCore 失败")
 }
 
 /// 三个球：A—B 余弦 0.95、B—C 余弦 0.95、A—C 余弦 0.805（低于默认 0.88）
 fn transitive() -> Vec<dayu_domain::types::Ball> {
-    vec![
-        ball(1, 5.0, [1.0, 0.0]),
-        ball(2, 3.0, [0.95, 0.3122]),
-        ball(3, 2.0, [0.805, 0.593]),
-    ]
+    vec![ball(1, 5.0, [1.0, 0.0]), ball(2, 3.0, [0.95, 0.3122]), ball(3, 2.0, [0.805, 0.593])]
 }
 
 fn ball(id: u64, size: f64, xy: [f32; 2]) -> dayu_domain::types::Ball {
@@ -44,7 +35,7 @@ fn ball(id: u64, size: f64, xy: [f32; 2]) -> dayu_domain::types::Ball {
         source: TurnId(format!("turn-{id}")),
         injected_count: 0,
         status: ContentStatus::Active,
-    created_at: Some(chrono::Utc::now()),
+        created_at: Some(chrono::Utc::now()),
     }];
     b
 }
@@ -53,17 +44,24 @@ fn ball(id: u64, size: f64, xy: [f32; 2]) -> dayu_domain::types::Ball {
 async fn merge_sweep_report_is_consistent_with_store() {
     let store = temp_store();
     seed(&store, transitive(), vec![]).await;
-    let before = store.list_balls(Some(BallStatus::Active)).await.unwrap().len();
+    let before = store
+        .list_balls(Some(BallStatus::Active))
+        .await
+        .unwrap()
+        .len();
 
-    let report = core().merge_sweep(&store).await.unwrap();
+    let report = core()
+        .merge_sweep(&store)
+        .await
+        .unwrap();
 
-    let after = store.list_balls(Some(BallStatus::Active)).await.unwrap().len();
+    let after = store
+        .list_balls(Some(BallStatus::Active))
+        .await
+        .unwrap()
+        .len();
     assert_eq!(report.scanned, before, "scanned 必须是扫描到的 Active 球数");
-    assert_eq!(
-        report.balls_removed,
-        before - after,
-        "报告里的删除数必须等于库里真实减少的球数"
-    );
+    assert_eq!(report.balls_removed, before - after, "报告里的删除数必须等于库里真实减少的球数");
     assert_eq!(report.merged, 1, "传递相似应归为一个簇");
     assert!(!report.dry_run);
     assert!(after < before);
@@ -76,19 +74,22 @@ async fn merge_sweep_dry_run_never_writes() {
 
     let mut config = Config::default();
     config.merge.dry_run = true;
-    let core = DayuCore::new(
-        Arc::new(config),
-        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
-    )
-    .unwrap();
+    let core = DayuCore::new(Arc::new(config), Arc::new(dayu_embedding::TestEmbeddingBackend::new(8))).unwrap();
 
-    let report = core.merge_sweep(&store).await.unwrap();
+    let report = core
+        .merge_sweep(&store)
+        .await
+        .unwrap();
 
     assert!(report.dry_run);
     assert_eq!(report.clusters, 1, "试运行仍要统计出簇");
     assert_eq!(report.merged, 0, "试运行不能真的合并");
     assert_eq!(
-        store.list_balls(None).await.unwrap().len(),
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
         3,
         "试运行后库里必须一个球都没少"
     );
@@ -100,18 +101,26 @@ async fn create_ball_returns_existing_id_when_absorbed() {
     seed(&store, vec![ball(1, 8.0, [0.6, 0.6])], vec![]).await;
 
     let got = core()
-        .create_ball(&store, "同一个意思换个说法", &[0.6; 2], 1.0)
+        .create_ball(&store, "同一个意思换个说法", &[0.6; 2])
         .await
         .unwrap();
 
     assert_eq!(got, BallId(1), "命中兜底时必须返回已有球的 id");
     assert_eq!(
-        store.list_balls(None).await.unwrap().len(),
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
         1,
         "不该新建球"
     );
 
-    let ball = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let ball = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(ball.content_list.len(), 2, "新内容要并进 content_list");
 }
 
@@ -143,7 +152,10 @@ async fn negate_reduces_size_marks_contested_and_audits() {
     assert_eq!(out.size_after, 4.0, "severity 1.0 × negate_ratio 0.5 → 砍一半");
     assert_eq!(out.status_after, BallStatus::Contested, "单次否定只标争议，不删除");
 
-    let logs = core.correction_logs(&store).await.unwrap();
+    let logs = core
+        .correction_logs(&store)
+        .await
+        .unwrap();
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].id, out.log_id);
     assert!(logs[0].reversible, "软操作必须可逆");
@@ -167,7 +179,6 @@ async fn confirm_is_the_mirror_of_negate() {
             &store,
             CorrectionOp::Confirm {
                 ball_id: BallId(1),
-                significance: 1.0,
                 reason: "用户确认".into(),
             },
         )
@@ -196,7 +207,11 @@ async fn forget_is_soft_by_default() {
     .await
     .unwrap();
 
-    let b = store.get_ball(BallId(1)).await.unwrap().expect("软删后球仍在");
+    let b = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .expect("软删后球仍在");
     assert_eq!(b.status, BallStatus::Archived);
     assert_eq!(b.ball_stored_size, 5.0, "软删不动强度");
 }
@@ -220,11 +235,32 @@ async fn hard_forget_is_irreversible_but_audited() {
         .await
         .unwrap();
 
-    assert!(store.get_ball(BallId(1)).await.unwrap().is_none(), "硬删后球没了");
-    assert!(!store.list_correction_logs().await.unwrap()[0].reversible);
-    assert!(core.undo(&store, out.log_id).await.is_err(), "硬删不可回滚");
+    assert!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .is_none(),
+        "硬删后球没了"
+    );
+    assert!(
+        !store
+            .list_correction_logs()
+            .await
+            .unwrap()[0]
+            .reversible
+    );
+    assert!(
+        core.undo(&store, out.log_id)
+            .await
+            .is_err(),
+        "硬删不可回滚"
+    );
     assert_eq!(
-        core.correction_logs(&store).await.unwrap().len(),
+        core.correction_logs(&store)
+            .await
+            .unwrap()
+            .len(),
         1,
         "日志必须保留——它是「这个球曾经存在过」的唯一记录"
     );
@@ -248,15 +284,32 @@ async fn undo_restores_soft_deleted_state() {
         )
         .await
         .unwrap();
-    assert_eq!(store.get_ball(BallId(1)).await.unwrap().unwrap().status, BallStatus::Contested);
+    assert_eq!(
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        BallStatus::Contested
+    );
 
-    core.undo(&store, out.log_id).await.unwrap();
+    core.undo(&store, out.log_id)
+        .await
+        .unwrap();
 
-    let restored = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let restored = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(restored.ball_stored_size, 6.0, "强度按日志回补");
     assert_eq!(restored.status, BallStatus::Active, "状态回滚");
     assert_eq!(
-        core.correction_logs(&store).await.unwrap().len(),
+        core.correction_logs(&store)
+            .await
+            .unwrap()
+            .len(),
         2,
         "回滚本身也写日志（回退的回退）"
     );
@@ -268,15 +321,16 @@ async fn remove_content_deducts_proportionally() {
     let store = temp_store();
     let core = core();
     let mut b = ball(1, 6.0, [0.6, 0.6]);
-    b.content_list.push(dayu_domain::types::Content {
-        id: ContentId(8),
-        text: "第二条".into(),
-        encoding: ContentEncoding::Raw,
-        source: TurnId("turn-2".into()),
-        injected_count: 0,
-        status: ContentStatus::Active,
-    created_at: Some(chrono::Utc::now()),
-    });
+    b.content_list
+        .push(dayu_domain::types::Content {
+            id: ContentId(8),
+            text: "第二条".into(),
+            encoding: ContentEncoding::Raw,
+            source: TurnId("turn-2".into()),
+            injected_count: 0,
+            status: ContentStatus::Active,
+            created_at: Some(chrono::Utc::now()),
+        });
     seed(&store, vec![b], vec![]).await;
 
     let out = core
@@ -293,9 +347,17 @@ async fn remove_content_deducts_proportionally() {
 
     // 两条内容各占一半
     assert!((out.size_after - 3.0).abs() < 1e-9, "实际 {}", out.size_after);
-    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(after.content_list.len(), 2, "内容软删，不物理移除");
-    let removed = after.content_list.iter().find(|c| c.id == ContentId(8)).unwrap();
+    let removed = after
+        .content_list
+        .iter()
+        .find(|c| c.id == ContentId(8))
+        .unwrap();
     assert_eq!(removed.status, ContentStatus::Archived);
 }
 
@@ -318,7 +380,10 @@ async fn correcting_missing_target_still_audits() {
         .unwrap();
 
     assert!(!out.applied, "目标不存在时不做状态变更");
-    let logs = core.correction_logs(&store).await.unwrap();
+    let logs = core
+        .correction_logs(&store)
+        .await
+        .unwrap();
     assert_eq!(logs.len(), 1, "但意图必须留痕");
     assert!(logs[0].old_value.is_null());
 }
@@ -332,22 +397,24 @@ async fn implicit_contradiction_marks_contested_only() {
 
     // 注入球嵌入 [0.6, 0.6]，用户后续输入与之正交 → 余弦 0 < 阈值 0.3
     let marked = core
-        .detect_implicit_correction(
-            &store,
-            &[(BallId(1), vec![0.6, 0.6])],
-            &[0.6, -0.6],
-            "其实我喜欢简洁一点",
-        )
+        .detect_implicit_correction(&store, &[(BallId(1), vec![0.6, 0.6])], &[0.6, -0.6], "其实我喜欢简洁一点")
         .await
         .unwrap();
 
     assert_eq!(marked, vec![BallId(1)]);
-    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(after.status, BallStatus::Contested);
     assert_eq!(after.ball_stored_size, 7.0, "隐式纠正不扣强度");
     assert_eq!(after.ball_stability, 7.0, "隐式纠正不重置 S");
 
-    let logs = core.correction_logs(&store).await.unwrap();
+    let logs = core
+        .correction_logs(&store)
+        .await
+        .unwrap();
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].source, "user_implicit");
     assert!(logs[0].reversible);
@@ -367,7 +434,12 @@ async fn consistent_input_marks_nothing() {
 
     assert!(marked.is_empty());
     assert_eq!(
-        store.get_ball(BallId(1)).await.unwrap().unwrap().status,
+        store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
         BallStatus::Active
     );
 }
@@ -387,14 +459,21 @@ async fn contested_ball_is_not_remarked_but_still_searchable() {
         .unwrap();
     assert!(marked.is_empty(), "已经争议的不重复标记");
     assert_eq!(
-        core.correction_logs(&store).await.unwrap().len(),
+        core.correction_logs(&store)
+            .await
+            .unwrap()
+            .len(),
         0,
         "不该写多余日志"
     );
 
-    let hits = store.search_by_embedding(&[0.6, 0.6], 5).await.unwrap();
+    let hits = store
+        .search_by_embedding(&[0.6, 0.6], 5)
+        .await
+        .unwrap();
     assert!(
-        hits.iter().any(|(id, _)| *id == BallId(1)),
+        hits.iter()
+            .any(|(id, _)| *id == BallId(1)),
         "contested 球必须仍可被检索到——它只是有争议，不是不存在"
     );
 }
@@ -426,12 +505,15 @@ async fn archived_ball_is_not_lit_as_intermediate() {
     )
     .await;
 
-    let blocks = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
-    let injected: Vec<BallId> = blocks.iter().flat_map(|b| b.ball_ids.clone()).collect();
-    assert!(
-        !injected.contains(&BallId(2)),
-        "归档球作为中间节点不该被点亮、更不该被注入"
-    );
+    let blocks = core
+        .recall(&store, &[0.6, 0.6])
+        .await
+        .unwrap();
+    let injected: Vec<BallId> = blocks
+        .iter()
+        .flat_map(|b| b.ball_ids.clone())
+        .collect();
+    assert!(!injected.contains(&BallId(2)), "归档球作为中间节点不该被点亮、更不该被注入");
 }
 
 // ============================================================
@@ -446,7 +528,7 @@ fn content(id: u64, text: &str) -> dayu_domain::types::Content {
         source: TurnId(format!("turn-{id}")),
         injected_count: 0,
         status: ContentStatus::Active,
-    created_at: Some(chrono::Utc::now()),
+        created_at: Some(chrono::Utc::now()),
     }
 }
 
@@ -456,28 +538,26 @@ async fn split_separates_incoherent_cluster() {
     let store = temp_store();
 
     let mut b = ball(1, 9.0, [0.6, 0.6]);
-    b.content_list = vec![
-        content(0, "养猫"),
-        content(1, "养猫的注意事项"),
-        content(2, "股票估值"),
-    ];
+    b.content_list = vec![content(0, "养猫"), content(1, "养猫的注意事项"), content(2, "股票估值")];
     seed(&store, vec![b], vec![]).await;
 
     let mut fixed = dayu_core::split::FixedEmbeddings::default();
-    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
-    fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
-    fixed.0.insert("股票估值".into(), vec![0.0, 1.0]);
+    fixed
+        .0
+        .insert("养猫".into(), vec![1.0, 0.0]);
+    fixed
+        .0
+        .insert("养猫的注意事项".into(), vec![0.98, 0.2]);
+    fixed
+        .0
+        .insert("股票估值".into(), vec![0.0, 1.0]);
 
     // 默认 min_contents = 5，这个用例只有 3 条内容——降低到 3 才能测到判据本身
     let mut cfg = Config::default();
     cfg.split.min_contents = 3;
-    let core = DayuCore::new(
-        Arc::new(cfg),
-        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
-    )
-    .unwrap();
+    let core = DayuCore::new(Arc::new(cfg), Arc::new(dayu_embedding::TestEmbeddingBackend::new(8))).unwrap();
 
-    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1), core.now())
         .await
         .unwrap()
         .expect("内聚度不足，应当分裂");
@@ -485,8 +565,16 @@ async fn split_separates_incoherent_cluster() {
     assert_eq!(out.clusters, 2);
     assert_eq!(out.created.len(), 1);
 
-    let kept = store.get_ball(BallId(1)).await.unwrap().unwrap();
-    let new = store.get_ball(out.created[0]).await.unwrap().unwrap();
+    let kept = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
+    let new = store
+        .get_ball(out.created[0])
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(kept.content_list.len(), 2, "最大簇留在原球");
     assert_eq!(new.content_list.len(), 1);
 
@@ -495,7 +583,10 @@ async fn split_separates_incoherent_cluster() {
     assert!((kept.ball_stored_size - 6.0).abs() < 1e-9);
     assert!((new.ball_stored_size - 3.0).abs() < 1e-9);
 
-    let logs = core.correction_logs(&store).await.unwrap();
+    let logs = core
+        .correction_logs(&store)
+        .await
+        .unwrap();
     assert_eq!(logs.len(), 1, "分裂必须留审计");
     assert_eq!(logs[0].correction_type, dayu_domain::types::CorrectionType::SplitBall);
 }
@@ -510,23 +601,30 @@ async fn coherent_ball_is_not_split() {
     seed(&store, vec![b], vec![]).await;
 
     let mut fixed = dayu_core::split::FixedEmbeddings::default();
-    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
-    fixed.0.insert("养猫的注意事项".into(), vec![0.98, 0.2]);
+    fixed
+        .0
+        .insert("养猫".into(), vec![1.0, 0.0]);
+    fixed
+        .0
+        .insert("养猫的注意事项".into(), vec![0.98, 0.2]);
 
     // 条数降到 2，确保不是因为「条数不够」而跳过，而是真的因为内聚度高
     let mut cfg = Config::default();
     cfg.split.min_contents = 2;
-    let core = DayuCore::new(
-        Arc::new(cfg),
-        Arc::new(dayu_embedding::TestEmbeddingBackend::new(8)),
-    )
-    .unwrap();
+    let core = DayuCore::new(Arc::new(cfg), Arc::new(dayu_embedding::TestEmbeddingBackend::new(8))).unwrap();
 
-    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1), core.now())
         .await
         .unwrap();
     assert!(out.is_none(), "内聚度足够，不该分裂");
-    assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+    assert_eq!(
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// 条目 63：内容条数不够 `min_contents` → 连判断都不做
@@ -540,16 +638,27 @@ async fn too_few_contents_is_not_even_evaluated() {
     seed(&store, vec![b], vec![]).await;
 
     let mut fixed = dayu_core::split::FixedEmbeddings::default();
-    fixed.0.insert("养猫".into(), vec![1.0, 0.0]);
-    fixed.0.insert("股票估值".into(), vec![0.0, 1.0]);
+    fixed
+        .0
+        .insert("养猫".into(), vec![1.0, 0.0]);
+    fixed
+        .0
+        .insert("股票估值".into(), vec![0.0, 1.0]);
 
     // 两条内容余弦 0，内聚度 0，但 min_contents = 5 让它们不该被拆
     let core = core();
-    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1))
+    let out = dayu_core::split::split_ball(core.config(), &store, &fixed, BallId(1), core.now())
         .await
         .unwrap();
     assert!(out.is_none(), "内容太少不该分裂，哪怕内聚度为 0");
-    assert_eq!(store.list_balls(None).await.unwrap().len(), 1);
+    assert_eq!(
+        store
+            .list_balls(None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// 条目 43：管道归档需要「久未走通」与「已细到几乎不存在」两个条件同时满足
@@ -577,12 +686,7 @@ async fn archive_sweep_retires_only_stale_thin_pipes() {
 
     seed(
         &store,
-        vec![
-            ball(0, 5.0, [0.6, 0.6]),
-            ball(1, 5.0, [0.6, 0.6]),
-            ball(2, 5.0, [0.6, 0.6]),
-            ball(3, 5.0, [0.6, 0.6]),
-        ],
+        vec![ball(0, 5.0, [0.6, 0.6]), ball(1, 5.0, [0.6, 0.6]), ball(2, 5.0, [0.6, 0.6]), ball(3, 5.0, [0.6, 0.6])],
         vec![
             mk(0, 0.005, old),   // 久未走通 + 极细 → 归档
             mk(1, 0.9, old),     // 久未走通但很粗 → 保留（强关联）
@@ -591,10 +695,16 @@ async fn archive_sweep_retires_only_stale_thin_pipes() {
     )
     .await;
 
-    let report = core.archive_sweep(&store).await.unwrap();
+    let report = core
+        .archive_sweep(&store)
+        .await
+        .unwrap();
     assert_eq!(report.archived_pipes, 1);
 
-    let pipes = store.list_pipes().await.unwrap();
+    let pipes = store
+        .list_pipes()
+        .await
+        .unwrap();
     let retired: Vec<_> = pipes
         .iter()
         .filter(|p| p.status == dayu_domain::types::PipeStatus::Archived)
@@ -614,14 +724,17 @@ async fn settlement_is_visible_immediately_after_recall() {
     let core = core();
     seed(&store, vec![ball(1, 5.0, [0.6, 0.6])], vec![]).await;
 
-    let _ = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+    let _ = core
+        .recall(&store, &[0.6, 0.6])
+        .await
+        .unwrap();
 
-    let after = store.get_ball(BallId(1)).await.unwrap().unwrap();
-    assert!(
-        after.ball_stored_size > 5.0,
-        "recall 返回时强化必须已落库，实际 {}",
-        after.ball_stored_size
-    );
+    let after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after.ball_stored_size > 5.0, "recall 返回时强化必须已落库，实际 {}", after.ball_stored_size);
     assert!(after.last_watered > chrono::DateTime::<chrono::Utc>::MIN_UTC);
 }
 
@@ -630,19 +743,16 @@ async fn settlement_is_visible_immediately_after_recall() {
 async fn identical_input_produces_identical_injection() {
     let store = temp_store();
     let core = core();
-    seed(
-        &store,
-        vec![
-            ball(1, 5.0, [0.6, 0.6]),
-            ball(2, 5.0, [0.6, 0.6]),
-            ball(3, 5.0, [0.6, 0.6]),
-        ],
-        vec![],
-    )
-    .await;
+    seed(&store, vec![ball(1, 5.0, [0.6, 0.6]), ball(2, 5.0, [0.6, 0.6]), ball(3, 5.0, [0.6, 0.6])], vec![]).await;
 
-    let first = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
-    let second = core.recall(&store, &[0.6, 0.6], 1.0).await.unwrap();
+    let first = core
+        .recall(&store, &[0.6, 0.6])
+        .await
+        .unwrap();
+    let second = core
+        .recall(&store, &[0.6, 0.6])
+        .await
+        .unwrap();
 
     let keys = |blocks: &[dayu_domain::types::InjectionBlock]| {
         blocks
@@ -650,11 +760,7 @@ async fn identical_input_produces_identical_injection() {
             .map(|b| (b.ball_ids.clone(), b.rendered.clone()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        keys(&first),
-        keys(&second),
-        "同一输入两次召回的注入顺序与文本必须完全一致"
-    );
+    assert_eq!(keys(&first), keys(&second), "同一输入两次召回的注入顺序与文本必须完全一致");
 }
 
 /// 条目 81：多 task 并发读 + 单写，不丢更新、不 panic
@@ -664,7 +770,9 @@ async fn concurrent_reads_and_writes_do_not_lose_updates() {
     let core = Arc::new(core());
     seed(
         &store,
-        (0..8).map(|i| ball(i, 1.0, [0.6, 0.6])).collect(),
+        (0..8)
+            .map(|i| ball(i, 1.0, [0.6, 0.6]))
+            .collect(),
         vec![],
     )
     .await;
@@ -676,7 +784,9 @@ async fn concurrent_reads_and_writes_do_not_lose_updates() {
         let c = Arc::clone(&core);
         tasks.push(tokio::spawn(async move {
             for _ in 0..10 {
-                let _ = c.recall(&*s, &[0.6, 0.6], 1.0).await;
+                let _ = c
+                    .recall(&*s, &[0.6, 0.6])
+                    .await;
             }
         }));
     }
@@ -687,17 +797,22 @@ async fn concurrent_reads_and_writes_do_not_lose_updates() {
         tasks.push(tokio::spawn(async move {
             for k in 0..10 {
                 let _ = c
-                    .create_ball(&*s, &format!("并发写入 {i}-{k}"), &[0.6, 0.6], 1.0)
+                    .create_ball(&*s, &format!("并发写入 {i}-{k}"), &[0.6, 0.6])
                     .await;
             }
         }));
     }
     for t in tasks {
-        t.await.expect("并发任务不该 panic");
+        t.await
+            .expect("并发任务不该 panic");
     }
 
     // 8 个原始球 + 20 次写入（可能被兜底吸收，但绝不该丢球）
-    let count = store.list_balls(None).await.unwrap().len();
+    let count = store
+        .list_balls(None)
+        .await
+        .unwrap()
+        .len();
     assert!(count >= 8, "原始球不能丢，实际 {count}");
 }
 
@@ -712,8 +827,13 @@ async fn reopening_after_crash_replays_wal() {
     if std::env::var("DAYU_CRASH_CHILD").is_ok() {
         let path = std::env::var("DAYU_CRASH_DB").expect("子进程需要 DAYU_CRASH_DB");
         let store = dayu_storage::TriviumStorage::with_dim(&path, 2).unwrap();
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball(1, 5.0, [0.6, 0.6])).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball(1, 5.0, [0.6, 0.6]))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         // 不给 Drop 机会
         std::process::abort();
@@ -721,7 +841,10 @@ async fn reopening_after_crash_replays_wal() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("crash.tdb");
-    let path_str = path.to_str().unwrap().to_string();
+    let path_str = path
+        .to_str()
+        .unwrap()
+        .to_string();
 
     let exe = std::env::current_exe().expect("取测试二进制路径");
     let status = std::process::Command::new(exe)
@@ -733,7 +856,10 @@ async fn reopening_after_crash_replays_wal() {
     assert!(!status.success(), "子进程应被 abort 终止");
 
     let reopened = dayu_storage::TriviumStorage::with_dim(&path_str, 2).unwrap();
-    let ball = reopened.get_ball(BallId(1)).await.unwrap();
+    let ball = reopened
+        .get_ball(BallId(1))
+        .await
+        .unwrap();
     assert!(ball.is_some(), "已提交事务必须在 WAL 重放后存活");
     assert_eq!(ball.unwrap().ball_stored_size, 5.0);
 }
@@ -758,24 +884,36 @@ async fn archive_turn_detects_contradiction_against_last_recall() {
 
     // 1. 注入：query 与 A 同向 → A 被注入 → 内核记快照
     let out = core
-        .recall_with_qid(&store, &[1.0, 0.0], 1.0, dayu_domain::types::QueryId("q-1".into()), Some("猫"))
+        .recall_with_qid(&store, &[1.0, 0.0], dayu_domain::types::QueryId("q-1".into()), Some("猫"))
         .await
         .unwrap();
     assert!(!out.injection_blocks.is_empty(), "应有注入块");
-    let snap = store.latest_injection_snapshot().await.unwrap();
+    let snap = store
+        .latest_injection_snapshot()
+        .await
+        .unwrap();
     assert!(snap.is_some(), "recall 必须留下注入快照");
     assert_eq!(snap.unwrap().qid, "q-1");
 
     // 2. 下一轮：用户输入与 A 正交（cos=0 < 阈值 0.3）→ 判为矛盾
     // 注入时 A 被强化过，所以记的是「标记前后的相对变化」
-    let size_before = store.get_ball(BallId(1)).await.unwrap().unwrap().ball_stored_size;
+    let size_before = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap()
+        .ball_stored_size;
     let outcome = core
-        .archive_turn(&store, "我其实很讨厌猫", &[0.0, 1.0], 1.0)
+        .archive_turn(&store, "我其实很讨厌猫", &[0.0, 1.0])
         .await
         .unwrap();
     assert_eq!(outcome.contested, vec![BallId(1)], "应标记 contested");
 
-    let a_after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let a_after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(a_after.status, BallStatus::Contested, "只标争议，不删");
     assert!(
         (a_after.ball_stored_size - size_before).abs() < 1e-9,
@@ -791,7 +929,7 @@ async fn archive_turn_without_snapshot_marks_nothing() {
     seed(&store, vec![ball(1, 5.0, [1.0, 0.0])], vec![]).await;
 
     let outcome = core()
-        .archive_turn(&store, "随便说点什么", &[0.0, 1.0], 1.0)
+        .archive_turn(&store, "随便说点什么", &[0.0, 1.0])
         .await
         .unwrap();
 
@@ -807,23 +945,21 @@ async fn archive_turn_keeps_status_when_semantically_consistent() {
     seed(&store, vec![a], vec![]).await;
 
     let core = core();
-    core.recall_with_qid(
-        &store,
-        &[1.0, 0.0],
-        1.0,
-        dayu_domain::types::QueryId("q-2".into()),
-        Some("猫"),
-    )
-    .await
-    .unwrap();
+    core.recall_with_qid(&store, &[1.0, 0.0], dayu_domain::types::QueryId("q-2".into()), Some("猫"))
+        .await
+        .unwrap();
 
     // 用户继续聊猫（cos ≈ 1）→ 不该标矛盾
     let outcome = core
-        .archive_turn(&store, "我家猫今天又拆家了", &[0.98, 0.2], 1.0)
+        .archive_turn(&store, "我家猫今天又拆家了", &[0.98, 0.2])
         .await
         .unwrap();
     assert!(outcome.contested.is_empty(), "语义一致不该标争议");
 
-    let a_after = store.get_ball(BallId(1)).await.unwrap().unwrap();
+    let a_after = store
+        .get_ball(BallId(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(a_after.status, BallStatus::Active);
 }

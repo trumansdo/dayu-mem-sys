@@ -39,7 +39,9 @@ impl QueryId {
     /// 生成新的查询标识
     pub fn new() -> Self {
         static SEQ: AtomicU32 = AtomicU32::new(0);
-        let ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        let ms = chrono::Utc::now()
+            .timestamp_millis()
+            .max(0) as u64;
         let seq = SEQ.fetch_add(1, Ordering::Relaxed) & 0xFFFF;
         let pid = std::process::id() & 0xFFFF;
         Self(format!("{ms:013x}{seq:04x}{pid:04x}"))
@@ -86,7 +88,17 @@ mod tests {
     #[test]
     fn query_id_reuses_non_empty_input() {
         assert_eq!(QueryId::from_input(Some("given")).as_str(), "given");
-        assert_eq!(QueryId::from_input(Some("  ")).as_str().len(), 21);
-        assert_eq!(QueryId::from_input(None).as_str().len(), 21);
+        assert_eq!(
+            QueryId::from_input(Some("  "))
+                .as_str()
+                .len(),
+            21
+        );
+        assert_eq!(
+            QueryId::from_input(None)
+                .as_str()
+                .len(),
+            21
+        );
     }
 }

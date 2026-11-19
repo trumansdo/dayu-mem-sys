@@ -79,12 +79,7 @@ pub fn compute(balls: &[Ball], pipes: &[Pipe]) -> Layout {
             }
             Some(d) if d == b.embedding.len() => valid.push((b, b.embedding.as_slice())),
             Some(d) => {
-                tracing::warn!(
-                    ball = b.id.0,
-                    expected = d,
-                    actual = b.embedding.len(),
-                    "布局跳过维度不一致的球"
-                );
+                tracing::warn!(ball = b.id.0, expected = d, actual = b.embedding.len(), "布局跳过维度不一致的球");
             }
         }
     }
@@ -142,7 +137,12 @@ pub fn compute(balls: &[Ball], pipes: &[Pipe]) -> Layout {
             if a == b {
                 return None;
             }
-            Some((a, b, p.pipe_base_thickness.clamp(0.0, 1.0)))
+            Some((
+                a,
+                b,
+                p.pipe_base_thickness
+                    .clamp(0.0, 1.0),
+            ))
         })
         .collect();
 
@@ -173,7 +173,9 @@ struct SplitMix64(u64);
 
 impl SplitMix64 {
     fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        self.0 = self
+            .0
+            .wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -222,7 +224,9 @@ fn top_components(data: &[Vec<f64>], k: usize) -> Vec<Vec<f64>> {
         // 初始向量用不同种子，避免多个主成分收敛到同一方向
         let mut v: Vec<f64> = {
             let mut rng = SplitMix64(0xC0FF_EE00 ^ c as u64);
-            (0..dim).map(|_| rng.next_f64()).collect()
+            (0..dim)
+                .map(|_| rng.next_f64())
+                .collect()
         };
         normalize(&mut v);
 
@@ -284,7 +288,11 @@ impl OctNode {
 
     fn octant(&self, p: Point3) -> usize {
         let mut o = 0;
-        for (k, (&pv, &cv)) in p.iter().zip(self.center.iter()).enumerate() {
+        for (k, (&pv, &cv)) in p
+            .iter()
+            .zip(self.center.iter())
+            .enumerate()
+        {
             if pv >= cv {
                 o |= 1 << k;
             }
@@ -302,13 +310,27 @@ impl OctNode {
     }
 }
 
+/// 八叉树最大深度。
+///
+/// 没有这个上限时，两个坐标完全相同的点会永远落在同一个 octant：
+/// `half` 一路减半直到浮点下溢，`child_center` 不再变化，`insert` 无限递归
+/// 直到线程栈溢出（实测 31 个球即可触发）。
+///
+/// 24 层对单位球意味着格边长约 1.2e-7，远小于任何有意义的视觉差异；
+/// 更深的点必然是重合或超出 f64 分辨率的点，丢弃它们不影响布局。
+const MAX_OCTREE_DEPTH: u32 = 24;
+
 /// 构建八叉树（迭代式插入，避免深递归）
 fn build_octree(points: &[Point3]) -> OctNode {
     // 边界：包住所有点的立方体
     let mut min = [f64::MAX; 3];
     let mut max = [f64::MIN; 3];
     for p in points {
-        for (k, (lo, hi)) in min.iter_mut().zip(max.iter_mut()).enumerate() {
+        for (k, (lo, hi)) in min
+            .iter_mut()
+            .zip(max.iter_mut())
+            .enumerate()
+        {
             *lo = lo.min(p[k]);
             *hi = hi.max(p[k]);
         }
@@ -324,13 +346,24 @@ fn build_octree(points: &[Point3]) -> OctNode {
 
     let mut root = OctNode::new(center, half);
     for (i, &p) in points.iter().enumerate() {
-        insert(&mut root, p, i);
+        insert(&mut root, p, i, 0);
     }
     accumulate_mass(&mut root);
     root
 }
 
-fn insert(node: &mut OctNode, p: Point3, idx: usize) {
+fn insert(node: &mut OctNode, p: Point3, idx: usize, depth: u32) {
+    // 深度上限：重合点或超出浮点分辨率的点，丢弃。
+    // 丢弃是安全的——`build_nodes` 会为缺失位置给确定性占位坐标。
+    if depth >= MAX_OCTREE_DEPTH {
+        tracing::warn!(
+            ball = idx,
+            depth,
+            "八叉树达到深度上限，丢弃重合点"
+        );
+        return;
+    }
+
     // 空叶子：直接放
     if node.count == 0 && node.children.is_none() {
         node.point = Some(idx);
@@ -341,16 +374,21 @@ fn insert(node: &mut OctNode, p: Point3, idx: usize) {
 
     // 已有单点且无子节点：分裂后把原点下推
     if node.children.is_none() {
-        let old = node.point.take().expect("count>0 必有 point");
+        let old = node
+            .point
+            .take()
+            .expect("count>0 必有 point");
         let old_p = node.mass_center;
-        let children: Box<[OctNode; 8]> = Box::new(std::array::from_fn(|o| {
-            OctNode::new(node.child_center(o), node.half / 2.0)
-        }));
+        let children: Box<[OctNode; 8]> =
+            Box::new(std::array::from_fn(|o| OctNode::new(node.child_center(o), node.half / 2.0)));
         node.children = Some(children);
         node.count = 0;
 
         let o = node.octant(old_p);
-        let children = node.children.as_mut().expect("刚创建");
+        let children = node
+            .children
+            .as_mut()
+            .expect("刚创建");
         children[o].point = Some(old);
         children[o].count = 1;
         children[o].mass_center = old_p;
@@ -359,8 +397,11 @@ fn insert(node: &mut OctNode, p: Point3, idx: usize) {
 
     // 插入新点
     let o = node.octant(p);
-    let children = node.children.as_mut().expect("上面保证有子节点");
-    insert(&mut children[o], p, idx);
+    let children = node
+        .children
+        .as_mut()
+        .expect("上面保证有子节点");
+    insert(&mut children[o], p, idx, depth + 1);
     node.count += 1;
 }
 
@@ -381,7 +422,11 @@ fn accumulate_mass(node: &mut OctNode) {
         }
     }
     if count > 0 {
-        for (k, mc) in node.mass_center.iter_mut().enumerate() {
+        for (k, mc) in node
+            .mass_center
+            .iter_mut()
+            .enumerate()
+        {
             *mc = sum[k] / count as f64;
         }
         node.count = count;
@@ -394,11 +439,7 @@ fn repulsion(node: &OctNode, p: Point3, self_idx: usize, acc: &mut Point3) {
         return;
     }
 
-    let d = [
-        p[0] - node.mass_center[0],
-        p[1] - node.mass_center[1],
-        p[2] - node.mass_center[2],
-    ];
+    let d = [p[0] - node.mass_center[0], p[1] - node.mass_center[1], p[2] - node.mass_center[2]];
     let dist2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     let size = node.half * 2.0;
 
@@ -416,7 +457,12 @@ fn repulsion(node: &OctNode, p: Point3, self_idx: usize, acc: &mut Point3) {
         return;
     }
 
-    for c in node.children.as_ref().expect("非叶必有子节点").iter() {
+    for c in node
+        .children
+        .as_ref()
+        .expect("非叶必有子节点")
+        .iter()
+    {
         repulsion(c, p, self_idx, acc);
     }
 }
@@ -444,12 +490,10 @@ fn refine(points: &mut [Point3], edges: &[(usize, usize, f64)]) {
 
         // 引力（按管道粗细加权）
         for &(a, b, w) in edges {
-            let d = [
-                points[a][0] - points[b][0],
-                points[a][1] - points[b][1],
-                points[a][2] - points[b][2],
-            ];
-            let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+            let d = [points[a][0] - points[b][0], points[a][1] - points[b][1], points[a][2] - points[b][2]];
+            let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+                .sqrt()
+                .max(1e-6);
             let f = dist * ATTRACTION * (0.2 + w);
             for k in 0..3 {
                 let pull = d[k] / dist * f;
@@ -467,10 +511,7 @@ fn refine(points: &mut [Point3], edges: &[(usize, usize, f64)]) {
 
         // 应用位移，单步不超过 step
         for i in 0..n {
-            let len = (disp[i][0] * disp[i][0]
-                + disp[i][1] * disp[i][1]
-                + disp[i][2] * disp[i][2])
-                .sqrt();
+            let len = (disp[i][0] * disp[i][0] + disp[i][1] * disp[i][1] + disp[i][2] * disp[i][2]).sqrt();
             if len < 1e-12 {
                 continue;
             }
@@ -490,12 +531,19 @@ fn refine(points: &mut [Point3], edges: &[(usize, usize, f64)]) {
 // ============================================================
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| x * y)
+        .sum()
 }
 
 /// 归一化，返回归一化前的长度
 fn normalize(v: &mut [f64]) -> f64 {
-    let len = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let len = v
+        .iter()
+        .map(|x| x * x)
+        .sum::<f64>()
+        .sqrt();
     if len > 1e-12 {
         for x in v.iter_mut() {
             *x /= len;
@@ -551,7 +599,11 @@ mod tests {
     }
 
     fn normalize_f32(v: &mut [f32]) {
-        let len = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+        let len = v
+            .iter()
+            .map(|x| (*x as f64) * (*x as f64))
+            .sum::<f64>()
+            .sqrt();
         if len > 1e-12 {
             for x in v.iter_mut() {
                 *x = (*x as f64 / len) as f32;
@@ -573,11 +625,30 @@ mod tests {
         assert_eq!(l.positions[&BallId(1)], [0.0, 0.0, 0.0]);
     }
 
+    /// 回归：两个 embedding 完全相同的球曾让八叉树无限递归，栈溢出打崩整个服务。
+    ///
+    /// 根因：`octant` 用 `>=` 判定，两个坐标相同的点永远落在同一子节点；
+    /// `half` 一路减半到浮点下溢后 `child_center` 不再变化，`insert` 永不返回。
+    #[test]
+    fn coincident_points_do_not_overflow() {
+        // 三个球共享同一 embedding → 投影后坐标完全重合
+        let shared = ball(1, 7, 32);
+        let mut balls = vec![shared.clone(), shared.clone(), shared.clone()];
+        for (i, b) in balls.iter_mut().enumerate() {
+            b.id = BallId(i as u64);
+        }
+        let l = compute(&balls, &[]);
+        // 不崩即通过；重合点被深度上限丢弃，至少保留一个
+        assert!(l.ball_count >= 1, "至少保留一个球的位置");
+    }
+
     #[test]
     fn layout_is_deterministic() {
         // 同一份输入两次运行必须得到完全相同的坐标——
         // 否则用户每次刷新都看到不同形状，可视化就失去意义。
-        let balls: Vec<Ball> = (0..20).map(|i| ball(i, i + 1, 32)).collect();
+        let balls: Vec<Ball> = (0..20)
+            .map(|i| ball(i, i + 1, 32))
+            .collect();
         let pipes = vec![Pipe {
             id: dayu_domain::types::PipeId(1),
             a: BallId(0),
@@ -596,17 +667,16 @@ mod tests {
         for (id, pa) in &a.positions {
             let pb = b.positions[id];
             for k in 0..3 {
-                assert!(
-                    (pa[k] - pb[k]).abs() < 1e-12,
-                    "球 {id:?} 坐标不确定：{pa:?} vs {pb:?}"
-                );
+                assert!((pa[k] - pb[k]).abs() < 1e-12, "球 {id:?} 坐标不确定：{pa:?} vs {pb:?}");
             }
         }
     }
 
     #[test]
     fn all_points_inside_unit_sphere() {
-        let balls: Vec<Ball> = (0..50).map(|i| ball(i, i + 7, 64)).collect();
+        let balls: Vec<Ball> = (0..50)
+            .map(|i| ball(i, i + 7, 64))
+            .collect();
         let l = compute(&balls, &[]);
         for (id, p) in &l.positions {
             let d = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
@@ -620,8 +690,14 @@ mod tests {
         let bad = ball(2, 2, 64); // 维度不同
         let l = compute(&[good, bad], &[]);
         assert_eq!(l.ball_count, 1);
-        assert!(l.positions.contains_key(&BallId(1)));
-        assert!(!l.positions.contains_key(&BallId(2)));
+        assert!(
+            l.positions
+                .contains_key(&BallId(1))
+        );
+        assert!(
+            !l.positions
+                .contains_key(&BallId(2))
+        );
     }
 
     #[test]
@@ -635,13 +711,11 @@ mod tests {
     #[test]
     fn five_thousand_balls_complete_quickly() {
         // 5000 球必须在 3s 内完成——超过这个量级可视化就不可用了。
-        let balls: Vec<Ball> = (0..5000).map(|i| ball(i, i + 1, 128)).collect();
+        let balls: Vec<Ball> = (0..5000)
+            .map(|i| ball(i, i + 1, 128))
+            .collect();
         let l = compute(&balls, &[]);
         assert_eq!(l.ball_count, 5000);
-        assert!(
-            l.duration_ms < 3000,
-            "5000 球布局耗时 {}ms，超过 3s",
-            l.duration_ms
-        );
+        assert!(l.duration_ms < 3000, "5000 球布局耗时 {}ms，超过 3s", l.duration_ms);
     }
 }

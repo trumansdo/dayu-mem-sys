@@ -15,11 +15,7 @@ use crate::api;
 use crate::state::Registry;
 
 /// 启动 HTTP 服务并阻塞直到收到中断信号
-pub async fn run(
-    reg: Arc<Registry>,
-    addr: SocketAddr,
-    frontend: Option<PathBuf>,
-) -> anyhow::Result<()> {
+pub async fn run(reg: Arc<Registry>, addr: SocketAddr, frontend: Option<PathBuf>) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("绑定 {addr} 失败"))?;

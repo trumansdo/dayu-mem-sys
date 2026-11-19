@@ -9,6 +9,7 @@
 use crate::TriviumStorage;
 use async_trait::async_trait;
 use dayu_domain::error::StorageError;
+use dayu_domain::multivec::MultiVector;
 use dayu_domain::traits::{StorageBackend, StorageTx};
 use dayu_domain::types::*;
 use std::sync::OnceLock;
@@ -51,39 +52,45 @@ impl StorageBackend for TestStore {
     }
 
     async fn get_balls(&self, ids: &[BallId]) -> Result<Vec<Ball>, StorageError> {
-        self.opened().get_balls(ids).await
+        self.opened()
+            .get_balls(ids)
+            .await
     }
 
-    async fn load_subgraph(
-        &self,
-        starts: &[BallId],
-        depth: usize,
-    ) -> Result<SubGraph, StorageError> {
-        self.opened().load_subgraph(starts, depth).await
+    async fn load_subgraph(&self, starts: &[BallId], depth: usize) -> Result<SubGraph, StorageError> {
+        self.opened()
+            .load_subgraph(starts, depth)
+            .await
     }
 
-    async fn search_by_embedding(
-        &self,
-        query: &[f32],
-        top_k: usize,
-    ) -> Result<Vec<(BallId, f32)>, StorageError> {
-        self.opened().search_by_embedding(query, top_k).await
+    async fn search_by_embedding(&self, query: &[f32], top_k: usize) -> Result<Vec<(BallId, f32)>, StorageError> {
+        self.opened()
+            .search_by_embedding(query, top_k)
+            .await
     }
 
     async fn active_ball_count(&self) -> Result<usize, StorageError> {
-        self.opened().active_ball_count().await
+        self.opened()
+            .active_ball_count()
+            .await
     }
 
     async fn allocate_ball_id(&self) -> Result<BallId, StorageError> {
-        self.opened().allocate_ball_id().await
+        self.opened()
+            .allocate_ball_id()
+            .await
     }
 
     async fn allocate_pipe_id(&self) -> Result<PipeId, StorageError> {
-        self.opened().allocate_pipe_id().await
+        self.opened()
+            .allocate_pipe_id()
+            .await
     }
 
     async fn list_balls(&self, status: Option<BallStatus>) -> Result<Vec<Ball>, StorageError> {
-        self.opened().list_balls(status).await
+        self.opened()
+            .list_balls(status)
+            .await
     }
 
     async fn list_pipes(&self) -> Result<Vec<Pipe>, StorageError> {
@@ -91,23 +98,44 @@ impl StorageBackend for TestStore {
     }
 
     async fn graph_version(&self) -> Result<u64, StorageError> {
-        self.opened().graph_version().await
+        self.opened()
+            .graph_version()
+            .await
     }
 
     async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
-        self.opened().load_cold_contents(ball_id).await
+        self.opened()
+            .load_cold_contents(ball_id)
+            .await
+    }
+
+    async fn get_multivector(&self, ball_id: BallId) -> Result<Option<MultiVector>, StorageError> {
+        self.opened().get_multivector(ball_id).await
+    }
+
+    async fn get_multivectors(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<Option<MultiVector>>, StorageError> {
+        self.opened().get_multivectors(ids).await
     }
 
     async fn latest_injection_snapshot(&self) -> Result<Option<InjectionSnapshot>, StorageError> {
-        self.opened().latest_injection_snapshot().await
+        self.opened()
+            .latest_injection_snapshot()
+            .await
     }
 
     async fn list_correction_logs(&self) -> Result<Vec<CorrectionLog>, StorageError> {
-        self.opened().list_correction_logs().await
+        self.opened()
+            .list_correction_logs()
+            .await
     }
 
     async fn begin_transaction(&self) -> Result<Box<dyn StorageTx>, StorageError> {
-        self.opened().begin_transaction().await
+        self.opened()
+            .begin_transaction()
+            .await
     }
 }
 
@@ -119,7 +147,10 @@ pub fn temp_store() -> TestStore {
     let path = dir.join("test.tdb");
     TestStore {
         _dir: dir,
-        path: path.to_str().expect("[TEST] 路径非 UTF-8").to_string(),
+        path: path
+            .to_str()
+            .expect("[TEST] 路径非 UTF-8")
+            .to_string(),
         inner: OnceLock::new(),
     }
 }
@@ -138,10 +169,16 @@ pub async fn seed(store: &TestStore, balls: Vec<Ball>, pipes: Vec<Pipe>) {
         .await
         .expect("[TEST] begin_transaction 失败");
     for b in &balls {
-        tx.upsert_ball(b).await.expect("[TEST] upsert_ball 失败");
+        tx.upsert_ball(b)
+            .await
+            .expect("[TEST] upsert_ball 失败");
     }
     for p in &pipes {
-        tx.upsert_pipe(p).await.expect("[TEST] upsert_pipe 失败");
+        tx.upsert_pipe(p)
+            .await
+            .expect("[TEST] upsert_pipe 失败");
     }
-    tx.commit().await.expect("[TEST] commit 失败");
+    tx.commit()
+        .await
+        .expect("[TEST] commit 失败");
 }

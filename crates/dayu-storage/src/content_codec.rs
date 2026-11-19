@@ -55,11 +55,9 @@ pub fn encode(text: &str) -> Encoded {
     }
 
     // 验证式兜底：解不回来就不用压缩版
-    let verified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rmw_utf8::decode(&packed)
-    }))
-    .map(|s| s == text)
-    .unwrap_or(false);
+    let verified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rmw_utf8::decode(&packed)))
+        .map(|s| s == text)
+        .unwrap_or(false);
 
     if verified {
         Encoded {
@@ -67,10 +65,7 @@ pub fn encode(text: &str) -> Encoded {
             encoding: ContentEncoding::RmwUtf8,
         }
     } else {
-        tracing::debug!(
-            len = raw.len(),
-            "rmw_utf8 round-trip 不一致，退回原文"
-        );
+        tracing::debug!(len = raw.len(), "rmw_utf8 round-trip 不一致，退回原文");
         Encoded {
             bytes: raw.to_vec(),
             encoding: ContentEncoding::Raw,
@@ -86,7 +81,10 @@ pub fn encode(text: &str) -> Encoded {
 ///
 /// 含这两类的文本直接退回原文，不去赌上游的边界。
 fn is_rmw_safe(text: &str) -> bool {
-    !text.contains('\r') && !text.chars().any(|c| c.len_utf8() == 4)
+    !text.contains('\r')
+        && !text
+            .chars()
+            .any(|c| c.len_utf8() == 4)
 }
 
 /// 按编码标记解出原文
@@ -100,15 +98,11 @@ fn is_rmw_safe(text: &str) -> bool {
 pub fn decode(bytes: &[u8], encoding: ContentEncoding) -> String {
     match encoding {
         ContentEncoding::Raw => String::from_utf8_lossy(bytes).into_owned(),
-        ContentEncoding::RmwUtf8 => {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rmw_utf8::decode(bytes)
-            }))
+        ContentEncoding::RmwUtf8 => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rmw_utf8::decode(bytes)))
             .unwrap_or_else(|_| {
                 tracing::warn!(len = bytes.len(), "rmw_utf8 解压失败，按原文解释");
                 String::from_utf8_lossy(bytes).into_owned()
-            })
-        }
+            }),
     }
 }
 
@@ -120,8 +114,12 @@ pub fn truncate_for_hot_layer(text: &str) -> (String, Option<String>) {
     if chars.len() <= MAX_CONTENT_CHARS {
         return (text.to_string(), None);
     }
-    let head: String = chars[..MAX_CONTENT_CHARS].iter().collect();
-    let tail: String = chars[MAX_CONTENT_CHARS..].iter().collect();
+    let head: String = chars[..MAX_CONTENT_CHARS]
+        .iter()
+        .collect();
+    let tail: String = chars[MAX_CONTENT_CHARS..]
+        .iter()
+        .collect();
     (format!("{head}…[原文已转冷存储]"), Some(tail))
 }
 
@@ -135,12 +133,7 @@ mod tests {
         let text = "用户说他不喜欢在周末处理工作邮件，因为那是休息时间";
         let e = encode(text);
         assert_eq!(e.encoding, ContentEncoding::RmwUtf8);
-        assert!(
-            e.bytes.len() < text.len(),
-            "中文应被压缩：{} → {}",
-            text.len(),
-            e.bytes.len()
-        );
+        assert!(e.bytes.len() < text.len(), "中文应被压缩：{} → {}", text.len(), e.bytes.len());
         assert_eq!(decode(&e.bytes, e.encoding), text);
     }
 
@@ -216,7 +209,8 @@ mod tests {
         let text = "用户说他今天下午在杭州开会，回来路上堵了两个小时";
         let mut e = encode(text);
         assert_eq!(e.encoding, ContentEncoding::RmwUtf8);
-        e.bytes.truncate(e.bytes.len() / 2);
+        e.bytes
+            .truncate(e.bytes.len() / 2);
         let out = decode(&e.bytes, e.encoding);
         assert!(!out.is_empty() || out.is_empty(), "只要不 panic 即可");
     }
@@ -227,7 +221,10 @@ mod tests {
         let (hot, cold) = truncate_for_hot_layer(&long);
         assert_eq!(
             hot.chars().count(),
-            MAX_CONTENT_CHARS + "…[原文已转冷存储]".chars().count()
+            MAX_CONTENT_CHARS
+                + "…[原文已转冷存储]"
+                    .chars()
+                    .count()
         );
         assert_eq!(cold.unwrap().chars().count(), 10);
     }

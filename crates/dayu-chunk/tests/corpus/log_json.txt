@@ -1,0 +1,400 @@
+{"ts":"2026-11-15T08:15:14.142Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"1a3d1fa7bc8960a9","failures":5,"window_s":60}
+{"ts":"2026-11-15T00:05:13.238Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"9a1de644815ef6d1","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T20:44:34.429Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"72ff5d2a386ecbe0","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:27:21.284Z","level":"INFO","svc":"payment-svc","msg":"db query slow","trace_id":"371ecd7b27cd8130","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T12:06:22.867Z","level":"INFO","svc":"payment-svc","msg":"request received","trace_id":"9a8dca03580d7b71","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:34:07.996Z","level":"INFO","svc":"payment-svc","msg":"circuit breaker open","trace_id":"60e7a113ec1b8ca1","failures":5,"window_s":60}
+{"ts":"2026-11-15T19:56:55.370Z","level":"ERROR","svc":"order-svc","msg":"circuit breaker open","trace_id":"3139d32c93cd59bf","failures":5,"window_s":60}
+{"ts":"2026-11-15T07:49:18.081Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"3b982ef8daf61a26","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:40:53.373Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"5ec42e0829a3b2e9","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T08:44:59.699Z","level":"WARN","svc":"payment-svc","msg":"circuit breaker open","trace_id":"12476f57a5e5a5ab","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:24:17.947Z","level":"WARN","svc":"user-svc","msg":"db query slow","trace_id":"b02b61c4a3d70628","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T07:52:02.824Z","level":"ERROR","svc":"user-svc","msg":"request received","trace_id":"66b2bc5b50c187fc","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T18:56:45.322Z","level":"INFO","svc":"payment-svc","msg":"db query slow","trace_id":"a7cad415366eb16f","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:09:16.142Z","level":"DEBUG","svc":"gateway","msg":"circuit breaker open","trace_id":"beb799193f22faf8","failures":5,"window_s":60}
+{"ts":"2026-11-15T12:23:14.141Z","level":"DEBUG","svc":"payment-svc","msg":"retry scheduled","trace_id":"7e570ddf827050a8","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T04:40:10.811Z","level":"INFO","svc":"order-svc","msg":"request received","trace_id":"6c12ace8ae340454","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T19:29:33.257Z","level":"DEBUG","svc":"order-svc","msg":"upstream timeout","trace_id":"8da0365bf89897b9","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T17:48:17.787Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"5715bd6fa4161293","failures":5,"window_s":60}
+{"ts":"2026-11-15T05:29:00.976Z","level":"ERROR","svc":"order-svc","msg":"upstream timeout","trace_id":"e037e5edb8db0672","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T03:55:40.305Z","level":"WARN","svc":"payment-svc","msg":"retry scheduled","trace_id":"a39231a7d777a477","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T05:34:49.944Z","level":"WARN","svc":"user-svc","msg":"cache miss","trace_id":"eb2263dd87c5421e","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T00:07:59.371Z","level":"ERROR","svc":"order-svc","msg":"upstream timeout","trace_id":"fc3e058be0f3eab0","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:56:36.969Z","level":"WARN","svc":"payment-svc","msg":"request received","trace_id":"15ed626914296c07","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T04:08:42.486Z","level":"INFO","svc":"gateway","msg":"retry scheduled","trace_id":"8cbfedb0f264accc","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T19:27:13.951Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"c1590f538a0f4efb","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T21:41:23.448Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"847fd9b4e64d1bcb","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:04:21.021Z","level":"INFO","svc":"gateway","msg":"db query slow","trace_id":"8dcdcd03969b6662","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T02:45:40.060Z","level":"WARN","svc":"user-svc","msg":"request received","trace_id":"114125c63a9bedd4","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T16:15:17.685Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"36d8393a7c441fe7","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T15:51:26.194Z","level":"DEBUG","svc":"user-svc","msg":"db query slow","trace_id":"18d0752b1825bc54","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:29:55.746Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"ac619e630dde29a6","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:21:51.882Z","level":"INFO","svc":"order-svc","msg":"upstream timeout","trace_id":"3fa7f1041bf90e27","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T14:08:27.187Z","level":"WARN","svc":"user-svc","msg":"retry scheduled","trace_id":"766ecb15474ebc19","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T17:06:03.667Z","level":"INFO","svc":"user-svc","msg":"upstream timeout","trace_id":"8a63f881ffd0f9d5","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:26:31.492Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"dd59ba7136b82481","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T12:00:24.271Z","level":"INFO","svc":"gateway","msg":"db query slow","trace_id":"c8b8d9c6ed3049cf","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T22:46:50.569Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"b7e99acaa97065e1","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T09:13:03.593Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"8acd4e10bc594585","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T01:37:30.514Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"da4bd9caeb5cf467","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T02:54:11.070Z","level":"INFO","svc":"user-svc","msg":"retry scheduled","trace_id":"1165e21098543881","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T18:15:37.608Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"9e8fc9650a2c827e","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T18:36:33.323Z","level":"DEBUG","svc":"order-svc","msg":"circuit breaker open","trace_id":"42c18a62ef48e8d5","failures":5,"window_s":60}
+{"ts":"2026-11-15T08:25:08.687Z","level":"ERROR","svc":"user-svc","msg":"db query slow","trace_id":"4ccc9bc2a53f8a28","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T00:29:39.576Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"19985f15ff002d4d","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T08:08:59.357Z","level":"WARN","svc":"order-svc","msg":"retry scheduled","trace_id":"119c4ea3e1805081","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T05:28:53.556Z","level":"ERROR","svc":"user-svc","msg":"cache miss","trace_id":"4d71c366b41b3143","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T03:56:08.270Z","level":"ERROR","svc":"order-svc","msg":"circuit breaker open","trace_id":"e3c436571d8cbbac","failures":5,"window_s":60}
+{"ts":"2026-11-15T09:38:13.734Z","level":"WARN","svc":"order-svc","msg":"cache miss","trace_id":"341ef40b57c700aa","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T01:05:40.433Z","level":"DEBUG","svc":"payment-svc","msg":"cache miss","trace_id":"46d483f3d450281c","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:40:16.165Z","level":"INFO","svc":"order-svc","msg":"cache miss","trace_id":"711c21c9bdc14f1f","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:56:44.925Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"8babce3b26286bfb","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T17:09:27.130Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"4eea04e70ab54bde","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T06:43:15.682Z","level":"INFO","svc":"payment-svc","msg":"cache miss","trace_id":"5a8aaeca1a50aec3","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T05:51:51.181Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"698c206fe1a47e10","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T10:50:59.421Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"ab7f089acd5f4822","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:06:24.893Z","level":"ERROR","svc":"user-svc","msg":"db query slow","trace_id":"dbccc47709e9db0a","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:22:19.840Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"df0f06cbcb9bc326","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T21:12:25.336Z","level":"WARN","svc":"user-svc","msg":"request received","trace_id":"dd463c09475287aa","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T20:32:25.695Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"d7fa2d8dfb2ca025","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T08:11:37.985Z","level":"INFO","svc":"payment-svc","msg":"request received","trace_id":"43f59a85fbc9f87a","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T13:22:46.805Z","level":"INFO","svc":"order-svc","msg":"retry scheduled","trace_id":"6fb78271504d281f","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T06:16:02.725Z","level":"DEBUG","svc":"order-svc","msg":"retry scheduled","trace_id":"006ed6e36fa17735","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T02:42:58.338Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"505cc6869f871ce7","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T09:42:26.334Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"b27c40266703b636","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T13:42:24.693Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"e71e43a6bf85bf0e","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T17:53:00.311Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"35ce884149732d6c","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T14:28:43.218Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"7922bac282dc4c8e","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T16:42:40.634Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"17e8392a55cee5db","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T06:09:01.047Z","level":"ERROR","svc":"user-svc","msg":"db query slow","trace_id":"fbe33b243eae0032","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:56:40.589Z","level":"INFO","svc":"gateway","msg":"upstream timeout","trace_id":"b7e5848131c681ec","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:09:41.704Z","level":"DEBUG","svc":"gateway","msg":"upstream timeout","trace_id":"e4855aa1016b6287","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:51:44.530Z","level":"DEBUG","svc":"order-svc","msg":"db query slow","trace_id":"0cdb1ca476ecbdd6","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T04:51:29.683Z","level":"INFO","svc":"user-svc","msg":"upstream timeout","trace_id":"fce6850487f8424d","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:57:32.436Z","level":"DEBUG","svc":"payment-svc","msg":"retry scheduled","trace_id":"e827a1b9d4a02e53","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T15:28:16.769Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"d701410d3f4b1a70","failures":5,"window_s":60}
+{"ts":"2026-11-15T07:17:28.079Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"49257af1b6aae05b","failures":5,"window_s":60}
+{"ts":"2026-11-15T10:57:34.082Z","level":"ERROR","svc":"user-svc","msg":"cache miss","trace_id":"269cd696236c7b87","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:45:13.065Z","level":"DEBUG","svc":"user-svc","msg":"circuit breaker open","trace_id":"68586eba6a34c854","failures":5,"window_s":60}
+{"ts":"2026-11-15T01:13:53.430Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"e7a37e8163b4c08b","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T00:22:19.771Z","level":"DEBUG","svc":"order-svc","msg":"upstream timeout","trace_id":"da7b909563d62a39","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:17:27.497Z","level":"WARN","svc":"gateway","msg":"upstream timeout","trace_id":"638c254c076e2bba","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:53:29.941Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"fb10987f20ac3703","failures":5,"window_s":60}
+{"ts":"2026-11-15T18:42:01.085Z","level":"DEBUG","svc":"order-svc","msg":"retry scheduled","trace_id":"6db99102a48b3dbe","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T01:16:24.335Z","level":"DEBUG","svc":"user-svc","msg":"db query slow","trace_id":"74672cd9362f5e5c","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T08:48:53.431Z","level":"ERROR","svc":"payment-svc","msg":"upstream timeout","trace_id":"d5bcb8d04094dded","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:34:03.974Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"39669fa759970043","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:12:53.020Z","level":"INFO","svc":"order-svc","msg":"request received","trace_id":"2702878b9f0fda8d","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T21:07:36.970Z","level":"WARN","svc":"user-svc","msg":"upstream timeout","trace_id":"770c779837cc863b","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T19:38:47.735Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"c71d5e601d5206ab","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T18:01:59.319Z","level":"ERROR","svc":"user-svc","msg":"request received","trace_id":"ad66a1bd93676a02","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T06:04:37.707Z","level":"DEBUG","svc":"gateway","msg":"circuit breaker open","trace_id":"a092f52ad4a057a7","failures":5,"window_s":60}
+{"ts":"2026-11-15T09:54:43.614Z","level":"INFO","svc":"user-svc","msg":"circuit breaker open","trace_id":"1efd76e9ce3714af","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:42:23.070Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"a5c5650c8186a576","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T15:06:27.983Z","level":"INFO","svc":"payment-svc","msg":"upstream timeout","trace_id":"a2b5b4985cb85aed","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:46:33.988Z","level":"WARN","svc":"gateway","msg":"upstream timeout","trace_id":"45241ea6a6846099","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:37:17.330Z","level":"DEBUG","svc":"gateway","msg":"upstream timeout","trace_id":"3ed8c56cda09dfa0","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:48:29.583Z","level":"ERROR","svc":"order-svc","msg":"upstream timeout","trace_id":"ab0e664e9c3eb2d5","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T15:54:20.186Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"364d7c877cd0129d","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T08:56:38.718Z","level":"ERROR","svc":"payment-svc","msg":"cache miss","trace_id":"46b98991e14eb70d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T07:46:26.500Z","level":"WARN","svc":"order-svc","msg":"request received","trace_id":"c21714298e200724","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T22:31:28.811Z","level":"DEBUG","svc":"user-svc","msg":"circuit breaker open","trace_id":"17d2582e046a0df5","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:15:19.679Z","level":"WARN","svc":"payment-svc","msg":"upstream timeout","trace_id":"5e781fd794e0d3ba","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:35:21.360Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"7428a656b3ee4d3b","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T07:07:46.197Z","level":"ERROR","svc":"payment-svc","msg":"cache miss","trace_id":"1e9b23bc50c7c006","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:30:17.741Z","level":"WARN","svc":"user-svc","msg":"db query slow","trace_id":"fa02eaec96ef2ad6","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T09:14:23.183Z","level":"INFO","svc":"payment-svc","msg":"db query slow","trace_id":"039f3a254d6168bd","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T01:35:18.714Z","level":"ERROR","svc":"user-svc","msg":"request received","trace_id":"2053da42f1afdb65","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T18:18:30.490Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"5738811d70c2903f","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T15:07:52.066Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"7de31a516694c343","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:51:36.971Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"15ce6a664dc82a1e","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:38:38.809Z","level":"INFO","svc":"user-svc","msg":"retry scheduled","trace_id":"39c6a1ca9e50aa42","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T09:55:37.439Z","level":"DEBUG","svc":"gateway","msg":"upstream timeout","trace_id":"9191b3634e2d6645","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T20:13:16.676Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"2834e4c014c8b3b4","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T02:10:00.418Z","level":"WARN","svc":"user-svc","msg":"retry scheduled","trace_id":"b07aa066735435ea","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T07:18:45.289Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"dc0f2fcfb3f6fe0d","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:59:16.806Z","level":"INFO","svc":"gateway","msg":"circuit breaker open","trace_id":"a003cd28ca8f3653","failures":5,"window_s":60}
+{"ts":"2026-11-15T17:14:41.152Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"44007d5ae88da719","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T05:50:19.609Z","level":"INFO","svc":"user-svc","msg":"request received","trace_id":"d3016989bfbbb17f","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:44:19.716Z","level":"DEBUG","svc":"payment-svc","msg":"request received","trace_id":"f1533ae8670acc5c","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T02:38:02.910Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"bc0a6a5d6e996e3e","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T02:14:43.856Z","level":"ERROR","svc":"payment-svc","msg":"request received","trace_id":"93403faddc4ad56b","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T01:48:48.179Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"84dad06a7872bdeb","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T18:27:40.833Z","level":"ERROR","svc":"gateway","msg":"db query slow","trace_id":"f81401027de1bdfe","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:21:20.686Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"db9465701ac70ec0","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T22:31:18.678Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"668409e3f1f8343e","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T10:16:20.118Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"c5c5b37af85e06a1","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T17:29:26.055Z","level":"INFO","svc":"gateway","msg":"circuit breaker open","trace_id":"84b871bb300568d2","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:48:03.208Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"8c99a894445dcc38","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:31:07.029Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"a14923c2f920264c","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T17:00:35.417Z","level":"WARN","svc":"user-svc","msg":"cache miss","trace_id":"3985fb6217dc8eff","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T20:53:09.510Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"b77350caeec259dc","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T15:30:15.467Z","level":"ERROR","svc":"payment-svc","msg":"upstream timeout","trace_id":"250741818d1fb540","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T16:47:56.139Z","level":"WARN","svc":"gateway","msg":"retry scheduled","trace_id":"11df12d7dd30de89","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T16:17:52.002Z","level":"DEBUG","svc":"payment-svc","msg":"cache miss","trace_id":"b9de7a3a486822b9","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T14:34:30.353Z","level":"DEBUG","svc":"payment-svc","msg":"db query slow","trace_id":"8d4a75b8551ac8ea","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T06:44:15.585Z","level":"DEBUG","svc":"gateway","msg":"cache miss","trace_id":"3bcabf85620a60ac","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:30:45.935Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"61985d54cfb87e6f","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T01:08:32.988Z","level":"WARN","svc":"gateway","msg":"upstream timeout","trace_id":"54fd9ad39716108e","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T16:58:29.015Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"24e75e8eb8f21423","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T15:50:16.346Z","level":"WARN","svc":"gateway","msg":"request received","trace_id":"b15516bc9f8ded97","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T21:54:34.389Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"5110b492f4427e0b","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:15:40.700Z","level":"INFO","svc":"gateway","msg":"retry scheduled","trace_id":"4991ab9bebc2026f","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:48:40.720Z","level":"INFO","svc":"user-svc","msg":"upstream timeout","trace_id":"19bad7aedf615a5c","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T09:57:01.047Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"cbd00ef2530a37df","failures":5,"window_s":60}
+{"ts":"2026-11-15T11:27:09.250Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"697c392387fa841a","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:39:55.391Z","level":"WARN","svc":"user-svc","msg":"db query slow","trace_id":"aee1e86b9ea556aa","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T04:14:29.653Z","level":"DEBUG","svc":"user-svc","msg":"retry scheduled","trace_id":"75a669814104a8b5","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T09:43:34.161Z","level":"INFO","svc":"payment-svc","msg":"upstream timeout","trace_id":"711533f312e89d10","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T13:44:16.467Z","level":"ERROR","svc":"payment-svc","msg":"circuit breaker open","trace_id":"4d57d880d865d69a","failures":5,"window_s":60}
+{"ts":"2026-11-15T03:15:24.585Z","level":"DEBUG","svc":"user-svc","msg":"upstream timeout","trace_id":"9326dffd5be4bf51","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T21:25:17.008Z","level":"ERROR","svc":"payment-svc","msg":"request received","trace_id":"dd750e9890e0b95f","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:38:51.360Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"a2f963a33810ae66","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:49:42.697Z","level":"ERROR","svc":"user-svc","msg":"circuit breaker open","trace_id":"2303f6c6d69d42f1","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:02:37.373Z","level":"INFO","svc":"order-svc","msg":"cache miss","trace_id":"21a4344fbb7bee03","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:26:11.205Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"c958e75e21d53971","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T08:58:52.966Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"f7a67b947b5a611a","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:04:09.772Z","level":"ERROR","svc":"payment-svc","msg":"request received","trace_id":"39c1e262f76c8ede","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T12:00:16.549Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"746cdb771fa382e8","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T12:52:40.962Z","level":"ERROR","svc":"payment-svc","msg":"retry scheduled","trace_id":"1bbc91f75f18e583","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T19:56:35.335Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"9c2e58deea4e3617","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:58:44.309Z","level":"INFO","svc":"user-svc","msg":"circuit breaker open","trace_id":"688613dba6348e78","failures":5,"window_s":60}
+{"ts":"2026-11-15T01:19:31.118Z","level":"WARN","svc":"order-svc","msg":"request received","trace_id":"3c1bdacc18e19331","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T11:42:47.713Z","level":"DEBUG","svc":"user-svc","msg":"upstream timeout","trace_id":"8a4a0e2df22b5b98","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T20:06:53.501Z","level":"WARN","svc":"gateway","msg":"upstream timeout","trace_id":"687a48509d9b6231","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T11:13:28.455Z","level":"INFO","svc":"payment-svc","msg":"circuit breaker open","trace_id":"3c71e0bef3579560","failures":5,"window_s":60}
+{"ts":"2026-11-15T11:34:57.660Z","level":"INFO","svc":"payment-svc","msg":"circuit breaker open","trace_id":"0f8035f55bd20c98","failures":5,"window_s":60}
+{"ts":"2026-11-15T03:54:52.465Z","level":"ERROR","svc":"gateway","msg":"db query slow","trace_id":"a9ab364a1777e8cb","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T10:15:08.805Z","level":"INFO","svc":"user-svc","msg":"request received","trace_id":"34885a4690882eaf","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T06:52:55.238Z","level":"WARN","svc":"order-svc","msg":"retry scheduled","trace_id":"c63d04ee541c7a86","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T04:08:34.256Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"2cabd7e7cc6b66e5","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T00:22:50.807Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"96bf10ab3ce915e7","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T08:03:08.759Z","level":"INFO","svc":"payment-svc","msg":"db query slow","trace_id":"86ad8a8c6bc4123e","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:49:23.525Z","level":"INFO","svc":"order-svc","msg":"upstream timeout","trace_id":"1beaf6ac97fa7f04","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T01:46:50.930Z","level":"WARN","svc":"gateway","msg":"retry scheduled","trace_id":"a8addf36ddf275eb","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T00:03:30.867Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"6d20449666d06371","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:04:57.082Z","level":"DEBUG","svc":"order-svc","msg":"circuit breaker open","trace_id":"9bb961555275eb94","failures":5,"window_s":60}
+{"ts":"2026-11-15T08:39:40.599Z","level":"INFO","svc":"user-svc","msg":"db query slow","trace_id":"b64fa54a8c611654","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T16:18:29.517Z","level":"DEBUG","svc":"payment-svc","msg":"retry scheduled","trace_id":"6e218b099afd4015","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T20:56:49.564Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"dd90e79eb888f6ed","failures":5,"window_s":60}
+{"ts":"2026-11-15T07:26:21.847Z","level":"DEBUG","svc":"user-svc","msg":"upstream timeout","trace_id":"66132e6974188109","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T13:20:42.261Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"f41ea3ac5fd23109","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:53:05.095Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"18b872456e8f75a1","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T01:37:35.575Z","level":"WARN","svc":"payment-svc","msg":"retry scheduled","trace_id":"ab85fd595463adc7","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T21:48:27.888Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"b8976ec5ea74bb18","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T09:22:06.591Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"36760ce581e5c9f6","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:22:54.569Z","level":"DEBUG","svc":"user-svc","msg":"db query slow","trace_id":"1d691fba5e187b24","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T17:49:52.636Z","level":"WARN","svc":"payment-svc","msg":"upstream timeout","trace_id":"accb461a9d132363","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:17:44.780Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"ebe9e2074f199ec0","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T05:55:09.579Z","level":"ERROR","svc":"payment-svc","msg":"request received","trace_id":"6699cd99a847bce7","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T20:01:05.764Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"3712f2d187cdb6a1","failures":5,"window_s":60}
+{"ts":"2026-11-15T10:10:23.319Z","level":"DEBUG","svc":"gateway","msg":"upstream timeout","trace_id":"530ac1c7b8ba8368","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T05:48:39.050Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"14e286e5ac8936bc","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:31:38.452Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"45ee432d6a07f213","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:07:18.694Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"97d7a560adb14670","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T07:25:38.056Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"345512f701f7c7ec","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T08:18:20.122Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"7f54a51101fa964e","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T12:34:45.235Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"8f0881ee8011316b","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T23:02:27.019Z","level":"INFO","svc":"payment-svc","msg":"upstream timeout","trace_id":"ebd14d2c75b27455","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T13:36:25.726Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"6aedfdc7a3e05309","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T00:20:10.820Z","level":"INFO","svc":"payment-svc","msg":"upstream timeout","trace_id":"9e3d750df296d9f0","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T13:54:06.249Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"96c044d06f887f28","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T09:47:21.226Z","level":"INFO","svc":"gateway","msg":"upstream timeout","trace_id":"c77444cb5543fc3c","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T20:07:33.522Z","level":"INFO","svc":"user-svc","msg":"retry scheduled","trace_id":"e7ea8d5a31a3ac4d","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T20:52:09.241Z","level":"ERROR","svc":"payment-svc","msg":"circuit breaker open","trace_id":"257d5e521a5165ca","failures":5,"window_s":60}
+{"ts":"2026-11-15T19:09:48.777Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"134a5a2fa7cf705c","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T18:48:37.459Z","level":"DEBUG","svc":"user-svc","msg":"upstream timeout","trace_id":"ec955f87ae5ec365","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T14:04:30.452Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"4d85a3d2a1a27485","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T16:04:19.472Z","level":"INFO","svc":"payment-svc","msg":"cache miss","trace_id":"09a0a0f673b0a091","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:41:55.875Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"9d713084171dabf9","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T17:50:47.917Z","level":"DEBUG","svc":"gateway","msg":"retry scheduled","trace_id":"7321bf6b0a8076ec","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T15:32:09.980Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"73557b9d0fd6f47e","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T02:32:41.176Z","level":"ERROR","svc":"order-svc","msg":"circuit breaker open","trace_id":"3f6c21f70a0537f0","failures":5,"window_s":60}
+{"ts":"2026-11-15T16:39:10.372Z","level":"DEBUG","svc":"gateway","msg":"retry scheduled","trace_id":"eafde7d95f733a3e","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T10:43:38.053Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"a181c85eca0ac6ac","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T03:35:43.395Z","level":"INFO","svc":"payment-svc","msg":"cache miss","trace_id":"4082cbb948bddb3e","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T18:42:09.938Z","level":"ERROR","svc":"user-svc","msg":"request received","trace_id":"4f6b58c8598ddaec","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T22:05:19.572Z","level":"WARN","svc":"gateway","msg":"retry scheduled","trace_id":"a4bbf962606e0e1c","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T22:53:47.701Z","level":"WARN","svc":"payment-svc","msg":"circuit breaker open","trace_id":"86c1b6cbe99630f7","failures":5,"window_s":60}
+{"ts":"2026-11-15T11:01:23.316Z","level":"DEBUG","svc":"order-svc","msg":"retry scheduled","trace_id":"f37fd50d2e25b5ee","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T06:14:08.158Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"4bb907ec13c11754","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T10:56:49.632Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"98e52499218c6e1c","failures":5,"window_s":60}
+{"ts":"2026-11-15T05:53:44.789Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"cf1d7d3a9feefdff","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:23:43.736Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"f836f5713ccec76c","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:14:34.244Z","level":"ERROR","svc":"gateway","msg":"circuit breaker open","trace_id":"f73157494f3949a8","failures":5,"window_s":60}
+{"ts":"2026-11-15T21:36:28.472Z","level":"WARN","svc":"gateway","msg":"cache miss","trace_id":"48223120c4f9eccd","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T06:51:38.141Z","level":"DEBUG","svc":"gateway","msg":"db query slow","trace_id":"400035f0df7d0dd7","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T17:59:06.728Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"8412a335d88c656d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T05:17:28.927Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"25b8a42f836b15c7","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:56:22.952Z","level":"INFO","svc":"gateway","msg":"db query slow","trace_id":"6a36af1806d3db93","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T11:15:24.083Z","level":"DEBUG","svc":"order-svc","msg":"retry scheduled","trace_id":"397b5f515ffa46ef","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T22:41:21.810Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"2339ba1925637cc3","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T22:53:08.777Z","level":"ERROR","svc":"order-svc","msg":"upstream timeout","trace_id":"781799ffb49e04cc","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T00:16:13.855Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"8c7e6f422646eaf9","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:19:07.048Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"6b79afcc3d0a5f0c","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T15:38:34.016Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"83efa9f3a1c7cc8a","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T13:00:39.361Z","level":"WARN","svc":"user-svc","msg":"cache miss","trace_id":"921704753d959e3f","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T21:05:33.998Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"11536e995c508720","failures":5,"window_s":60}
+{"ts":"2026-11-15T01:40:24.382Z","level":"DEBUG","svc":"order-svc","msg":"upstream timeout","trace_id":"bf5023f440ef3935","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T11:15:46.672Z","level":"ERROR","svc":"order-svc","msg":"request received","trace_id":"1a89b71ea0d572c8","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T11:34:21.833Z","level":"WARN","svc":"payment-svc","msg":"request received","trace_id":"2cd2a404a48e40f1","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T05:51:08.064Z","level":"DEBUG","svc":"gateway","msg":"circuit breaker open","trace_id":"c6b469efb74eba93","failures":5,"window_s":60}
+{"ts":"2026-11-15T06:02:50.204Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"0aba590ee2c328aa","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T12:52:34.484Z","level":"ERROR","svc":"payment-svc","msg":"retry scheduled","trace_id":"095ffa8140d92bce","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T01:55:41.339Z","level":"ERROR","svc":"user-svc","msg":"cache miss","trace_id":"1fdd980a45f18619","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:28:57.979Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"56cb1ab062fb26d7","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T15:23:59.816Z","level":"DEBUG","svc":"user-svc","msg":"circuit breaker open","trace_id":"4447ceab84ef4324","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:38:52.184Z","level":"DEBUG","svc":"order-svc","msg":"request received","trace_id":"4b3446bc8ba435cc","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T10:42:18.313Z","level":"INFO","svc":"payment-svc","msg":"request received","trace_id":"9a45693d7227890e","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T14:22:28.043Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"debac186ba108217","failures":5,"window_s":60}
+{"ts":"2026-11-15T20:50:03.076Z","level":"DEBUG","svc":"payment-svc","msg":"cache miss","trace_id":"a334058aabd2b512","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:43:10.975Z","level":"ERROR","svc":"gateway","msg":"retry scheduled","trace_id":"248d31ec07f8d4f0","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T02:15:49.660Z","level":"INFO","svc":"gateway","msg":"db query slow","trace_id":"5cb5e69c5dc7b3e6","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T04:43:28.971Z","level":"INFO","svc":"gateway","msg":"retry scheduled","trace_id":"5f3c44dc5ef787b8","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T04:33:23.407Z","level":"INFO","svc":"gateway","msg":"retry scheduled","trace_id":"a6499cdc507b9072","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T00:47:11.511Z","level":"WARN","svc":"payment-svc","msg":"request received","trace_id":"63119aca848af440","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T22:28:13.626Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"b1a8b71f491b90e9","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:54:04.462Z","level":"WARN","svc":"gateway","msg":"request received","trace_id":"e60fd4202c33350c","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T10:42:22.726Z","level":"INFO","svc":"gateway","msg":"circuit breaker open","trace_id":"8ccc9cea109fd8ee","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:45:59.717Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"2c913a7ca3404f08","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T06:50:08.242Z","level":"WARN","svc":"payment-svc","msg":"request received","trace_id":"7e7838c9ca55e38b","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T18:23:29.822Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"8d38bbd8fba6abf7","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T09:25:45.736Z","level":"INFO","svc":"user-svc","msg":"request received","trace_id":"8693fd9d7a89cbeb","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T02:08:20.657Z","level":"DEBUG","svc":"gateway","msg":"retry scheduled","trace_id":"7331874912fc7a87","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T17:40:37.186Z","level":"ERROR","svc":"gateway","msg":"db query slow","trace_id":"f75d1e3cc48d5650","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T01:53:07.530Z","level":"DEBUG","svc":"user-svc","msg":"retry scheduled","trace_id":"4ddb1b36272c0588","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T22:14:22.970Z","level":"WARN","svc":"user-svc","msg":"cache miss","trace_id":"84d67c4ff0df1684","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T06:40:35.281Z","level":"INFO","svc":"payment-svc","msg":"cache miss","trace_id":"a0017720200b2903","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T20:10:37.964Z","level":"INFO","svc":"payment-svc","msg":"retry scheduled","trace_id":"2779468594a53fde","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T01:52:55.029Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"0ba3627914cb0564","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T13:39:40.031Z","level":"WARN","svc":"payment-svc","msg":"retry scheduled","trace_id":"e3954cb17f7f6c0a","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T07:51:51.701Z","level":"ERROR","svc":"payment-svc","msg":"upstream timeout","trace_id":"4c24a05367f5ae02","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T01:10:28.425Z","level":"INFO","svc":"gateway","msg":"circuit breaker open","trace_id":"76e5ae787bf7e1d3","failures":5,"window_s":60}
+{"ts":"2026-11-15T04:20:55.735Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"bbf483ce51beb80e","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T11:32:35.108Z","level":"DEBUG","svc":"payment-svc","msg":"db query slow","trace_id":"3de2885951b1943c","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:15:09.099Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"4a4b55630cf477ef","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T05:52:20.956Z","level":"DEBUG","svc":"gateway","msg":"db query slow","trace_id":"b89bdf7f93e34c35","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T15:32:29.510Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"4efc8248e10b1a47","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T12:32:29.989Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"3713b4663da06476","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T09:31:38.903Z","level":"INFO","svc":"payment-svc","msg":"request received","trace_id":"a77d95f1d7c4fe9c","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T00:54:06.441Z","level":"ERROR","svc":"gateway","msg":"retry scheduled","trace_id":"e1e89e7e22498f66","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T11:02:25.052Z","level":"ERROR","svc":"payment-svc","msg":"upstream timeout","trace_id":"8fd33afc91fdfa4f","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T09:04:24.516Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"c3affcfe734a6ca3","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:25:23.813Z","level":"INFO","svc":"payment-svc","msg":"db query slow","trace_id":"56ce4b42fc9e1dcb","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T19:32:25.512Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"0b9900340a4e2552","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T10:51:30.531Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"2620f9a974fd33d1","failures":5,"window_s":60}
+{"ts":"2026-11-15T10:10:25.631Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"d7b4c294bd44089d","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T16:34:31.725Z","level":"ERROR","svc":"payment-svc","msg":"retry scheduled","trace_id":"4cbf131d901bcdef","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T10:43:07.426Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"4ec3f970956d80e4","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T20:50:49.592Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"3a4045dd93dfd907","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T16:40:46.634Z","level":"DEBUG","svc":"order-svc","msg":"db query slow","trace_id":"d756ba9cc64c9647","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T07:02:36.970Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"1c221ceab35556a5","failures":5,"window_s":60}
+{"ts":"2026-11-15T10:26:09.422Z","level":"INFO","svc":"user-svc","msg":"upstream timeout","trace_id":"34323ec6b0c4a01c","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:03:45.141Z","level":"DEBUG","svc":"gateway","msg":"circuit breaker open","trace_id":"3514589084c86c46","failures":5,"window_s":60}
+{"ts":"2026-11-15T12:20:11.470Z","level":"DEBUG","svc":"payment-svc","msg":"retry scheduled","trace_id":"887b03e5e980f808","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T23:43:41.822Z","level":"ERROR","svc":"payment-svc","msg":"circuit breaker open","trace_id":"43ad3d62b17cfb21","failures":5,"window_s":60}
+{"ts":"2026-11-15T08:35:19.230Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"f910abb3f1053252","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T06:44:45.500Z","level":"ERROR","svc":"payment-svc","msg":"circuit breaker open","trace_id":"7ad465a15129950d","failures":5,"window_s":60}
+{"ts":"2026-11-15T03:36:43.556Z","level":"ERROR","svc":"payment-svc","msg":"cache miss","trace_id":"e5508ea26133a34d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T09:02:18.978Z","level":"ERROR","svc":"gateway","msg":"db query slow","trace_id":"143b45e3b6d1f6bb","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T08:47:30.219Z","level":"DEBUG","svc":"payment-svc","msg":"circuit breaker open","trace_id":"d3f4a49b33baba88","failures":5,"window_s":60}
+{"ts":"2026-11-15T03:39:47.600Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"3e11bafe3d4196fe","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T07:03:06.423Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"b7a4c719548e1f6b","failures":5,"window_s":60}
+{"ts":"2026-11-15T04:00:35.951Z","level":"INFO","svc":"gateway","msg":"circuit breaker open","trace_id":"682b163a286ed390","failures":5,"window_s":60}
+{"ts":"2026-11-15T06:48:18.328Z","level":"DEBUG","svc":"gateway","msg":"circuit breaker open","trace_id":"a55990e74910fade","failures":5,"window_s":60}
+{"ts":"2026-11-15T18:14:34.756Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"d9af6e09b91e3d6e","failures":5,"window_s":60}
+{"ts":"2026-11-15T05:59:58.037Z","level":"WARN","svc":"order-svc","msg":"upstream timeout","trace_id":"d61169a1ff46a6bf","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T23:55:59.296Z","level":"DEBUG","svc":"gateway","msg":"db query slow","trace_id":"0997623ae0723d96","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T19:06:59.343Z","level":"ERROR","svc":"order-svc","msg":"retry scheduled","trace_id":"7450388748d90846","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T14:17:12.828Z","level":"WARN","svc":"gateway","msg":"retry scheduled","trace_id":"54a7b69b1cd66b09","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T08:45:11.014Z","level":"DEBUG","svc":"user-svc","msg":"circuit breaker open","trace_id":"564cfbd2bc92fd81","failures":5,"window_s":60}
+{"ts":"2026-11-15T19:54:40.918Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"d3b59af767ce378f","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T12:42:06.189Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"23ff23d3fb4fb88a","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T00:16:24.241Z","level":"ERROR","svc":"gateway","msg":"db query slow","trace_id":"c0f63229725d4259","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T18:46:36.011Z","level":"ERROR","svc":"payment-svc","msg":"cache miss","trace_id":"a757cb1042f525b9","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T21:07:29.314Z","level":"WARN","svc":"payment-svc","msg":"request received","trace_id":"67c9620428e333b6","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T09:23:39.226Z","level":"INFO","svc":"payment-svc","msg":"circuit breaker open","trace_id":"f51594943818cfd3","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:47:38.382Z","level":"DEBUG","svc":"user-svc","msg":"db query slow","trace_id":"b3b263376a74dbb7","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T21:48:38.894Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"14f573d0c9912032","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T18:07:03.848Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"e723ada38c32bdb2","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T10:54:33.452Z","level":"WARN","svc":"user-svc","msg":"db query slow","trace_id":"ae27d4321dc1e7eb","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T16:28:51.056Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"21c71aa3741423b5","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T01:35:29.688Z","level":"DEBUG","svc":"gateway","msg":"retry scheduled","trace_id":"4ee4334ece920136","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T00:47:13.592Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"0b981ccd12b2102d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:34:03.957Z","level":"ERROR","svc":"gateway","msg":"circuit breaker open","trace_id":"11ab3d11e4eb8000","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:11:49.138Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"a43afb7ac40d4874","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T14:55:58.928Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"602a4e5760a399d4","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T11:07:11.550Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"87623997649f7d88","failures":5,"window_s":60}
+{"ts":"2026-11-15T00:19:29.689Z","level":"WARN","svc":"user-svc","msg":"request received","trace_id":"8b60c511b8168aeb","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:29:22.158Z","level":"DEBUG","svc":"gateway","msg":"db query slow","trace_id":"3040413c4690fb15","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:39:49.958Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"e39836bbe23ddfaa","failures":5,"window_s":60}
+{"ts":"2026-11-15T02:06:38.034Z","level":"WARN","svc":"order-svc","msg":"db query slow","trace_id":"99086e477249f62c","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T01:25:28.239Z","level":"WARN","svc":"order-svc","msg":"circuit breaker open","trace_id":"379ef4678a2db2e6","failures":5,"window_s":60}
+{"ts":"2026-11-15T09:14:52.938Z","level":"WARN","svc":"order-svc","msg":"retry scheduled","trace_id":"937bf79bbb44badc","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T09:56:09.676Z","level":"ERROR","svc":"payment-svc","msg":"db query slow","trace_id":"389641dd8570b59f","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T01:35:37.900Z","level":"ERROR","svc":"gateway","msg":"cache miss","trace_id":"e95d2761bc36dc59","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T15:03:22.964Z","level":"DEBUG","svc":"user-svc","msg":"retry scheduled","trace_id":"abdd1a8fa4b05c89","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T13:26:09.307Z","level":"ERROR","svc":"gateway","msg":"circuit breaker open","trace_id":"2f12b150605fb1eb","failures":5,"window_s":60}
+{"ts":"2026-11-15T09:54:45.147Z","level":"WARN","svc":"gateway","msg":"db query slow","trace_id":"7688d11fce4758be","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T17:33:08.397Z","level":"DEBUG","svc":"order-svc","msg":"upstream timeout","trace_id":"414765063e2bf9c9","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T02:59:28.867Z","level":"ERROR","svc":"user-svc","msg":"circuit breaker open","trace_id":"17abb8635efeef4f","failures":5,"window_s":60}
+{"ts":"2026-11-15T12:43:38.617Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"dfa597220a1fc9df","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:42:35.222Z","level":"WARN","svc":"order-svc","msg":"retry scheduled","trace_id":"3579c1437ab99428","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T06:59:12.985Z","level":"ERROR","svc":"payment-svc","msg":"request received","trace_id":"1e086f20bdd151b0","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T19:45:13.406Z","level":"WARN","svc":"gateway","msg":"circuit breaker open","trace_id":"3d44cb2cea45ba41","failures":5,"window_s":60}
+{"ts":"2026-11-15T14:34:41.367Z","level":"ERROR","svc":"payment-svc","msg":"upstream timeout","trace_id":"42f5b3f54ef4c34d","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T03:51:46.480Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"d6f89f7ac2fa1da8","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T10:26:02.576Z","level":"WARN","svc":"payment-svc","msg":"cache miss","trace_id":"38a56b49dd34aa18","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T17:59:37.593Z","level":"INFO","svc":"user-svc","msg":"cache miss","trace_id":"6ae66582b852b3cd","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T10:14:24.583Z","level":"WARN","svc":"payment-svc","msg":"db query slow","trace_id":"3ee82983d5574241","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T15:46:41.757Z","level":"ERROR","svc":"gateway","msg":"cache miss","trace_id":"75f8e3a87d97ac0f","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:46:34.500Z","level":"ERROR","svc":"user-svc","msg":"db query slow","trace_id":"eab9eb022f1dc121","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T21:03:48.006Z","level":"INFO","svc":"order-svc","msg":"request received","trace_id":"2332a50e6992896e","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T04:00:13.517Z","level":"INFO","svc":"user-svc","msg":"circuit breaker open","trace_id":"5f8a14bd74bd0c93","failures":5,"window_s":60}
+{"ts":"2026-11-15T15:01:00.544Z","level":"DEBUG","svc":"order-svc","msg":"circuit breaker open","trace_id":"694d7b008d388327","failures":5,"window_s":60}
+{"ts":"2026-11-15T23:17:34.293Z","level":"INFO","svc":"order-svc","msg":"retry scheduled","trace_id":"80913ac10463750e","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:33:09.246Z","level":"WARN","svc":"gateway","msg":"request received","trace_id":"9ea9f50831227592","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T12:05:23.982Z","level":"ERROR","svc":"payment-svc","msg":"cache miss","trace_id":"7580e05067f1698c","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T21:52:54.082Z","level":"WARN","svc":"user-svc","msg":"cache miss","trace_id":"fdde64afa75b395a","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T12:24:35.487Z","level":"INFO","svc":"order-svc","msg":"upstream timeout","trace_id":"a301ec030e5d8c6a","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T15:54:27.660Z","level":"WARN","svc":"order-svc","msg":"request received","trace_id":"54ce26bec8cce2c2","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T06:57:55.708Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"9118c400e336c243","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T02:43:59.287Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"8b040f53e63949d4","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T00:13:37.147Z","level":"WARN","svc":"order-svc","msg":"cache miss","trace_id":"d218c9d6c093bfb0","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T05:36:15.580Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"d9750f00d5aba8ae","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:08:50.705Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"1413d64db962c8a7","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T13:14:53.077Z","level":"INFO","svc":"payment-svc","msg":"request received","trace_id":"9aec56a857311609","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T20:17:50.461Z","level":"ERROR","svc":"gateway","msg":"request received","trace_id":"3a67470c7d98302f","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T05:43:37.676Z","level":"DEBUG","svc":"payment-svc","msg":"upstream timeout","trace_id":"15f00cb4614c721d","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T02:05:17.157Z","level":"WARN","svc":"payment-svc","msg":"circuit breaker open","trace_id":"b630794d6147adeb","failures":5,"window_s":60}
+{"ts":"2026-11-15T11:06:05.005Z","level":"DEBUG","svc":"user-svc","msg":"cache miss","trace_id":"4eea9db8f165d779","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T03:08:05.191Z","level":"ERROR","svc":"gateway","msg":"cache miss","trace_id":"72e76b516e54ac6d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T02:22:35.095Z","level":"INFO","svc":"gateway","msg":"request received","trace_id":"991965ea98d00c2c","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T09:26:24.797Z","level":"DEBUG","svc":"payment-svc","msg":"request received","trace_id":"b98f5dbe15aede0f","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T12:10:08.275Z","level":"WARN","svc":"user-svc","msg":"circuit breaker open","trace_id":"44b64ec14d16f049","failures":5,"window_s":60}
+{"ts":"2026-11-15T05:27:17.431Z","level":"WARN","svc":"gateway","msg":"request received","trace_id":"7bf695524cbc9044","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T07:46:40.507Z","level":"ERROR","svc":"order-svc","msg":"cache miss","trace_id":"9dde01889803b22e","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T04:19:00.971Z","level":"DEBUG","svc":"user-svc","msg":"request received","trace_id":"550c2fe9654c11d9","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T10:27:52.843Z","level":"ERROR","svc":"gateway","msg":"upstream timeout","trace_id":"a6aa59e5dc08bf29","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T19:44:12.490Z","level":"ERROR","svc":"user-svc","msg":"cache miss","trace_id":"2d79a2d1506e50c7","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T23:44:40.502Z","level":"ERROR","svc":"gateway","msg":"cache miss","trace_id":"936cd31cf7bf5244","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T08:52:50.402Z","level":"ERROR","svc":"user-svc","msg":"upstream timeout","trace_id":"1d27c09a5d71a898","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T17:01:46.472Z","level":"WARN","svc":"user-svc","msg":"circuit breaker open","trace_id":"b5578b00f166cdcf","failures":5,"window_s":60}
+{"ts":"2026-11-15T22:04:52.868Z","level":"DEBUG","svc":"user-svc","msg":"cache miss","trace_id":"cb881c32cbb02a8b","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T20:19:15.258Z","level":"DEBUG","svc":"gateway","msg":"db query slow","trace_id":"2775ee42a89e22f2","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T14:38:30.596Z","level":"DEBUG","svc":"gateway","msg":"request received","trace_id":"88cc4d49669b29b8","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T22:57:51.549Z","level":"INFO","svc":"gateway","msg":"cache miss","trace_id":"a35fc9c198049562","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T21:42:22.170Z","level":"INFO","svc":"order-svc","msg":"db query slow","trace_id":"9cd8758ba5a1c825","sql_ms":1240,"table":"orders"}
+{"ts":"2026-11-15T13:06:00.100Z","level":"DEBUG","svc":"order-svc","msg":"cache miss","trace_id":"38d5101f423cad9d","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T12:29:49.695Z","level":"DEBUG","svc":"user-svc","msg":"cache miss","trace_id":"b0c07fcc96add4df","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T15:06:18.425Z","level":"ERROR","svc":"user-svc","msg":"request received","trace_id":"f633cc2deba900e1","method":"POST","path":"/api/v1/orders","status":200}
+{"ts":"2026-11-15T04:22:19.351Z","level":"INFO","svc":"order-svc","msg":"circuit breaker open","trace_id":"c8c5eb2a7490adeb","failures":5,"window_s":60}
+{"ts":"2026-11-15T15:06:28.739Z","level":"DEBUG","svc":"user-svc","msg":"cache miss","trace_id":"73d39457b25f13df","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T01:51:45.117Z","level":"INFO","svc":"payment-svc","msg":"cache miss","trace_id":"d963dc7205c8234b","key":"user:88231","ttl":300}
+{"ts":"2026-11-15T05:59:47.249Z","level":"INFO","svc":"payment-svc","msg":"circuit breaker open","trace_id":"2ca8f78384182d35","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:29:14.816Z","level":"ERROR","svc":"user-svc","msg":"retry scheduled","trace_id":"a137f8e467b13040","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T21:27:25.029Z","level":"WARN","svc":"user-svc","msg":"circuit breaker open","trace_id":"9d361cb6bcc57be0","failures":5,"window_s":60}
+{"ts":"2026-11-15T13:24:00.721Z","level":"DEBUG","svc":"user-svc","msg":"retry scheduled","trace_id":"34ae4abd36fce0ac","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:51:55.549Z","level":"INFO","svc":"payment-svc","msg":"retry scheduled","trace_id":"5da49cb92fdc9992","attempt":2,"backoff_ms":500}
+{"ts":"2026-11-15T03:16:42.883Z","level":"WARN","svc":"payment-svc","msg":"upstream timeout","trace_id":"871854c17d4ed26e","upstream":"payment","timeout_ms":3000}
+{"ts":"2026-11-15T12:37:07.356Z","level":"DEBUG","svc":"payment-svc","msg":"retry scheduled","trace_id":"d873dad95a1baf0e","attempt":2,"backoff_ms":500}

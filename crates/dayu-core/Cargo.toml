@@ -23,6 +23,8 @@ async-trait.workspace = true
 default = []
 onnx = ["dayu-embedding/onnx"]
 http = ["dayu-embedding/http"]
+# 进程内 GGUF 后端（llama-cpp-2）。首次编译需 10–20 分钟。
+gguf = ["dayu-embedding/gguf"]
 # 确定性测试后端（仅测试用）
 test-support = ["dayu-embedding/test-support"]
 # 判别器后端单独开关：需要额外拉起一个 ONNX Environment（ort 每进程只允许一个），
@@ -39,3 +41,11 @@ dayu-testkit = { path = "../dayu-testkit" }
 # docs/07 第一层：物理不变量必须用属性测试，手写用例证明不了「任意输入」
 proptest = "1.12.0"
 tempfile = "3"
+
+[[example]]
+name = "maxsim_eval"
+required-features = ["gguf"]
+
+[[example]]
+name = "scale_diag"
+required-features = ["gguf"]

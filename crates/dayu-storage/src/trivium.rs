@@ -9,6 +9,7 @@
 //! 持久化：TriviumDB 的 WAL + checkpoint 负责，不再有 JSON 全量重写。
 
 use dayu_domain::error::*;
+use dayu_domain::multivec::MultiVector;
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
 use std::collections::{HashMap, HashSet};
@@ -67,6 +68,21 @@ fn cold_node(ball_id: BallId) -> NodeId {
     COLD_BASE - ball_id.0
 }
 
+/// 多向量节点基址（`docs/16` §5.1）：`MULTIVECTOR_BASE - ball_id`
+///
+/// 与冷层同理，每球一个节点：
+/// - 向量是 128 KB 量级，与球本身（几百字节）差两个数量级，
+///   混在一个 payload 里会让所有读球的路径都被迫拖着它
+/// - 写多向量和写球可以各自独立成败（编码可能失败，球仍该写入）
+///
+/// 取 `u64::MAX / 3`：低于 `COLD_BASE`（/2）但高于 `INTERNAL_NODE_FLOOR`（/4），
+/// 既能被 `is_internal_node` 正确排除，又不会与球节点（BallId + 1）冲突。
+const MULTIVECTOR_BASE: NodeId = u64::MAX / 3;
+
+fn multivec_node(ball_id: BallId) -> NodeId {
+    MULTIVECTOR_BASE - ball_id.0
+}
+
 /// 内部节点（审计日志 / 注入快照 / 冷层）的下界
 ///
 /// 球的 NodeId = BallId + 1，实际用量远小于此。遍历全库时必须跳过内部节点：
@@ -97,8 +113,9 @@ fn load_correction_logs(db: &Database<f32>) -> Result<Vec<CorrectionLog>, Storag
 /// 读某球的冷层内容（节点不存在时返回空）
 fn load_cold(db: &Database<f32>, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
     match db.get(cold_node(ball_id)) {
-        Ok(Some(view)) => serde_json::from_value(view.payload)
-            .map_err(|e| StorageError::Serialization(format!("[COLD] {e}"))),
+        Ok(Some(view)) => {
+            serde_json::from_value(view.payload).map_err(|e| StorageError::Serialization(format!("[COLD] {e}")))
+        }
         Ok(None) => Ok(Vec::new()),
         Err(e) => Err(StorageError::Io(format!("[TRIVIUM_COLD] {e}"))),
     }
@@ -107,10 +124,22 @@ fn load_cold(db: &Database<f32>, ball_id: BallId) -> Result<Vec<Content>, Storag
 /// 读注入快照（节点不存在时返回空）
 fn load_snapshots(db: &Database<f32>) -> Result<Vec<InjectionSnapshot>, StorageError> {
     match db.get(SNAPSHOT_NODE) {
-        Ok(Some(view)) => serde_json::from_value(view.payload)
-            .map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}"))),
+        Ok(Some(view)) => {
+            serde_json::from_value(view.payload).map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}")))
+        }
         Ok(None) => Ok(Vec::new()),
         Err(e) => Err(StorageError::Io(format!("[TRIVIUM_SNAPSHOT] {e}"))),
+    }
+}
+
+/// 读某球的多向量（节点不存在时返回 `None`）
+fn load_multivector(db: &Database<f32>, ball_id: BallId) -> Result<Option<MultiVector>, StorageError> {
+    match db.get(multivec_node(ball_id)) {
+        Ok(Some(view)) => serde_json::from_value(view.payload)
+            .map(Some)
+            .map_err(|e| StorageError::Serialization(format!("[MULTIVEC] {e}"))),
+        Ok(None) => Ok(None),
+        Err(e) => Err(StorageError::Io(format!("[TRIVIUM_MULTIVEC] {e}"))),
     }
 }
 
@@ -127,21 +156,23 @@ const DEFAULT_DIM: usize = 512;
 /// 压缩发生在**存储层**而不是 `Content` 结构里——上层拿到的永远是明文，
 /// 只有 payload 里的字节是压缩态。这样所有渲染/比较路径都不用关心编码。
 fn ball_to_payload(ball: &Ball) -> Result<(Vec<f32>, serde_json::Value), StorageError> {
-    let mut v = serde_json::to_value(ball)
-        .map_err(|e| StorageError::Serialization(e.to_string()))?;
+    let mut v = serde_json::to_value(ball).map_err(|e| StorageError::Serialization(e.to_string()))?;
     if let Some(obj) = v.as_object_mut() {
         obj.insert("embedding".into(), serde_json::json!([]));
         // 逐条编码内容；`text` 换成 base64(压缩字节)，`encoding` 同步更新
-        if let Some(list) = obj.get_mut("content_list").and_then(|c| c.as_array_mut()) {
+        if let Some(list) = obj
+            .get_mut("content_list")
+            .and_then(|c| c.as_array_mut())
+        {
             for content in list.iter_mut() {
-                let Some(text) = content.get("text").and_then(|t| t.as_str()) else {
+                let Some(text) = content
+                    .get("text")
+                    .and_then(|t| t.as_str())
+                else {
                     continue;
                 };
                 let encoded = crate::content_codec::encode(text);
-                let b64 = base64::Engine::encode(
-                    &base64::engine::general_purpose::STANDARD,
-                    &encoded.bytes,
-                );
+                let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &encoded.bytes);
                 if let Some(c) = content.as_object_mut() {
                     c.insert("text".into(), serde_json::json!(b64));
                     c.insert(
@@ -161,18 +192,21 @@ fn payload_to_ball(vector: Vec<f32>, mut payload: serde_json::Value) -> Option<B
     let obj = payload.as_object_mut()?;
     obj.insert("embedding".into(), serde_json::json!(vector));
     // 条目 84：按编码标记解压。解不开时保留 base64 原文，不 panic
-    if let Some(list) = obj.get_mut("content_list").and_then(|c| c.as_array_mut()) {
+    if let Some(list) = obj
+        .get_mut("content_list")
+        .and_then(|c| c.as_array_mut())
+    {
         for content in list.iter_mut() {
             let Some(c) = content.as_object_mut() else {
                 continue;
             };
-            let Some(b64) = c.get("text").and_then(|t| t.as_str()) else {
+            let Some(b64) = c
+                .get("text")
+                .and_then(|t| t.as_str())
+            else {
                 continue;
             };
-            let Ok(bytes) = base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
-                b64,
-            ) else {
+            let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64) else {
                 continue;
             };
             let encoding: ContentEncoding = c
@@ -188,14 +222,8 @@ fn payload_to_ball(vector: Vec<f32>, mut payload: serde_json::Value) -> Option<B
 
 /// `Pipe` → (src, dst, weight, metadata)
 fn pipe_to_edge(pipe: &Pipe) -> Result<(NodeId, NodeId, f32, serde_json::Value), StorageError> {
-    let meta = serde_json::to_value(pipe)
-        .map_err(|e| StorageError::Serialization(e.to_string()))?;
-    Ok((
-        to_node(pipe.a),
-        to_node(pipe.b),
-        pipe.pipe_base_thickness as f32,
-        meta,
-    ))
+    let meta = serde_json::to_value(pipe).map_err(|e| StorageError::Serialization(e.to_string()))?;
+    Ok((to_node(pipe.a), to_node(pipe.b), pipe.pipe_base_thickness as f32, meta))
 }
 
 /// edge(weight, metadata) → `Pipe`
@@ -284,8 +312,7 @@ impl TriviumStorage {
         dim: usize,
         expected: Option<&crate::meta::StoreMeta>,
     ) -> Result<Self, StorageError> {
-        let db = Database::<f32>::open(path, dim)
-            .map_err(|e| StorageError::Io(format!("[TRIVIUM_OPEN] {e}")))?;
+        let db = Database::<f32>::open(path, dim).map_err(|e| StorageError::Io(format!("[TRIVIUM_OPEN] {e}")))?;
 
         // 扫描已有节点与边，恢复 ID 分配器
         let ids = db
@@ -302,7 +329,11 @@ impl TriviumStorage {
             return Err(e);
         }
         // NodeId = BallId + 1，故下一个 BallId = max NodeId
-        let max_node = ids.iter().copied().max().unwrap_or(0);
+        let max_node = ids
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0);
         let mut max_pipe = 0u64;
         for id in &ids {
             // 读边失败必须向上报：吞掉的话 `max_pipe` 会偏小，`next_pipe_id`
@@ -310,8 +341,15 @@ impl TriviumStorage {
             let edges = db
                 .get_edges(*id)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_SCAN_EDGES] {e}")))?;
-            for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
-                if let Some(pid) = e.metadata.get("id").and_then(|v| v.as_u64()) {
+            for e in edges
+                .iter()
+                .filter(|e| e.label == PIPE_LABEL)
+            {
+                if let Some(pid) = e
+                    .metadata
+                    .get("id")
+                    .and_then(|v| v.as_u64())
+                {
                     max_pipe = max_pipe.max(pid);
                 }
             }
@@ -339,14 +377,11 @@ impl TriviumStorage {
     ) -> Result<(), StorageError> {
         use crate::meta::{self, MetaCheck};
 
-        match meta::check_meta(path, expected, has_data)
-            .map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))?
-        {
+        match meta::check_meta(path, expected, has_data).map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))? {
             MetaCheck::Match => Ok(()),
             // 空库：首次创建，写 meta 没有污染风险
             MetaCheck::Missing => {
-                meta::write_meta(path, expected)
-                    .map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))?;
+                meta::write_meta(path, expected).map_err(|e| StorageError::Io(format!("[TRIVIUM_META] {e}")))?;
                 tracing::info!(path, model = %expected.model_id, "新库已写入嵌入模型元数据");
                 Ok(())
             }
@@ -406,15 +441,14 @@ impl StorageBackend for TriviumStorage {
         Ok(out)
     }
 
-    async fn load_subgraph(
-        &self,
-        starts: &[BallId],
-        depth: usize,
-    ) -> Result<SubGraph, StorageError> {
+    async fn load_subgraph(&self, starts: &[BallId], depth: usize) -> Result<SubGraph, StorageError> {
         let db = self.lock()?;
 
         // BFS 收集 depth 跳内的节点
-        let mut visited: HashSet<NodeId> = starts.iter().map(|b| to_node(*b)).collect();
+        let mut visited: HashSet<NodeId> = starts
+            .iter()
+            .map(|b| to_node(*b))
+            .collect();
         let mut frontier: HashSet<NodeId> = visited.clone();
         for _ in 0..depth {
             if frontier.is_empty() {
@@ -441,7 +475,10 @@ impl StorageBackend for TriviumStorage {
         // 读失败（I/O 错误，必须上报）、payload 损坏（记 warn 后跳过）。
         // 原先三种都当「跳过」处理，一次磁盘错误会静默变成「这个球不存在」。
         let mut balls = Vec::with_capacity(visited.len());
-        for id in visited.iter().filter(|id| !is_internal_node(**id)) {
+        for id in visited
+            .iter()
+            .filter(|id| !is_internal_node(**id))
+        {
             match db.get(*id) {
                 Ok(Some(view)) => match payload_to_ball(view.vector, view.payload) {
                     Some(ball) => balls.push(ball),
@@ -464,15 +501,14 @@ impl StorageBackend for TriviumStorage {
             let edges = db
                 .get_edges(*id)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_EDGES] {e}")))?;
-            for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
+            for e in edges
+                .iter()
+                .filter(|e| e.label == PIPE_LABEL)
+            {
                 if !visited.contains(&e.target_id) {
                     continue;
                 }
-                let key = if *id < e.target_id {
-                    (*id, e.target_id)
-                } else {
-                    (e.target_id, *id)
-                };
+                let key = if *id < e.target_id { (*id, e.target_id) } else { (e.target_id, *id) };
                 if !seen.insert(key) {
                     continue;
                 }
@@ -490,15 +526,13 @@ impl StorageBackend for TriviumStorage {
             balls,
             pipes,
             // 条目 78：子图带上加载时的图版本，供结算检测「流动期间图有没有被改过」
-            graph_version: self.graph_version.load(Ordering::SeqCst),
+            graph_version: self
+                .graph_version
+                .load(Ordering::SeqCst),
         })
     }
 
-    async fn search_by_embedding(
-        &self,
-        query: &[f32],
-        top_k: usize,
-    ) -> Result<Vec<(BallId, f32)>, StorageError> {
+    async fn search_by_embedding(&self, query: &[f32], top_k: usize) -> Result<Vec<(BallId, f32)>, StorageError> {
         if query.len() != self.dim {
             return Err(StorageError::DimensionMismatch {
                 expected: self.dim,
@@ -513,6 +547,16 @@ impl StorageBackend for TriviumStorage {
 
         let mut out = Vec::with_capacity(hits.len());
         for hit in hits {
+            // 内部节点（冷层 / 注入快照 / 多向量）不参与向量召回。
+            //
+            // 它们写入时用的是零向量（`vec![0.0; dim]`），余弦为 0；
+            // `start_ball_threshold` 允许配置成 0 时，这些节点会以
+            // 0 分混进候选，再被 `to_ball` 反算成天文数字的 `BallId`。
+            // 后续 `get_multivectors` 会拿这个假 ID 反查，撞上真球节点，
+            // 报 `missing field` 之类的序列化错误。
+            if is_internal_node(hit.id) {
+                continue;
+            }
             // 只排除 Deleted（软删）。
             //
             // Archived 仍要出现在结果里：条目 34 的「强线索唤醒」依赖
@@ -539,11 +583,17 @@ impl StorageBackend for TriviumStorage {
     }
 
     async fn allocate_ball_id(&self) -> Result<BallId, StorageError> {
-        Ok(BallId(self.next_ball_id.fetch_add(1, Ordering::SeqCst)))
+        Ok(BallId(
+            self.next_ball_id
+                .fetch_add(1, Ordering::SeqCst),
+        ))
     }
 
     async fn allocate_pipe_id(&self) -> Result<PipeId, StorageError> {
-        Ok(PipeId(self.next_pipe_id.fetch_add(1, Ordering::SeqCst)))
+        Ok(PipeId(
+            self.next_pipe_id
+                .fetch_add(1, Ordering::SeqCst),
+        ))
     }
 
     async fn list_balls(&self, status: Option<BallStatus>) -> Result<Vec<Ball>, StorageError> {
@@ -552,7 +602,10 @@ impl StorageBackend for TriviumStorage {
             .all_node_ids()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_IDS] {e}")))?;
         let mut out = Vec::new();
-        for id in ids.into_iter().filter(|id| !is_internal_node(*id)) {
+        for id in ids
+            .into_iter()
+            .filter(|id| !is_internal_node(*id))
+        {
             // 同 `load_subgraph`：读失败上报，不存在与 payload 损坏才跳过
             match db.get(id) {
                 Ok(Some(view)) => match payload_to_ball(view.vector, view.payload) {
@@ -582,12 +635,11 @@ impl StorageBackend for TriviumStorage {
             let edges = db
                 .get_edges(id)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_EDGES] {e}")))?;
-            for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
-                let key = if id < e.target_id {
-                    (id, e.target_id)
-                } else {
-                    (e.target_id, id)
-                };
+            for e in edges
+                .iter()
+                .filter(|e| e.label == PIPE_LABEL)
+            {
+                let key = if id < e.target_id { (id, e.target_id) } else { (e.target_id, id) };
                 if !seen.insert(key) {
                     continue;
                 }
@@ -613,6 +665,7 @@ impl StorageBackend for TriviumStorage {
             pending_logs: None,
             pending_snapshots: None,
             pending_cold: HashMap::new(),
+            pending_multivec: HashMap::new(),
             dim: self.dim,
             next_ball_id: Arc::clone(&self.next_ball_id),
             next_pipe_id: Arc::clone(&self.next_pipe_id),
@@ -622,7 +675,9 @@ impl StorageBackend for TriviumStorage {
     }
 
     async fn graph_version(&self) -> Result<u64, StorageError> {
-        Ok(self.graph_version.load(Ordering::SeqCst))
+        Ok(self
+            .graph_version
+            .load(Ordering::SeqCst))
     }
 
     async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError> {
@@ -631,6 +686,25 @@ impl StorageBackend for TriviumStorage {
             .lock()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
         load_cold(&db, ball_id)
+    }
+
+    async fn get_multivector(&self, ball_id: BallId) -> Result<Option<MultiVector>, StorageError> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+        load_multivector(&db, ball_id)
+    }
+
+    async fn get_multivectors(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<Option<MultiVector>>, StorageError> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+        ids.iter().map(|id| load_multivector(&db, *id)).collect()
     }
 
     async fn latest_injection_snapshot(&self) -> Result<Option<InjectionSnapshot>, StorageError> {
@@ -673,6 +747,8 @@ struct TriviumTx {
     pending_snapshots: Option<Vec<InjectionSnapshot>>,
     /// 本事务内要转入冷层的内容，按球分组
     pending_cold: HashMap<BallId, Vec<Content>>,
+    /// 本事务内要写入的多向量（`docs/16` §5.1）
+    pending_multivec: HashMap<BallId, MultiVector>,
     /// 向量维度：审计日志节点也要写向量，必须与库维度一致
     dim: usize,
     /// 与存储共享的 ID 计数器。commit 时把计数器推到 `max(id) + 1`——
@@ -685,7 +761,8 @@ struct TriviumTx {
 #[async_trait::async_trait]
 impl StorageTx for TriviumTx {
     async fn upsert_ball(&mut self, ball: &Ball) -> Result<(), StorageError> {
-        self.dirty_balls.insert(ball.id, ball.clone());
+        self.dirty_balls
+            .insert(ball.id, ball.clone());
         Ok(())
     }
 
@@ -700,29 +777,45 @@ impl StorageTx for TriviumTx {
         // 只记变化量：基线、衰减、`room` 全部推到 commit 持锁后算。
         // 这样两个并发结算各自累加自己的水量，commit 顺序应用时互不覆盖。
         self.water_params = *params;
-        let patch = self.ball_patches.entry(id).or_default();
+        let patch = self
+            .ball_patches
+            .entry(id)
+            .or_default();
         patch.raw_size += raw_delta;
         if strengthen {
             patch.raw_stability += raw_delta;
         }
-        patch.watered_at = Some(patch.watered_at.map_or(now, |t| t.max(now)));
-        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
+        patch.watered_at = Some(
+            patch
+                .watered_at
+                .map_or(now, |t| t.max(now)),
+        );
+        self.commit_time = Some(
+            self.commit_time
+                .map_or(now, |t| t.max(now)),
+        );
         Ok(())
     }
 
-    async fn append_cold_contents(
+    async fn append_cold_contents(&mut self, ball_id: BallId, contents: Vec<Content>) -> Result<(), StorageError> {
+        self.pending_cold
+            .entry(ball_id)
+            .or_default()
+            .extend(contents);
+        Ok(())
+    }
+
+    async fn upsert_multivector(
         &mut self,
         ball_id: BallId,
-        contents: Vec<Content>,
+        mv: &MultiVector,
     ) -> Result<(), StorageError> {
-        self.pending_cold.entry(ball_id).or_default().extend(contents);
+        self.pending_multivec
+            .insert(ball_id, mv.clone());
         Ok(())
     }
 
-    async fn append_injection_snapshot(
-        &mut self,
-        snapshot: InjectionSnapshot,
-    ) -> Result<(), StorageError> {
+    async fn append_injection_snapshot(&mut self, snapshot: InjectionSnapshot) -> Result<(), StorageError> {
         let mut snaps = match self.pending_snapshots.take() {
             Some(v) => v,
             None => {
@@ -764,20 +857,22 @@ impl StorageTx for TriviumTx {
     async fn increment_lit_count(&mut self, id: BallId, cap: usize) -> Result<(), StorageError> {
         // 只记增量，不读基线——与 `add_ball_water` 同理，避免并发覆盖。
         // 条目 25：不碰 last_watered / size / S。
-        let patch = self.ball_patches.entry(id).or_default();
+        let patch = self
+            .ball_patches
+            .entry(id)
+            .or_default();
         patch.lit_delta += 1;
         patch.lit_cap = cap.max(1) as u64;
         Ok(())
     }
 
-    async fn update_ball_status(
-        &mut self,
-        id: BallId,
-        status: BallStatus,
-    ) -> Result<(), StorageError> {
+    async fn update_ball_status(&mut self, id: BallId, status: BallStatus) -> Result<(), StorageError> {
         // 状态是覆盖语义，但也走 patch：避免把整对象写进 dirty_balls
         // 而把并发的 size 增量冲掉。
-        self.ball_patches.entry(id).or_default().status = Some(status);
+        self.ball_patches
+            .entry(id)
+            .or_default()
+            .status = Some(status);
         Ok(())
     }
 
@@ -790,13 +885,23 @@ impl StorageTx for TriviumTx {
         now: chrono::DateTime<chrono::Utc>,
         ceiling: f64,
     ) -> Result<(), StorageError> {
-        let patch = self.pipe_patches.entry(id).or_default();
+        let patch = self
+            .pipe_patches
+            .entry(id)
+            .or_default();
         patch.a = Some(a);
         patch.b = Some(b);
         patch.raw_weight += delta;
         patch.weight_ceiling = ceiling;
-        patch.flowed_at = Some(patch.flowed_at.map_or(now, |t| t.max(now)));
-        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
+        patch.flowed_at = Some(
+            patch
+                .flowed_at
+                .map_or(now, |t| t.max(now)),
+        );
+        self.commit_time = Some(
+            self.commit_time
+                .map_or(now, |t| t.max(now)),
+        );
         Ok(())
     }
 
@@ -810,19 +915,30 @@ impl StorageTx for TriviumTx {
         cap: u32,
         decay_days: f64,
     ) -> Result<(), StorageError> {
-        let patch = self.pipe_patches.entry(id).or_default();
+        let patch = self
+            .pipe_patches
+            .entry(id)
+            .or_default();
         patch.a = Some(a);
         patch.b = Some(b);
         patch.blocked_delta += count;
         patch.blocked_cap = cap;
         patch.blocked_decay_days = decay_days;
-        patch.blocked_at = Some(patch.blocked_at.map_or(now, |t| t.max(now)));
-        self.commit_time = Some(self.commit_time.map_or(now, |t| t.max(now)));
+        patch.blocked_at = Some(
+            patch
+                .blocked_at
+                .map_or(now, |t| t.max(now)),
+        );
+        self.commit_time = Some(
+            self.commit_time
+                .map_or(now, |t| t.max(now)),
+        );
         Ok(())
     }
 
     async fn upsert_pipe(&mut self, pipe: &Pipe) -> Result<(), StorageError> {
-        self.dirty_pipes.insert(pipe.id, pipe.clone());
+        self.dirty_pipes
+            .insert(pipe.id, pipe.clone());
         Ok(())
     }
 
@@ -830,7 +946,8 @@ impl StorageTx for TriviumTx {
         // 同事务内先 upsert 又删除 = 抵消：连写入都不必发生
         self.dirty_balls.remove(&id);
         // 涉及该球的待写管道一并丢弃，否则 commit 时会重新建出悬挂边
-        self.dirty_pipes.retain(|_, p| p.a != id && p.b != id);
+        self.dirty_pipes
+            .retain(|_, p| p.a != id && p.b != id);
         if !self.deleted_balls.contains(&id) {
             self.deleted_balls.push(id);
         }
@@ -848,46 +965,70 @@ impl StorageTx for TriviumTx {
         // 补丁里只有「加了多少水」，没有「结果是多少」。基线、衰减、`room`
         // 全部用此刻锁内的最新值现算。两个并发结算顺序应用时，第二次会看到
         // 第一次写回的 size，于是用更小的 `room` 叠加——两次强化都落下。
-        let now = self.commit_time.unwrap_or_else(chrono::Utc::now);
+        let now = self
+            .commit_time
+            .unwrap_or_else(chrono::Utc::now);
 
         for (id, patch) in std::mem::take(&mut self.ball_patches) {
             // 基线：本事务的完整覆盖优先（新建/合并），否则读库最新
-            let base = self.dirty_balls.get(&id).cloned().or_else(|| {
-                db.get(to_node(id))
-                    .ok()
-                    .flatten()
-                    .and_then(|v| payload_to_ball(v.vector, v.payload))
-            });
+            let base = self
+                .dirty_balls
+                .get(&id)
+                .cloned()
+                .or_else(|| {
+                    db.get(to_node(id))
+                        .ok()
+                        .flatten()
+                        .and_then(|v| payload_to_ball(v.vector, v.payload))
+                });
             // 球已不存在（被并发删除）：跳过，幂等
             let Some(mut ball) = base else { continue };
             ball.apply_patch(&patch, now, &self.water_params);
-            self.dirty_balls.insert(id, ball);
+            self.dirty_balls
+                .insert(id, ball);
         }
 
         for (id, patch) in std::mem::take(&mut self.pipe_patches) {
-            let base = self.dirty_pipes.get(&id).cloned().or_else(|| {
-                let (Some(a), Some(b)) = (patch.a, patch.b) else {
-                    return None;
-                };
-                let (lo, hi) = if a.0 <= b.0 { (a, b) } else { (b, a) };
-                db.get_edges(to_node(lo))
-                    .ok()?
-                    .into_iter()
-                    .find(|e| e.label == PIPE_LABEL && e.target_id == to_node(hi))
-                    .and_then(|e| edge_to_pipe(e.weight, e.metadata))
-            });
+            let base = self
+                .dirty_pipes
+                .get(&id)
+                .cloned()
+                .or_else(|| {
+                    let (Some(a), Some(b)) = (patch.a, patch.b) else {
+                        return None;
+                    };
+                    let (lo, hi) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+                    db.get_edges(to_node(lo))
+                        .ok()?
+                        .into_iter()
+                        .find(|e| e.label == PIPE_LABEL && e.target_id == to_node(hi))
+                        .and_then(|e| edge_to_pipe(e.weight, e.metadata))
+                });
             let Some(mut pipe) = base else { continue };
             pipe.apply_patch(&patch, now);
-            self.dirty_pipes.insert(id, pipe);
+            self.dirty_pipes
+                .insert(id, pipe);
         }
 
         // 先把计数器推到所有已写入 ID 之上，再落盘。写在前面是为了让
         // 「写入失败」也不会留下一个低于已用 ID 的计数器。
-        if let Some(max) = self.dirty_balls.keys().map(|id| id.0).max() {
-            self.next_ball_id.fetch_max(max + 1, Ordering::SeqCst);
+        if let Some(max) = self
+            .dirty_balls
+            .keys()
+            .map(|id| id.0)
+            .max()
+        {
+            self.next_ball_id
+                .fetch_max(max + 1, Ordering::SeqCst);
         }
-        if let Some(max) = self.dirty_pipes.keys().map(|id| id.0).max() {
-            self.next_pipe_id.fetch_max(max + 1, Ordering::SeqCst);
+        if let Some(max) = self
+            .dirty_pipes
+            .keys()
+            .map(|id| id.0)
+            .max()
+        {
+            self.next_pipe_id
+                .fetch_max(max + 1, Ordering::SeqCst);
         }
 
         for ball in self.dirty_balls.values() {
@@ -899,8 +1040,8 @@ impl StorageTx for TriviumTx {
         // 条目 87：审计日志与状态变更同事务落盘。
         // 日志节点用一个远离球空间的固定 NodeId，payload 是全量数组。
         if let Some(logs) = self.pending_logs.as_ref() {
-            let payload = serde_json::to_value(logs)
-                .map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}")))?;
+            let payload =
+                serde_json::to_value(logs).map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}")))?;
             // 审计日志不参与相似度检索，但向量长度必须与库维度一致
             let zero = vec![0.0f32; self.dim];
             db.upsert_with_id(LOG_NODE, &zero, payload)
@@ -911,8 +1052,7 @@ impl StorageTx for TriviumTx {
         for (ball_id, contents) in self.pending_cold.iter() {
             let mut all = load_cold(&db, *ball_id)?;
             all.extend(contents.iter().cloned());
-            let payload = serde_json::to_value(&all)
-                .map_err(|e| StorageError::Serialization(format!("[COLD] {e}")))?;
+            let payload = serde_json::to_value(&all).map_err(|e| StorageError::Serialization(format!("[COLD] {e}")))?;
             let zero = vec![0.0f32; self.dim];
             db.upsert_with_id(cold_node(*ball_id), &zero, payload)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_COLD] {e}")))?;
@@ -920,11 +1060,23 @@ impl StorageTx for TriviumTx {
 
         // 注入快照（条目 91）：与注入本身同事务落盘
         if let Some(snaps) = self.pending_snapshots.as_ref() {
-            let payload = serde_json::to_value(snaps)
-                .map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}")))?;
+            let payload =
+                serde_json::to_value(snaps).map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}")))?;
             let zero = vec![0.0f32; self.dim];
             db.upsert_with_id(SNAPSHOT_NODE, &zero, payload)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_SNAPSHOT] {e}")))?;
+        }
+
+        // 多向量（docs/16 §5.1）：每球一个独立节点，与球写入同事务
+        //
+        // 不写向量而是写 `None` 时保留旧节点：球的 content_list 可能没变，
+        // 旧多向量仍有效（靠 content_fingerprint 判定）。
+        for (ball_id, mv) in self.pending_multivec.iter() {
+            let payload =
+                serde_json::to_value(mv).map_err(|e| StorageError::Serialization(format!("[MULTIVEC] {e}")))?;
+            let zero = vec![0.0f32; self.dim];
+            db.upsert_with_id(multivec_node(*ball_id), &zero, payload)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_MULTIVEC] {e}")))?;
         }
 
         for pipe in self.dirty_pipes.values() {
@@ -944,13 +1096,20 @@ impl StorageTx for TriviumTx {
             let node = to_node(*id);
             // 幂等：库里已经没有就直接跳过（delete_many_atomic 对不存在的节点
             // 返回 NodeNotFound，会让整批失败）
-            if db.get(node).map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?.is_none() {
+            if db
+                .get(node)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_none()
+            {
                 continue;
             }
             let edges = db
                 .get_edges(node)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_EDGES] {e}")))?;
-            for e in edges.iter().filter(|e| e.label == PIPE_LABEL) {
+            for e in edges
+                .iter()
+                .filter(|e| e.label == PIPE_LABEL)
+            {
                 db.unlink(node, e.target_id)
                     .map_err(|e| StorageError::Io(format!("[TRIVIUM_UNLINK] {e}")))?;
             }
@@ -967,11 +1126,12 @@ impl StorageTx for TriviumTx {
         // 条目 78「版本冲突重算」：只要有 ball/pipe 变更就递增版本。
         // 写版本文件失败不阻断——版本号是「检测并发冲突」的优化，
         // 不是数据正确性的前提；阻断会让调用方误以为写入失败而重试。
-        let changed = !self.dirty_balls.is_empty()
-            || !self.dirty_pipes.is_empty()
-            || !self.deleted_balls.is_empty();
+        let changed = !self.dirty_balls.is_empty() || !self.dirty_pipes.is_empty() || !self.deleted_balls.is_empty();
         if changed {
-            let v = self.graph_version.fetch_add(1, Ordering::SeqCst) + 1;
+            let v = self
+                .graph_version
+                .fetch_add(1, Ordering::SeqCst)
+                + 1;
             if let Err(e) = std::fs::write(self.version_path.as_ref(), v.to_string()) {
                 eprintln!("[dayu] 图版本号写入失败（不影响数据）: {e}");
             }
@@ -1002,11 +1162,20 @@ mod tests {
         let (store, _dir) = temp_store();
         let ball = sample_ball(1, 3.0, vec![0.1; 512]);
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let got = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(got.id, BallId(1));
         assert!((got.ball_stored_size - 3.0).abs() < 1e-9);
         assert_eq!(got.embedding.len(), 512);
@@ -1017,31 +1186,54 @@ mod tests {
         let (store, _dir) = temp_store();
         let ball = sample_ball(1, 3.0, vec![0.1; 512]);
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball)
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
 
-        assert!(store.get_ball(BallId(1)).await.unwrap().is_none());
+        assert!(
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
     async fn trivium_storage_persistence() {
         let dir = dayu_testkit::temp_dir("store-");
         let path = dir.join("test.tdb");
-        let path_str = path.to_str().unwrap().to_string();
+        let path_str = path
+            .to_str()
+            .unwrap()
+            .to_string();
 
         {
             let store = TriviumStorage::new(&path_str).unwrap();
             let ball = sample_ball(7, 4.5, vec![0.2; 512]);
-            let mut tx = store.begin_transaction().await.unwrap();
-            tx.upsert_ball(&ball).await.unwrap();
+            let mut tx = store
+                .begin_transaction()
+                .await
+                .unwrap();
+            tx.upsert_ball(&ball)
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             store.flush().unwrap();
         }
 
         // 重开：数据必须还在
         let store = TriviumStorage::new(&path_str).unwrap();
-        let got = store.get_ball(BallId(7)).await.unwrap().unwrap();
+        let got = store
+            .get_ball(BallId(7))
+            .await
+            .unwrap()
+            .unwrap();
         assert!((got.ball_stored_size - 4.5).abs() < 1e-9);
     }
 
@@ -1054,28 +1246,61 @@ mod tests {
         let b = sample_ball(2, 1.0, vec![0.2; 512]);
         let pipe = sample_pipe(1, 1, 2, 0.5);
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&a).await.unwrap();
-        tx.upsert_ball(&b).await.unwrap();
-        tx.upsert_pipe(&pipe).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&a)
+            .await
+            .unwrap();
+        tx.upsert_ball(&b)
+            .await
+            .unwrap();
+        tx.upsert_pipe(&pipe)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        assert_eq!(store.list_pipes().await.unwrap().len(), 1);
+        assert_eq!(
+            store
+                .list_pipes()
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.delete_ball(BallId(1)).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.delete_ball(BallId(1))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         assert!(
-            store.get_ball(BallId(1)).await.unwrap().is_none(),
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .is_none(),
             "被删的球必须查不到"
         );
         assert!(
-            store.get_ball(BallId(2)).await.unwrap().is_some(),
+            store
+                .get_ball(BallId(2))
+                .await
+                .unwrap()
+                .is_some(),
             "邻居球不能受牵连"
         );
         assert!(
-            store.list_pipes().await.unwrap().is_empty(),
+            store
+                .list_pipes()
+                .await
+                .unwrap()
+                .is_empty(),
             "与被删球相连的管道必须一起消失，不留悬挂边"
         );
     }
@@ -1083,39 +1308,66 @@ mod tests {
     #[tokio::test]
     async fn delete_ball_is_idempotent() {
         let (store, _dir) = temp_store();
-        let mut tx = store.begin_transaction().await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
         tx.upsert_ball(&sample_ball(1, 1.0, vec![0.1; 512]))
             .await
             .unwrap();
         tx.commit().await.unwrap();
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.delete_ball(BallId(1)).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.delete_ball(BallId(1))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         // 第二次删同一个球：不报错（合并流程里同一球可能被多簇引用）
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.delete_ball(BallId(1)).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.delete_ball(BallId(1))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         // 删一个从未存在过的球：同样不报错
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.delete_ball(BallId(999)).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.delete_ball(BallId(999))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
     }
 
     #[tokio::test]
     async fn upsert_then_delete_in_one_tx_leaves_nothing() {
         let (store, _dir) = temp_store();
-        let mut tx = store.begin_transaction().await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
         tx.upsert_ball(&sample_ball(1, 1.0, vec![0.1; 512]))
             .await
             .unwrap();
-        tx.delete_ball(BallId(1)).await.unwrap();
+        tx.delete_ball(BallId(1))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         assert!(
-            store.get_ball(BallId(1)).await.unwrap().is_none(),
+            store
+                .get_ball(BallId(1))
+                .await
+                .unwrap()
+                .is_none(),
             "同事务内先写后删必须抵消，球不应落库"
         );
     }
@@ -1123,19 +1375,30 @@ mod tests {
     #[tokio::test]
     async fn delete_ball_drops_pending_pipes_of_that_ball() {
         let (store, _dir) = temp_store();
-        let mut tx = store.begin_transaction().await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
         tx.upsert_ball(&sample_ball(1, 1.0, vec![0.1; 512]))
             .await
             .unwrap();
         tx.upsert_ball(&sample_ball(2, 1.0, vec![0.2; 512]))
             .await
             .unwrap();
-        tx.upsert_pipe(&sample_pipe(1, 1, 2, 0.5)).await.unwrap();
-        tx.delete_ball(BallId(1)).await.unwrap();
+        tx.upsert_pipe(&sample_pipe(1, 1, 2, 0.5))
+            .await
+            .unwrap();
+        tx.delete_ball(BallId(1))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         assert!(
-            store.list_pipes().await.unwrap().is_empty(),
+            store
+                .list_pipes()
+                .await
+                .unwrap()
+                .is_empty(),
             "删除球时，该事务里尚未落库的管道也必须丢弃"
         );
     }
@@ -1144,24 +1407,40 @@ mod tests {
     async fn trivium_storage_increment_size() {
         let (store, _dir) = temp_store();
         let ball = sample_ball(1, 3.0, vec![0.1; 512]);
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        let mut tx = store.begin_transaction().await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
         // size_gamma = 0 → room^0 = 1，退化为「不乘饱和因子」的纯增量
         tx.add_ball_water(
             BallId(1),
             2.0,
             true,
             chrono::Utc::now(),
-            &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+            &WaterParams {
+                size_gamma: 0.0,
+                s_decay_days: 0.0,
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
         tx.commit().await.unwrap();
 
-        let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let got = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert!((got.ball_stored_size - 5.0).abs() < 1e-6);
     }
 
@@ -1170,23 +1449,39 @@ mod tests {
         let (store, _dir) = temp_store();
         let mut ball = sample_ball(1, 3.0, vec![0.1; 512]);
         ball.ball_size_ceiling = 5.0;
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&ball).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&ball)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        let mut tx = store.begin_transaction().await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
         tx.add_ball_water(
             BallId(1),
             10.0,
             true,
             chrono::Utc::now(),
-            &WaterParams { size_gamma: 0.0, s_decay_days: 0.0, ..Default::default() },
+            &WaterParams {
+                size_gamma: 0.0,
+                s_decay_days: 0.0,
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
         tx.commit().await.unwrap();
 
-        let got = store.get_ball(BallId(1)).await.unwrap().unwrap();
+        let got = store
+            .get_ball(BallId(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert!((got.ball_stored_size - 5.0).abs() < 1e-6);
     }
 
@@ -1197,13 +1492,25 @@ mod tests {
         let b = sample_ball(2, 1.0, vec![0.2; 512]);
         let pipe = sample_pipe(1, 1, 2, 0.7);
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&a).await.unwrap();
-        tx.upsert_ball(&b).await.unwrap();
-        tx.upsert_pipe(&pipe).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&a)
+            .await
+            .unwrap();
+        tx.upsert_ball(&b)
+            .await
+            .unwrap();
+        tx.upsert_pipe(&pipe)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        let sub = store.load_subgraph(&[BallId(1)], 1).await.unwrap();
+        let sub = store
+            .load_subgraph(&[BallId(1)], 1)
+            .await
+            .unwrap();
         assert_eq!(sub.balls.len(), 2);
         assert_eq!(sub.pipes.len(), 1, "无向管道去重后只应有一条");
         assert!((sub.pipes[0].pipe_base_thickness - 0.7).abs() < 1e-6);
@@ -1217,16 +1524,31 @@ mod tests {
         let mut b = sample_ball(2, 1.0, vec![0.0; 512]);
         b.embedding[1] = 1.0;
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&a).await.unwrap();
-        tx.upsert_ball(&b).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&a)
+            .await
+            .unwrap();
+        tx.upsert_ball(&b)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let mut q = vec![0.0f32; 512];
         q[0] = 1.0;
-        let hits = store.search_by_embedding(&q, 2).await.unwrap();
+        let hits = store
+            .search_by_embedding(&q, 2)
+            .await
+            .unwrap();
         assert_eq!(hits[0].0, BallId(1), "同向球应排第一");
-        println!("DEBUG scores: {:?}", hits.iter().map(|(id, s)| (id.0, s)).collect::<Vec<_>>());
+        println!(
+            "DEBUG scores: {:?}",
+            hits.iter()
+                .map(|(id, s)| (id.0, s))
+                .collect::<Vec<_>>()
+        );
         assert!((hits[0].1 - 1.0).abs() < 1e-3, "同向向量余弦应为 1.0，实际 {}", hits[0].1);
     }
 
@@ -1237,12 +1559,25 @@ mod tests {
         let mut b = sample_ball(2, 1.0, vec![0.2; 512]);
         b.status = BallStatus::Archived;
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&a).await.unwrap();
-        tx.upsert_ball(&b).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&a)
+            .await
+            .unwrap();
+        tx.upsert_ball(&b)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        assert_eq!(store.active_ball_count().await.unwrap(), 1);
+        assert_eq!(
+            store
+                .active_ball_count()
+                .await
+                .unwrap(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -1252,27 +1587,50 @@ mod tests {
         let b = sample_ball(2, 1.0, vec![0.2; 512]);
         let mut pipe = sample_pipe(1, 1, 2, 0.5);
 
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_ball(&a).await.unwrap();
-        tx.upsert_ball(&b).await.unwrap();
-        tx.upsert_pipe(&pipe).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_ball(&a)
+            .await
+            .unwrap();
+        tx.upsert_ball(&b)
+            .await
+            .unwrap();
+        tx.upsert_pipe(&pipe)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         // 加粗后应读到新值
         pipe.pipe_base_thickness = 0.9;
-        let mut tx = store.begin_transaction().await.unwrap();
-        tx.upsert_pipe(&pipe).await.unwrap();
+        let mut tx = store
+            .begin_transaction()
+            .await
+            .unwrap();
+        tx.upsert_pipe(&pipe)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        let sub = store.load_subgraph(&[BallId(2)], 1).await.unwrap();
-        let got = sub.pipes.iter().find(|p| p.id == PipeId(1)).unwrap();
+        let sub = store
+            .load_subgraph(&[BallId(2)], 1)
+            .await
+            .unwrap();
+        let got = sub
+            .pipes
+            .iter()
+            .find(|p| p.id == PipeId(1))
+            .unwrap();
         assert!((got.pipe_base_thickness - 0.9).abs() < 1e-6);
     }
 
     #[tokio::test]
     async fn trivium_storage_dimension_mismatch_rejected() {
         let (store, _dir) = temp_store();
-        let err = store.search_by_embedding(&[0.1; 8], 5).await;
+        let err = store
+            .search_by_embedding(&[0.1; 8], 5)
+            .await;
         assert!(matches!(err, Err(StorageError::DimensionMismatch { .. })));
     }
 }

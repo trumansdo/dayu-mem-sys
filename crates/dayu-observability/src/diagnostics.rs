@@ -20,10 +20,7 @@ pub enum DiagnosisSeverity {
 /// 诊断：损失主导占比过高
 ///
 /// 当 path_supplement_loss_ratio{dominant=loss} 超过阈值时触发。
-pub fn diagnose_loss_dominant(
-    loss_dominant_ratio: f64,
-    threshold: f64,
-) -> Option<Diagnosis> {
+pub fn diagnose_loss_dominant(loss_dominant_ratio: f64, threshold: f64) -> Option<Diagnosis> {
     if loss_dominant_ratio > threshold {
         Some(Diagnosis {
             rule: "loss_dominant_high".to_string(),
@@ -42,10 +39,7 @@ pub fn diagnose_loss_dominant(
 /// 诊断：补充不足占比过高
 ///
 /// 当 path_supplement_loss_ratio{dominant=supplement} 超过阈值时触发。
-pub fn diagnose_supplement_weak(
-    supplement_weak_ratio: f64,
-    threshold: f64,
-) -> Option<Diagnosis> {
+pub fn diagnose_supplement_weak(supplement_weak_ratio: f64, threshold: f64) -> Option<Diagnosis> {
     if supplement_weak_ratio > threshold {
         Some(Diagnosis {
             rule: "supplement_weak_high".to_string(),
@@ -64,11 +58,7 @@ pub fn diagnose_supplement_weak(
 /// 诊断：损失饱和
 ///
 /// 当 flow_loss_by_pipe_weight 的 p95 接近 loss_max 时触发。
-pub fn diagnose_loss_saturation(
-    p95_loss: f64,
-    loss_max: f64,
-    saturation_ratio: f64,
-) -> Option<Diagnosis> {
+pub fn diagnose_loss_saturation(p95_loss: f64, loss_max: f64, saturation_ratio: f64) -> Option<Diagnosis> {
     if p95_loss >= loss_max * saturation_ratio {
         Some(Diagnosis {
             rule: "loss_saturation".to_string(),
