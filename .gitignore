@@ -72,3 +72,7 @@ web/dist/.trunk-lock
 # 临时提交信息文件
 /.commit-msg.txt
 .git_msg.tmp
+
+# 本地构建/提交辅助（含机器特定路径，不入库）
+.commit_msg.txt
+.env
