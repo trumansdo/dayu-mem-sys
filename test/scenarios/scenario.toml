@@ -1,0 +1,65 @@
+# 可视化默认配置
+#
+# `dayu-serve --preset visual` 找不到本文件就起不来（默认路径 `config/default.toml`）。
+# 这里只写「必须显式给」的字段：`Config` 上带 `#[serde(default)]`，
+# 缺失字段一律回落到 `Config::default()`（见 crates/dayu-domain/src/types/config.rs）。
+#
+# 换模型或换服务：直接改下面三行；有密钥或本机绝对路径的，复制成
+# `config/local.toml` 再改——那个文件名已在 .gitignore 里。
+#
+# 嵌入后端取值：
+#   "http"  — OpenAI 兼容接口（LM Studio / Ollama / vLLM，需 http feature）
+#   "onnx"  — 本地 ONNX 模型（需 onnx feature，另需 embedding_model_path 与
+#             embedding_tokenizer_path）
+#
+# `embedding_dim` 留空即由后端自己报告维度：http 会发一次探测请求（带冷加载重试），
+# onnx 直接读模型输出形状。不要在这里硬写维度，除非要「锁模型」。
+
+embedding_backend = "http"
+embedding_api_base = "http://127.0.0.1:1234/v1"
+embedding_api_key = "lm-studio"
+embedding_api_model = "text-embedding-bge-m3@fp16"
+
+# 卸载到 GPU 的层数（只对 gguf / gguf-cuda 后端生效）
+#
+# 不写 = 按编译特性自动：`gguf-cuda` 全部卸载，`gguf` 纯 CPU。
+# 实测 bge-m3（24 层 / 1.1 GB）在 8 GB 显存上：0 层 8.39 s、8 层 6.94 s、
+# 16 层 5.21 s、24 层 3.55 s——单调递减，全部卸载最快。
+# 留部分层在 CPU 只在显存装不下时才有意义。
+# embedding_gpu_layers = 24
+
+# 重排模型（Qwen3-Reranker）的卸载层数；不写 = 同 embedding 的自动规则
+# rerank_gpu_layers = 24
+
+# 决策小模型（Jev-Style）：`judge_backend = "decision_model"` 时生效，
+# 需要 `judge-decision` feature。三个 slot token id 必须与 GGUF 自带
+# 的 `readout_config.json` 一致——加载时后端会自己再校验一遍，
+# 不一致直接报错而不是跑出错误分数。
+#
+# 判别器后端取值：
+#   "rule"           — 默认，零依赖（基于嵌入的规则）
+#   "ort"            — ONNX 模型（需 judge-onnx feature）
+#   "decision_model" — Jev-Style GGUF（需 judge-decision feature）
+judge_backend = "rule"
+
+[decision_model]
+enabled = false
+# 留空则后端报错；建议写 Q4_K_M（529 MB），Q8_0 精度更高但慢一倍
+model_path = ""
+n_threads = 0        # 0 = 由 llama.cpp 按核数自己定
+n_ctx = 0            # 0 = 用模型自带的最大上下文
+# softmax 温度，必须与 GGUF 的 readout_config.json 一致
+# 当前值来自 Jev-Style-0.8B-Decision-v3 的 temperatures.global
+temperature = 0.8800546821789332
+max_options = 20     # 送入模型的候选上限（含「都不属于」）
+max_state_chars = 2048
+none_option_label = "不属于任何已有记忆"
+decode_timeout_ms = 30000
+# 启动时校验三个 slot 文本各自编码为单 token 且 id 匹配
+verify_slot_tokens = true
+token_yes = 9542     # " yes"
+token_no = 874       # " no"
+token_arrow = 1411   # " ->"
+# 卸载到 GPU 的层数；不写 = 按编译特性自动。
+# 判别每次要跑 20 个选项的 slot logits，是三者里最重的，GPU 收益最明显。
+# n_gpu_layers = 24

@@ -10,6 +10,7 @@
 compile_error!("dayu-cli 至少需要一个嵌入后端 feature：onnx / http / test-support");
 
 mod diagnose;
+mod scenario;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -45,7 +46,7 @@ enum Commands {
         #[arg(long, default_value = "50")]
         max_balls: usize,
     },
-    /// 离线合并相似球（docs/13）
+    /// 离线合并相似球（docs/32）
     ///
     /// 用 ANN 邻居建余弦图，取连通分量作为待合并簇；与处理顺序无关。
     /// 不传参数则用配置文件里的 `[merge]` 段。
@@ -116,6 +117,21 @@ enum Commands {
         /// 输出格式
         #[arg(long, default_value = "json")]
         format: String,
+    },
+    /// 场景测试：灌入 `test/scenarios/*.json`，按场景时间推进内核
+    ///
+    /// # 为什么要 CLI 子命令而不是 JS
+    ///
+    /// 场景要测「记忆在 7 天 / 1 年 / 3 年后还准不准」，要求内核 `now()` 跟着场景走。
+    /// `MockClock::set()` 只能通过 `DayuCore::with_clock()` 注入，而 `.node` 的
+    /// `init(toml)` 没有时钟入口——所以时间推进只能在 Rust 侧做。
+    Scenario {
+        /// 场景 JSON 路径
+        #[arg(long)]
+        input: PathBuf,
+        /// 结果输出路径
+        #[arg(long)]
+        out: PathBuf,
     },
     /// 重建向量：用当前模型重算维度不匹配的球的 embedding
     ///
@@ -368,6 +384,9 @@ fn main() -> anyhow::Result<()> {
             // 执行的是「把细到几乎不存在的管道归档」，那是 `archive` 子命令。
             println!("说明：管道粗细衰减在读取时现算（Pipe::effective_thickness），无需离线任务；");
             println!("      管道归档请用 `dayu archive`（条目 43：久未走通 + 已细到几乎不存在）");
+        }
+        Commands::Scenario { input, out } => {
+            scenario::run_from_paths(input, out, cli.config.clone(), cli.store.clone())?;
         }
         Commands::Diagnose { format } => {
             let config = dayu_config::ConfigManager::from_file_or_default(&cli.config)?

@@ -76,3 +76,15 @@ web/dist/.trunk-lock
 # 本地构建/提交辅助（含机器特定路径，不入库）
 .commit_msg.txt
 .env
+
+# 临时数据（评测输出、下载中转、临时导出）。
+# 约定：凡 `.tmp/` 下的东西都可以随时删，不入库。
+# 正式数据不放这里——`test/corpus/l1/` 是**正式测试资产**，必须入库。
+.tmp/
+
+# 场景测试的派生产物：29 MB × 5 档，随时可从源 jsonl 重新生成（test/bin/scenario-gen.cjs）
+# 只入库脚本、格式说明与结果汇总
+test/scenarios/pi-*.json
+test/scenarios/_smoke-*.json
+test/runs/*.tdb*
+test/runs/*.json
