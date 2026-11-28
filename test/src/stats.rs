@@ -43,6 +43,29 @@ pub fn rate(hit: usize, total: usize) -> Option<f64> {
     Some(hit as f64 / total as f64)
 }
 
+/// 余弦相似度。
+///
+/// 任一向量为零时返回 `None`：零向量的方向未定义，把它当成 0.0 会让
+/// 「嵌入失败」伪装成「语义无关」，而两者该走完全不同的处理路径。
+pub fn cos(a: &[f32], b: &[f32]) -> Option<f64> {
+    if a.len() != b.len() || a.is_empty() {
+        return None;
+    }
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (*x as f64, *y as f64);
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    if na == 0.0 || nb == 0.0 {
+        return None;
+    }
+    Some(dot / (na.sqrt() * nb.sqrt()))
+}
+
 /// 一次性算出基准表常用的几个量
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Summary {
@@ -102,5 +125,19 @@ mod tests {
         assert_eq!(s.n, 1);
         assert_eq!(s.mean, 7.0);
         assert_eq!(s.p95, 7.0);
+    }
+
+    #[test]
+    fn cos_basics() {
+        assert!((cos(&[1.0, 0.0], &[1.0, 0.0]).unwrap() - 1.0).abs() < 1e-9);
+        assert!((cos(&[1.0, 0.0], &[0.0, 1.0]).unwrap() - 0.0).abs() < 1e-9);
+        assert!((cos(&[1.0, 0.0], &[-1.0, 0.0]).unwrap() + 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cos_rejects_zero_and_mismatch() {
+        assert!(cos(&[0.0, 0.0], &[1.0, 1.0]).is_none());
+        assert!(cos(&[1.0], &[1.0, 2.0]).is_none());
+        assert!(cos(&[], &[]).is_none());
     }
 }
