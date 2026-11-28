@@ -7,6 +7,8 @@
 //!   - `runs/`     运行产物（整目录可删）
 
 pub mod config;
+pub mod dataset;
 pub mod harness;
 pub mod paths;
 pub mod smoke;
+pub mod stats;
