@@ -129,6 +129,8 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         "bench-synth-check" => block_on(dayu_test::bench::synth_check::run(args))?,
         "bench-reinforce-check" => block_on(dayu_test::bench::reinforce_check::run(args))?,
         "bench-tune" => block_on(dayu_test::bench::tune::run(args))?,
+        "bench-scale-density" => block_on(dayu_test::bench::scale_density::run(args))?,
+        "bench-matrix" => block_on(dayu_test::bench::matrix::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"
