@@ -34,6 +34,8 @@ function check(name, ok, detail = '') {
 }
 
 (async () => {
+  const startedAt = new Date().toISOString();
+  const t0 = Date.now();
   const run = paths.newRun('merge-smoke', `${PROFILE}-t${THRESHOLD}`);
   const { api, dim, identity } = await harness.init({
     profile: PROFILE,
@@ -119,6 +121,19 @@ function check(name, ok, detail = '') {
   console.log(`\n[merge-smoke] ${total - failed}/${total} 通过，产物 ${paths.rel(run.dir)}\n`);
 
   api.shutdown();
+
+  // runner 要求断言落盘（见 config/scenarios/*.toml 的 require_checks）
+  harness.writeMeta(run, {
+    script: 'merge-smoke',
+    tag: PROFILE,
+    profile: PROFILE,
+    startedAt,
+    elapsedMs: Date.now() - t0,
+    checks,
+    checks_ok: failed === 0,
+    params: { threshold: THRESHOLD },
+  });
+
   if (failed > 0) process.exit(1);
 })().catch((e) => {
   console.error('[merge-smoke] FAILED', e);
