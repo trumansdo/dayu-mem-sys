@@ -13,6 +13,7 @@
 //!
 //! 两个常数（7、40/137）都是经验值，改动会让历史数字失效。
 
+use crate::corpus_data;
 use crate::dataset::Memory;
 
 /// 边集合。用平行数组而非 `Vec<(usize, usize, f32)>` 是为了批量建边时
@@ -136,4 +137,79 @@ mod tests {
             );
         }
     }
+}
+
+// ---------- 语料展开 ----------
+
+/// 把 375 条基础句铺成 `n` 条记忆
+///
+/// 超出基础句数量后，每条重复句前面加一个口语化前缀（`LEADINS` 循环）。
+/// 这样 10 万条记忆里没有两条逐字相同，但语义分布与基础句一致——
+/// 去重基准要的就是「同义不同字」的输入。
+///
+/// 与 cjs 版逐字对齐：`r = i - BASE`，`lead = LEADINS[(1 + r/BASE) % LEADINS.len()]`。
+pub fn expand(n: usize) -> Vec<Memory> {
+    let base = base_memories();
+    let mut out = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while out.len() < n {
+        if i < base.len() {
+            out.push(base[i].clone());
+        } else {
+            let r = i - base.len();
+            let b = &base[r % base.len()];
+            let lead = corpus_data::LEADINS[(1 + r / base.len()) % corpus_data::LEADINS.len()];
+            out.push(Memory {
+                text: format!("{lead}{}", b.text),
+                domain: b.domain.clone(),
+            });
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 基础句：15 域 × 25 条
+fn base_memories() -> Vec<Memory> {
+    let mut v = Vec::with_capacity(corpus_data::DOMAINS.len() * 25);
+    for (di, sentences) in corpus_data::CORPUS.iter().enumerate() {
+        for s in *sentences {
+            v.push(Memory {
+                text: (*s).to_string(),
+                domain: corpus_data::DOMAINS[di].to_string(),
+            });
+        }
+    }
+    v
+}
+
+/// 查询集：`(文本, 期望领域)`
+pub fn queries() -> Vec<(String, String)> {
+    corpus_data::QUERIES
+        .iter()
+        .map(|(q, d)| ((*q).to_string(), (*d).to_string()))
+        .collect()
+}
+
+/// 数据集来源指纹：语料 + 展开规则 + 生成器三份源文件的 sha1
+///
+/// 只纳入文件名与内容，不纳入绝对路径——把仓库换个位置不该让全部向量缓存失效。
+///
+/// Rust 化后这三个文件变了（`.cjs` → `.rs`），所以 `sourceHash` 与历史不同，
+/// 旧向量缓存会自动失效。这是正确的：语料确实换了宿主。
+pub fn source_hash() -> String {
+    use sha1::{Digest, Sha1};
+    let files = [
+        ("corpus_data.rs", include_bytes!("corpus_data.rs").as_slice()),
+        ("corpus.rs", include_bytes!("corpus.rs").as_slice()),
+        ("gen_dataset.rs", include_bytes!("tools/gen_dataset.rs").as_slice()),
+    ];
+    let mut h = Sha1::new();
+    for (name, bytes) in files {
+        h.update(name.as_bytes());
+        h.update([0u8]);
+        h.update(bytes);
+        h.update([0u8]);
+    }
+    format!("{:x}", h.finalize())
 }

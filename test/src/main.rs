@@ -56,6 +56,13 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// 数据与语料工具（不跑测试，只造数据/迁移）
+    Tools {
+        /// 子命令：corpus / gen-dataset / migrate-cache / scenario-gen / scenario-queries
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -67,6 +74,7 @@ fn main() -> Result<()> {
         Cmd::Bench { name, args } => run_kind(Kind::Bench, &format!("bench-{name}"), &args),
         Cmd::Eval { name, args } => run_kind(Kind::Eval, &format!("eval-{name}"), &args),
         Cmd::Scenario { name, args } => run_kind(Kind::Scenario, &format!("scenario-{name}"), &args),
+        Cmd::Tools { name, args } => dayu_test::tools::dispatch(&name, &args),
     }
 }
 
