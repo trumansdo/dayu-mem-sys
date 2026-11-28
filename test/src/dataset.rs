@@ -30,7 +30,13 @@ pub struct Memory {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Query {
+    /// 查询文本
     pub q: String,
+    /// 期望命中的领域。`scale` 用它算 domainHitRate。
+    #[serde(default)]
+    pub domain: String,
+    /// 期望命中的具体记忆文本。`scenario` 用它算精确命中。
+    /// 两者互斥：领域级基准看 `domain`，场景级基准看 `expect`。
     #[serde(default)]
     pub expect: String,
 }
@@ -41,7 +47,7 @@ pub struct Dataset {
     #[serde(rename = "sourceHash", default)]
     pub source_hash: String,
     #[serde(default)]
-    pub generator: String,
+    pub generator: serde_json::Value,
     #[serde(default)]
     pub counts: serde_json::Value,
     #[serde(default)]

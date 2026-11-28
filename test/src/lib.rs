@@ -6,7 +6,10 @@
 //!   - `config/`   配置与场景声明
 //!   - `runs/`     运行产物（整目录可删）
 
+pub mod bench;
+pub mod cache;
 pub mod config;
+pub mod corpus;
 pub mod dataset;
 pub mod harness;
 pub mod paths;

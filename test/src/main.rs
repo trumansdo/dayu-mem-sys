@@ -118,6 +118,7 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         "smoke-probe" => block_on(dayu_test::smoke::probe::run(args))?,
         "smoke-merge" => block_on(dayu_test::smoke::merge_smoke::run(args))?,
         "smoke-longterm" => block_on(dayu_test::smoke::smoke::run(args))?,
+        "bench-scale" => block_on(dayu_test::bench::scale::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"

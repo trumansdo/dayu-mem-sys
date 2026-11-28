@@ -24,6 +24,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "fs", "time
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+# 向量缓存用 sha1 做文本键，与既有 cjs 缓存文件兼容（同一个文本必须得到同一个键，
+# 否则重建时会把已有缓存全部视为未命中）
+sha1 = "0.10"
+
 [features]
 # 与 dayu-cli 一致：默认 onnx，HTTP 后端用 --no-default-features --features http
 default = ["onnx"]

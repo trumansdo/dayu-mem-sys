@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context;
 use dayu_core::DayuCore;
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::Config;
@@ -125,6 +126,154 @@ impl Harness {
             .await
             .map_err(|e| anyhow::anyhow!("嵌入失败: {e}"))
     }
+
+    /// 批量嵌入（带缓存）
+    ///
+    /// `texts` 可以含重复项——内部先去重，算完再按原顺序回填。
+    /// 返回的 `vectors[i]` 对应 `texts[i]`，长度严格相等。
+    ///
+    /// 缓存命中率在十万球基准里直接决定跑几分钟还是几十分钟，所以
+    /// `chunk` 分批 + append-only 写入是必须的：中途失败只丢最后一批。
+    pub async fn embed_cached(
+        &self,
+        texts: &[&str],
+        meta: crate::cache::CacheMeta,
+        chunk: usize,
+    ) -> anyhow::Result<EmbedResult> {
+        anyhow::ensure!(chunk > 0, "chunk 必须大于 0");
+        let path = crate::paths::cache_dir().join(cache_file_name(&meta));
+        let mut cache = crate::cache::Cache::open(path.clone(), meta)?;
+
+        // 去重但保留首次出现顺序：顺序稳定，缓存缺失的批次就可预测
+        let mut uniq: Vec<&str> = Vec::with_capacity(texts.len());
+        let mut seen = std::collections::HashSet::with_capacity(texts.len());
+        for t in texts {
+            if seen.insert(*t) {
+                uniq.push(*t);
+            }
+        }
+
+        let missing: Vec<&str> = uniq
+            .iter()
+            .copied()
+            .filter(|t| !cache.contains(t))
+            .collect();
+
+        let mut api_calls = 0usize;
+        for part in missing.chunks(chunk) {
+            // 后端接口收 `&[String]`（内部分批时自己持有所有权），
+            // 这里必须拷一份；chunk=64 时开销可忽略。
+            let owned: Vec<String> = part.iter().map(|s| (*s).to_string()).collect();
+            let vectors = self
+                .backend
+                .embed_batch(&owned)
+                .await
+                .map_err(|e| anyhow::anyhow!("批量嵌入失败（{} 条）: {e}", part.len()))?;
+            anyhow::ensure!(
+                vectors.len() == part.len(),
+                "后端返回 {} 个向量，但请求了 {} 条",
+                vectors.len(),
+                part.len()
+            );
+            let entries: Vec<(String, Vec<f32>)> = part
+                .iter()
+                .zip(vectors)
+                .map(|(t, v)| ((*t).to_string(), v))
+                .collect();
+            cache.append(&entries)?;
+            api_calls += 1;
+        }
+
+        let vectors: Vec<Vec<f32>> = texts
+            .iter()
+            .map(|t| {
+                cache.get(t).cloned().with_context(|| {
+                    format!("嵌入缓存缺少文本（前 40 字：{}）", &t[..t.len().min(40)])
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+
+        Ok(EmbedResult {
+            vectors,
+            unique: uniq.len(),
+            missing: missing.len(),
+            api_calls,
+            cache_path: crate::paths::rel(&path),
+        })
+    }
+
+    /// 批量建球 + 批量连边
+    ///
+    /// 两个操作各开一个事务，而不是每条一个——十万球规模下逐条建球
+    /// 会慢到不可用（每球一个事务）。
+    ///
+    /// `edges` 的下标指向 `mems`；端点越界的边直接丢弃而不是报错，
+    /// 因为 `build_edges` 可能被独立测试过而 mems 被截断。
+    pub async fn seed_graph(
+        &self,
+        mems: &[crate::dataset::Memory],
+        vectors: &[Vec<f32>],
+        edges: &crate::corpus::Edges,
+    ) -> anyhow::Result<(Vec<dayu_domain::types::BallId>, usize)> {
+        anyhow::ensure!(
+            mems.len() == vectors.len(),
+            "mems 与 vectors 长度不一致：{} vs {}",
+            mems.len(),
+            vectors.len()
+        );
+
+        let items: Vec<(String, Vec<f32>, f64)> = mems
+            .iter()
+            .zip(vectors)
+            .map(|(m, v)| (m.text.clone(), v.clone(), 1.0))
+            .collect();
+        let ids = self
+            .core
+            .create_balls_batch(&self.store, &items)
+            .await
+            .map_err(|e| anyhow::anyhow!("批量建球失败: {e}"))?;
+
+        let links: Vec<(dayu_domain::types::BallId, dayu_domain::types::BallId, f64)> = edges
+            .a
+            .iter()
+            .zip(&edges.b)
+            .zip(&edges.w)
+            .filter(|((x, y), _)| **x < mems.len() && **y < mems.len())
+            .map(|((x, y), w)| (ids[*x], ids[*y], *w as f64))
+            .collect();
+        let pipes = self
+            .core
+            .link_balls_batch(&self.store, &links)
+            .await
+            .map_err(|e| anyhow::anyhow!("批量连边失败: {e}"))?;
+
+        Ok((ids, pipes))
+    }
+}
+
+/// 批量嵌入的返回
+pub struct EmbedResult {
+    /// 与输入 `texts` 等长、同序
+    pub vectors: Vec<Vec<f32>>,
+    /// 去重后的条数
+    pub unique: usize,
+    /// 缓存未命中的条数（= 真正调后端的条数）
+    pub missing: usize,
+    /// 调后端的批次数
+    pub api_calls: usize,
+    pub cache_path: String,
+}
+
+/// 缓存文件名：与 `paths::cache_path` 同构，但直接从 `CacheMeta` 取字段
+fn cache_file_name(meta: &crate::cache::CacheMeta) -> String {
+    format!(
+        "{}-{}-{}-{}-{}.jsonl",
+        crate::paths::slug(&meta.backend),
+        crate::paths::slug(&meta.model),
+        meta.dim,
+        crate::paths::slug(&meta.dataset),
+        &meta.source_hash[..meta.source_hash.len().min(8)],
+    )
 }
 
 /// 加载 `test/config/<profile>.toml`，不存在时回退 `base.toml`
