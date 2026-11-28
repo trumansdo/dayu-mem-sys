@@ -206,7 +206,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 }
 
 /// 把参数名映射到配置字段。新增可扫参数时只改这里。
-fn apply_param(cfg: &mut dayu_domain::Config, name: &str, v: f64) {
+pub fn apply_param(cfg: &mut dayu_domain::Config, name: &str, v: f64) {
     match name {
         "total_water_budget" => cfg.total_water_budget = v,
         "max_flow_depth" => cfg.max_flow_depth = v as usize,

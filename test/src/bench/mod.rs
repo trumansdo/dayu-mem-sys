@@ -10,4 +10,6 @@ pub mod offline;
 pub mod scale;
 pub mod sweep;
 pub mod relevance;
+pub mod reinforce_check;
 pub mod synth_check;
+pub mod tune;

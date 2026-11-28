@@ -43,6 +43,22 @@ pub struct Mem {
     pub topic: &'static str,
 }
 
+impl From<&Mem> for crate::dataset::Memory {
+    fn from(m: &Mem) -> Self {
+        Self {
+            text: m.text.clone(),
+            domain: m.domain.to_string(),
+        }
+    }
+}
+
+/// 批量转换：`Harness::seed_graph` 吃的是 `dataset::Memory`，
+/// 而 synth 的 `Mem` 多带一个 `topic` 字段（语义分层用）。
+/// 在边界处转换一次，比让两边共享一个带冗余字段的类型干净。
+pub fn to_memories(mems: &[Mem]) -> Vec<crate::dataset::Memory> {
+    mems.iter().map(Into::into).collect()
+}
+
 /// 一条合成查询
 #[derive(Debug, Clone)]
 pub struct SynthQuery {
@@ -184,7 +200,7 @@ pub fn queries(topic_limit: usize) -> Vec<SynthQuery> {
 /// 建管道：同话题内连成链，同领域跨话题连弱边
 ///
 /// 返回 `(a, b, w)`，与 `corpus::build_edges` 同形，便于直接喂 `seed_graph`。
-pub fn build_edges(mems: &[Mem]) -> (Vec<usize>, Vec<usize>, Vec<f64>) {
+pub fn build_edges(mems: &[Mem]) -> crate::corpus::Edges {
     let mut by_topic: std::collections::HashMap<&str, Vec<usize>> = Default::default();
     let mut by_domain: std::collections::HashMap<&str, Vec<usize>> = Default::default();
     for (i, m) in mems.iter().enumerate() {
@@ -194,7 +210,7 @@ pub fn build_edges(mems: &[Mem]) -> (Vec<usize>, Vec<usize>, Vec<f64>) {
 
     let mut a = Vec::new();
     let mut b = Vec::new();
-    let mut w = Vec::new();
+    let mut w: Vec<f32> = Vec::new();
 
     // 同话题：每个球连前后各 2 个（环形），w 0.5~0.9
     for members in by_topic.values() {
@@ -211,7 +227,7 @@ pub fn build_edges(mems: &[Mem]) -> (Vec<usize>, Vec<usize>, Vec<f64>) {
                 }
                 a.push(x);
                 b.push(y);
-                w.push(0.5 + ((j + step) % 5) as f64 * 0.1);
+                w.push(0.5 + ((j + step) % 5) as f32 * 0.1);
             }
         }
     }
@@ -227,11 +243,11 @@ pub fn build_edges(mems: &[Mem]) -> (Vec<usize>, Vec<usize>, Vec<f64>) {
             }
             a.push(x);
             b.push(y);
-            w.push(0.1 + (j % 3) as f64 * 0.05);
+            w.push(0.1 + (j % 3) as f32 * 0.05);
         }
     }
 
-    (a, b, w)
+    crate::corpus::Edges { a, b, w }
 }
 
 /// 每个话题的期望条数（用于核对密度）
