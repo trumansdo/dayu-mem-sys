@@ -8,6 +8,7 @@
 //! 超大档 的理由：大禹的球是「一件事」。20 万字的日志不是一件事，是一堆事实的容器。
 //! 塞进一个球，嵌入会变成所有事实的平均值——语义上等于零。
 
+use dayu_domain::types::FragmentConfig;
 use std::collections::HashMap;
 
 /// 长度档位。
@@ -44,6 +45,12 @@ pub struct TierConfig {
     pub short_max_chars: usize,
     pub medium_max_chars: usize,
     pub long_max_chars: usize,
+    /// 碎片判据（`crate::fragment`）。
+    ///
+    /// `fragment_max_chars` 只是「长度分档」的一个边界，**不是**「判碎片」
+    /// 的充分条件——20 字符的「什么是 MVCC」该建球，16 字符的「好的，我
+    /// 明白了」不该。真正的判据在这里。
+    pub fragment: FragmentConfig,
 }
 
 impl Default for TierConfig {
@@ -53,6 +60,7 @@ impl Default for TierConfig {
             short_max_chars: 200,
             medium_max_chars: 2000,
             long_max_chars: 20000,
+            fragment: FragmentConfig::default(),
         }
     }
 }
@@ -109,7 +117,10 @@ pub fn information_density(text: &str) -> f32 {
 }
 
 /// 停用字/标点。中文虚词 + 常见标点 + 英文功能词的单字母。
-fn is_stop_char(c: char) -> bool {
+///
+/// `pub(crate)` 是因为 `fragment` 模块要用同一张表——两处判据必须一致，
+/// 否则会出现「密度说没信息、碎片判定说有内容」的矛盾。
+pub(crate) fn is_stop_char(c: char) -> bool {
     if c.is_ascii_punctuation() {
         return true;
     }

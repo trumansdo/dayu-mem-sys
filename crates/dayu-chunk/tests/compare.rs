@@ -286,7 +286,7 @@ fn row(corpus: &str, tok: &str, group: &str, st: &Stats) -> String {
 
 /// 用 `text-splitter` 切句，返回带字节偏移的 `Sentence`。
 ///
-/// **仅用于对比实验的对照组，不进生产路径。** 实测（docs/14 第十二节）
+/// **仅用于对比实验的对照组，不进生产路径。** 实测（docs/33 第十二节）
 /// 它的三项能力（句边界、短句合并、超长强制切）与 `dayu-chunk` 完全重叠，
 /// 唯一优势是「切得更碎」，而那个效果调小 `max_chars` 即可拿到。
 ///

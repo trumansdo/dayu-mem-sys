@@ -79,7 +79,7 @@ impl ChunkOutcome {
 pub enum ChunkStrategy {
     /// 自研：稀疏语义边界 + 区间内长度装填。
     ///
-    /// 11 个语料实测均值（docs/14 12.2）：段内聚度 86.7%、段间区分度 92.7%，
+    /// 11 个语料实测均值（docs/33 12.2）：段内聚度 86.7%、段间区分度 92.7%，
     /// 四类策略里最高。
     #[default]
     Boundary,
@@ -133,7 +133,13 @@ pub async fn chunk_text_with(
     let tier = classify(text, tier_cfg);
 
     // 碎片档：碎片。不归档——「好」「继续」「第2条」进图只会污染起始球选择。
-    if tier == Tier::Fragment {
+    // 碎片：不归档——「好」「继续」「第2条」进图只会污染起始球选择。
+    //
+    // 判据不是 `tier == Fragment`（那只是长度 ≤ 20）：20 字符的
+    // 「什么是 MVCC」该建球，16 字符的「好的，我明白了」不该。
+    // 真正的判据在 `fragment::is_fragment`——四层递进，每层都做窄。
+    if let Some(reason) = crate::fragment::is_fragment(text, &tier_cfg.fragment) {
+        tracing::debug!(reason = reason.as_str(), "碎片，不归档");
         return Ok(ChunkOutcome::skipped(tier, Skipped::Fragment));
     }
 
@@ -238,6 +244,211 @@ pub async fn chunk_text_with(
         skipped: None,
         low_cohesion_segments,
     })
+}
+
+/// 批量切分：把 N 个文本的句子编码合并成一次 `embed_batch`
+///
+/// # 为什么需要
+///
+/// [`chunk_text`] 每调用一次就 `embed_batch` 一次。归档 500 轮对话时，
+/// 每轮一个 HTTP 往返，实测占归档总耗时 75% 以上（`docs/37` §六）。
+/// 批量版把所有句子收集起来一次编码，往返次数从 N 降到 1–2。
+///
+/// # 只优化 [`ChunkStrategy::Boundary`]
+///
+/// [`ChunkStrategy::WindowMinima`] 内部要按窗口重复嵌入（嵌入次数是
+/// Boundary 的两倍），且窗口切分依赖逐段结果，无法跨文本合并。
+/// 遇到它时逐条走 [`chunk_text_with`] 原路径。
+///
+/// # 顺序保证
+///
+/// 返回的 `Vec<ChunkOutcome>` 与输入 `texts` 一一对应，长度相等。
+///
+/// # 分档与过滤逐条独立
+///
+/// 碎片档、信息密度、文体检测都是**逐文本**判断的，批量化只合并
+/// 「嵌入」这一步，不改变任何切分决策。
+pub async fn chunk_text_batch(
+    texts: &[&str],
+    backend: &dyn EmbeddingBackend,
+    cfg: &ChunkConfig,
+    tier_cfg: &TierConfig,
+    source: &str,
+) -> Result<Vec<ChunkOutcome>, ChunkError> {
+    cfg.validate()?;
+    tier_cfg.validate()?;
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // ---- 阶段 1：分类 + 切句，收集全部句子 ----
+
+    /// 每个文本的中间状态
+    enum Plan {
+        /// 已终结（碎片 / 低密度 / 空 / 索引球），不需要句子嵌入
+        Done(Box<ChunkOutcome>),
+        /// 需要句子嵌入；`(句子, 该文本的配置, 档位)`
+        Sentences(Vec<crate::sentence::Sentence>, ChunkConfig, Tier),
+    }
+
+    let mut plans: Vec<Plan> = Vec::with_capacity(texts.len());
+    let mut all_sentences: Vec<String> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(texts.len());
+
+    for text in texts {
+        let effective_cfg = if cfg.auto_theta_break {
+            let kind = crate::script::detect_script(text);
+            let mut c = cfg.clone();
+            c.theta_break = kind.recommended_theta_break();
+            c
+        } else {
+            cfg.clone()
+        };
+
+        let tier = classify(text, tier_cfg);
+
+        if crate::fragment::is_fragment(text, &tier_cfg.fragment).is_some() {
+            plans.push(Plan::Done(Box::new(ChunkOutcome::skipped(tier, Skipped::Fragment))));
+            spans.push((0, 0));
+            continue;
+        }
+
+        if tier.index_only() {
+            // 索引球只嵌一行摘要，量少，逐条嵌入
+            let ball = build_index_ball(source, text, &cold_key(source, text));
+            let embedding = backend
+                .embed(&ball.text)
+                .await?;
+            let segment = Segment {
+                text: ball.text.clone(),
+                sentences: 0..1,
+                embedding,
+                fragment: false,
+                embed_text: None,
+            };
+            plans.push(Plan::Done(Box::new(ChunkOutcome {
+                tier,
+                segments: vec![segment],
+                index_ball: Some(ball),
+                skipped: None,
+                low_cohesion_segments: 0,
+            })));
+            spans.push((0, 0));
+            continue;
+        }
+
+        let density = information_density(text);
+        if matches!(tier, Tier::Short | Tier::Medium) && density < MIN_INFORMATION_DENSITY {
+            plans.push(Plan::Done(Box::new(ChunkOutcome::skipped(
+                tier,
+                Skipped::LowDensity(density),
+            ))));
+            spans.push((0, 0));
+            continue;
+        }
+
+        let sentences = split_sentences(text, &effective_cfg);
+        if sentences.is_empty() {
+            plans.push(Plan::Done(Box::new(ChunkOutcome::skipped(tier, Skipped::Empty))));
+            spans.push((0, 0));
+            continue;
+        }
+
+        let start = all_sentences.len();
+        all_sentences.extend(sentences.iter().map(|s| s.text.clone()));
+        spans.push((start, all_sentences.len()));
+        plans.push(Plan::Sentences(sentences, effective_cfg, tier));
+    }
+
+    // ---- 阶段 2：一次批量嵌入全部句子 ----
+
+    let t_embed = std::time::Instant::now();
+    let all_embeddings = if all_sentences.is_empty() {
+        Vec::new()
+    } else {
+        let embs = backend
+            .embed_batch(&all_sentences)
+            .await?;
+        if embs.len() != all_sentences.len() {
+            return Err(ChunkError::Invariant(format!(
+                "嵌入数量 {} ≠ 句子数 {}",
+                embs.len(),
+                all_sentences.len()
+            )));
+        }
+        embs
+    };
+
+    // ---- 阶段 3：逐文本组装段（嵌入复用阶段 2 的结果）----
+
+    tracing::info!(
+        sentences = all_sentences.len(),
+        texts = texts.len(),
+        embed_ms = t_embed.elapsed().as_millis(),
+        "chunk_text_batch 阶段耗时"
+    );
+
+    let mut outcomes: Vec<ChunkOutcome> = Vec::with_capacity(texts.len());
+    for (plan, (start, end)) in plans.into_iter().zip(spans) {
+        let (sentences, effective_cfg, tier) = match plan {
+            Plan::Done(o) => {
+                outcomes.push(*o);
+                continue;
+            }
+            Plan::Sentences(s, c, t) => (s, c, t),
+        };
+        let embeddings = &all_embeddings[start..end];
+        let segments = build_segments(&sentences, embeddings, &effective_cfg);
+        let low_cohesion_segments = segments
+            .iter()
+            .filter(|seg| {
+                let slice = &embeddings[seg.sentences.clone()];
+                cohesion(slice) < MIN_COHESION
+            })
+            .count();
+        outcomes.push(ChunkOutcome {
+            tier,
+            segments,
+            index_ball: None,
+            skipped: None,
+            low_cohesion_segments,
+        });
+    }
+
+    // ---- 阶段 4：overlap 重嵌（同样批量）----
+
+    if cfg.overlap_chars > 0 {
+        let mut inputs: Vec<String> = Vec::new();
+        let mut owners: Vec<usize> = Vec::new();
+        for (i, o) in outcomes.iter().enumerate() {
+            for seg in &o.segments {
+                inputs.push(seg.embed_input().to_string());
+                owners.push(i);
+            }
+        }
+        if !inputs.is_empty() {
+            let embs = backend
+                .embed_batch(&inputs)
+                .await?;
+            if embs.len() != inputs.len() {
+                return Err(ChunkError::Invariant(format!(
+                    "overlap 段嵌入数量 {} ≠ 段数 {}",
+                    embs.len(),
+                    inputs.len()
+                )));
+            }
+            let mut cursor = 0usize;
+            for (i, o) in outcomes.iter_mut().enumerate() {
+                for seg in o.segments.iter_mut() {
+                    debug_assert_eq!(owners[cursor], i);
+                    seg.embedding = embs[cursor].clone();
+                    cursor += 1;
+                }
+            }
+        }
+    }
+
+    Ok(outcomes)
 }
 
 /// 冷存储回源键。稳定哈希（同一文本同一键），不依赖随机种子。

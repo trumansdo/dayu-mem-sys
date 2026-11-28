@@ -1,6 +1,6 @@
 //! 文本切分：把任意长度的自然语言文本切成可注入大禹的语义单元。
 //!
-//! 设计见 `docs/14-文本切分与注入.md` 第十一节（方案定稿 v2）。
+//! 设计见 `docs/33-文本切分与注入.md` 第十一节（方案定稿 v2）。
 //!
 //! # 分层
 //!
@@ -33,6 +33,7 @@
 pub mod boundary;
 pub mod config;
 pub mod error;
+pub mod fragment;
 pub mod merge;
 pub mod pipeline;
 pub mod script;
@@ -46,7 +47,8 @@ pub use config::{ChunkConfig, LengthFn, char_length};
 pub use error::ChunkError;
 pub use merge::{Segment, build_segments, build_segments_from_cuts};
 pub use pipeline::{
-    ChunkOutcome, ChunkStrategy, MIN_COHESION, MIN_INFORMATION_DENSITY, Skipped, chunk_text, chunk_text_with,
+    ChunkOutcome, ChunkStrategy, MIN_COHESION, MIN_INFORMATION_DENSITY, Skipped, chunk_text, chunk_text_batch,
+    chunk_text_with,
 };
 pub use script::{ScriptKind, detect_script};
 pub use sentence::{Sentence, split_sentences};

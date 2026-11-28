@@ -20,7 +20,10 @@ proptest = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 dayu-embedding = { path = "../dayu-embedding", features = ["http"] }
 dayu-config = { path = "../dayu-config" }
+# L1 冒烟：用确定性语料的 `expected_chunks` 反向验证切分器。
+# 见 docs/39 第七节。
+corpus-gen = { path = "../../test/corpus-gen" }
 # 对照组：text-splitter 切句 + dayu-chunk 装填。
 # 已否决为生产路径（能力与自研切句完全重叠），仅用于对比实验。
-# 见 docs/14 第十二节 12.4 假设 6。
+# 见 docs/33 第十二节 12.4 假设 6。
 text-splitter = "0.33"
