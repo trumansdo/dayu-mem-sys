@@ -497,6 +497,40 @@ mod tests {
         assert!(!c.all_ok());
         assert_eq!(c.failed(), 1);
     }
+
+    /// 落盘的 config.toml 必须能被重新加载成同一个配置
+    ///
+    /// 这是「用本文件复现一次运行」这个承诺的唯一保障。
+    /// 验证重点：`Option` 字段被剔除后能回落（而不是报缺字段）。
+    #[test]
+    fn dumped_config_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("cfg-roundtrip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = ArtifactDir {
+            name: "roundtrip".to_string(),
+            dir: dir.clone(),
+        };
+
+        let mut cfg = Config::default();
+        cfg.total_water_budget = 7.25;
+        cfg.db_path = Some("some/db.tdb".to_string().into());
+        // `embedding_dim` / `embedding_gpu_layers` 保持 None——它们是
+        // 最容易被 TOML 拒绝的字段
+        assert!(cfg.embedding_dim.is_none());
+
+        dump_config(&run, &cfg).unwrap();
+
+        let text = std::fs::read_to_string(run.config_path()).unwrap();
+        let back: Config = toml::from_str(&text).expect("落盘的 config.toml 无法重新加载");
+
+        assert_eq!(back.total_water_budget, 7.25);
+        assert_eq!(back.db_path, cfg.db_path);
+        assert!(back.embedding_dim.is_none());
+        // 抽查一个子表字段，确认嵌套没丢
+        assert_eq!(back.merge.write_threshold, cfg.merge.write_threshold);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// 让 ort 的 `load-dynamic` 找到仓库自带的 onnxruntime.dll
