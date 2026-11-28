@@ -3,9 +3,8 @@
 # Why pwsh: cygwin bash rewrites PATH entries (D:/x -> D:\dev_program\cygwin64\x),
 # so cargo's child processes cannot find MSVC link.exe / mspdbcore.dll.
 #
-# Why CARGO_TARGET_DIR=D:\lt: cl.exe spawns c1xx.dll which creates temp files
-# under a path derived from -Fo. With the default long target dir the total
-# path exceeds MAX_PATH and c1xx.dll fails to load (D8050).
+# Why CARGO_TARGET_DIR is overridden to <repo>/target: 不改就默认这个位置，
+# 这里显式写出来只是为了让下面 TMP/TEMP 的路径推导有依据。
 #
 # Usage:
 #   pwsh -NoProfile -File build.ps1 check       # cargo check -p dayu-embedding --features gguf
@@ -44,9 +43,27 @@ $env:PATH = @(
 
 $env:CARGO_HOME         = 'D:\dev_program\rust\.cargo'
 $env:LIBCLANG_PATH      = 'D:\Program Files\LLVM\bin'
-$env:TMP                = 'D:\tmp'
-$env:TEMP               = 'D:\tmp'
-$env:CARGO_TARGET_DIR   = 'D:\lt'
+
+# 临时文件全部落在仓库内，不在盘根堆垃圾。
+# 为什么要自己指定：默认走 %LOCALAPPDATA%\Temp，但 cl.exe / rustc / cc 的
+# 中间文件会在那里留一堆 .tmpXXXXXX，且不好定位。放 target/tmp 的好处是
+# 跟着 target 一起被 `cargo clean` 或手动删除，不会散落在系统临时目录。
+$TmpDir = Join-Path $PSScriptRoot 'target\tmp'
+if (-not (Test-Path $TmpDir)) { New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null }
+$env:TMP                = $TmpDir
+$env:TEMP               = $TmpDir
+
+# target 目录就在仓库内（cargo 默认位置）。
+#
+# 曾经外置到 D:\lt，理由是「cl.exe 的 c1xx.dll 会用 -Fo 路径派生临时文件
+# 路径，仓库内 target/debug/deps/<长哈希>.o 会让总长度超 MAX_PATH，
+# c1xx.dll 加载失败（D8050）」。但把临时文件也指向 target/tmp 后，
+# 这个推导路径变短了，实测不再撞限。
+#
+# 如果将来真的又撞 MAX_PATH，优先考虑在 Windows 开启长路径支持
+# （组策略 Computer Configuration > Administrative Templates > System >
+# Filesystem > Enable Win32 long paths），而不是再把 target 搬到盘根。
+$env:CARGO_TARGET_DIR   = Join-Path $PSScriptRoot 'target'
 $env:INCLUDE = @(
     "$VsRoot\VC\Tools\MSVC\$MsvcVer\include"
     "$SdkRoot\Include\$SdkVer\ucrt"
