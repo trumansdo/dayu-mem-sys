@@ -8,3 +8,4 @@ pub mod merge_offline;
 pub mod merge_write;
 pub mod scale;
 pub mod sweep;
+pub mod relevance;
