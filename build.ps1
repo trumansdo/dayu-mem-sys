@@ -1,4 +1,4 @@
-# Build helper for MSVC builds (PowerShell version).
+﻿# Build helper for MSVC builds (PowerShell version).
 #
 # Why pwsh: cygwin bash rewrites PATH entries (D:/x -> D:\dev_program\cygwin64\x),
 # so cargo's child processes cannot find MSVC link.exe / mspdbcore.dll.
@@ -12,12 +12,14 @@
 #   pwsh -NoProfile -File build.ps1 check-ws    # cargo check --workspace
 #   pwsh -NoProfile -File build.ps1 test        # cargo test -p dayu-embedding --features gguf
 #   pwsh -NoProfile -File build.ps1 test-ws     # cargo test --workspace --exclude dayu-cli
+#   pwsh -NoProfile -File build.ps1 clippy      # cargo clippy --workspace --all-targets -D warnings
+#   pwsh -NoProfile -File build.ps1 locomo-starts # 起始球 vs 端到端归因（docs/13 §16）
 #   pwsh -NoProfile -File build.ps1 build       # cargo build -p dayu-embedding --features gguf
 #   pwsh -NoProfile -File build.ps1 example     # run the gguf_demo example
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'check-ws', 'test', 'test-ws', 'build', 'example', 'eval', 'diag')]
+    [ValidateSet('check', 'check-ws', 'check-judge', 'test', 'test-ws', 'test-judge', 'test-rust', 'test-run', 'probe', 'compare', 'corpus-eval', 'clippy', 'build', 'example', 'eval', 'locomo-starts', 'diag', 'serve', 'serve-gguf')]
     [string]$Task = '',
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest
@@ -59,6 +61,13 @@ $env:LIB = @(
 ) -join ';'
 $env:CC = $null
 $env:CXX = $null
+
+# zstd-sys 的 C 代码引用 UCRT 静态库符号（_wassert / qsort_s），rust-lld
+# 没有对应 import library。全局 config.toml 的 [build] rustflags 强制了
+# rust-lld，且 [build] rustflags 优先于任何 [target.*] linker 设置，
+# 所以只能在这里用环境变量覆盖（RUSTFLAGS 优先级最高）。
+# 同时保留全局的 target-cpu=native。
+$env:RUSTFLAGS = '-C target-cpu=native -C linker=link.exe'
 $env:CMAKE_GENERATOR = $null
 $env:CMAKE_MAKE_PROGRAM = $null
 
@@ -67,14 +76,33 @@ Set-Location 'D:\code_space\rust\ztool\dayu-mem-sys'
 switch ($Task) {
     'check'    { cargo check -p dayu-embedding --features gguf }
     'check-ws' { cargo check --workspace }
+    # Jev-Style 决策模型后端（llama-cpp-2 + slot logits）
+    'check-judge' { cargo check -p dayu-judge --features decision-model --all-targets }
+    'test-judge'  { cargo test -p dayu-judge --features decision-model -- @Rest }
+    # Jev-Style 探针：看不同输入下的选项概率分布（调参用）
+    'probe'    { cargo run -p dayu-judge --features decision-model --example probe_decision -- @Rest }
+    # 第四层对照实验：纯余弦规则 vs 决策模型
+    'compare'  { cargo run -p dayu-judge --features decision-model --example judge_compare -- @Rest }
+    # 端到端：生成语料 → 写入（含判别）→ 召回 → 校验
+    # 带 `judge-decision`：同一个二进制能跑 DAYU_JUDGE=off / rule / decision_model 三种模式
+    'corpus-eval' { cargo run -p dayu-core --features gguf,judge-decision --example corpus_eval -- @Rest }
     'test'     { cargo test -p dayu-embedding --features gguf }
     'test-ws'  { cargo test --workspace --exclude dayu-cli }
+    # Rust 化测试系统：单元测试 + 场景入口
+    # dayu-test 依赖 dayu-storage（zstd），与 dayu-cli 同样需要在 build.ps1
+    # 修复过的 PATH/INCLUDE/LIB 下链接，直接 cargo 会因 UCRT 符号不匹配失败。
+    'test-rust' { cargo test -p dayu-test -- @Rest }
+    'test-run'  { cargo run -p dayu-test -- @Rest }
+    'clippy'   { cargo clippy --workspace --all-targets -- -D warnings }
     'build'    { cargo build -p dayu-embedding --features gguf }
     'example'  { cargo run -p dayu-embedding --features gguf --example gguf_demo }
     'eval'     { cargo run -p dayu-core --features gguf --example maxsim_eval -- @Rest }
+    'locomo-starts' { cargo run -p dayu-core --features gguf --example locomo_starts -- @Rest }
     'diag'     { cargo run -p dayu-core --features gguf --example scale_diag -- @Rest }
+    'serve'    { cargo build -p dayu-serve --release --features gguf }
+    'serve-gguf' { cargo check -p dayu-serve --features gguf }
     default {
-        Write-Host 'Usage: build.ps1 [check|check-ws|test|test-ws|build|example|eval]'
+        Write-Host 'Usage: build.ps1 [check|check-ws|check-judge|test|test-ws|test-judge|test-rust|test-run|probe|compare|corpus-eval|clippy|build|example|eval|locomo-starts|diag|serve|serve-gguf]'
         exit 1
     }
 }

@@ -9,3 +9,4 @@
 pub mod config;
 pub mod harness;
 pub mod paths;
+pub mod smoke;

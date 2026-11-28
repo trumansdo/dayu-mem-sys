@@ -113,11 +113,29 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         expected.as_str()
     );
 
-    // 场景实现按名字分发。尚未迁移的场景在这里报错，而不是静默失败。
-    let _ = args;
-    anyhow::bail!(
-        "场景 `{}` 尚未迁移到 Rust 实现。\n\
-         参考 test/REFACTOR-2026-11-28.md 的迁移计划。",
-        decl.meta.name
+    // 场景实现按名字分发
+    let ok = match decl.meta.name.as_str() {
+        "smoke-probe" => block_on(dayu_test::smoke::probe::run(args))?,
+        other => anyhow::bail!(
+            "场景 `{other}` 尚未迁移到 Rust 实现。\n\
+             参考 test/REFACTOR-2026-11-28.md 的迁移计划。"
+        ),
+    };
+
+    anyhow::ensure!(
+        ok || !decl.assert.require_checks,
+        "场景 `{name}` 有断言失败（见上方 ❌）"
     );
+    Ok(())
+}
+
+/// 每个场景一个独立 runtime：避免多场景串行时 runtime 状态泄漏
+fn block_on<F, T>(fut: F) -> Result<T>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(fut)
 }

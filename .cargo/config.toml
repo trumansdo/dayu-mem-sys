@@ -1,0 +1,22 @@
+# 仓库级 cargo 配置
+#
+# 注意：**这里不要设 linker**。
+#
+# 全局 `D:\dev_program\rust\.cargo\config.toml` 的 `[build] rustflags` 里写死了
+# `-C linker=rust-lld.exe`，而 `[build] rustflags` 会覆盖任何
+# `[target.<triple>] linker` 设置。仓库级的 target 段因此无效。
+#
+# zstd-sys 的 C 代码需要 UCRT 静态库符号（`_wassert` / `qsort_s`），
+# rust-lld 没有对应的 import library，会报：
+#
+#   rust-lld: error: undefined symbol: __declspec(dllimport) _wassert
+#
+# 解决办法由 `build.ps1` 通过 `$env:RUSTFLAGS` 覆盖（环境变量优先级最高）：
+#
+#   $env:RUSTFLAGS = '-C target-cpu=native -C linker=link.exe'
+#
+# 所以任何构建都必须走 `./build.sh`，不能直接 `cargo build`。
+
+[alias]
+# `cargo xt <子命令>` → 测试系统入口
+xt = "run -q -p dayu-test --"
