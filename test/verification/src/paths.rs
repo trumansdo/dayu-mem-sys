@@ -1,10 +1,11 @@
 //! 路径约定：所有产物位置的唯一来源
 //!
 //! 四类资产严格分离：
-//!   test/src/     可执行逻辑（分层：lib / smoke / bench / eval / scenario / tools）
-//!   test/data/    数据资产（跨运行存活，分层复用）
-//!   test/config/  配置（base + profiles + scenarios 声明）
-//!   test/runs/    运行产物（每次运行一个自包含目录，整目录可删）
+//!   test/verification/  可执行逻辑（分层：smoke / bench / eval / scenario / tools）
+//!   test/data/          数据资产（跨运行存活，可复用，删了要重算）
+//!   test/config/        配置（base + profiles + scenarios 声明）
+//!   test/runs/          运行产物（每次运行一个自包含目录，整目录可删）
+//!   test/logs/          跨运行的日志汇总（按天切分，只有长期库场景写这里）
 //!
 //! 所有对外路径返回相对仓库根的 POSIX 路径，因为 `db_path` / `log_dir`
 //! 在配置文件里是相对仓库根写的。
@@ -87,8 +88,18 @@ pub fn cli_binary() -> anyhow::Result<PathBuf> {
     );
     Ok(path)
 }
+/// 跨运行的日志目录：`test/logs/`
+///
+/// 只有长期库场景（`smoke longterm`）写这里——它的库是固定的
+/// `data/longterm/main.tdb`，多次运行的指标要连续累积才能看出趋势
+/// （球数是否单调、失败率是否漂移）。日志跟库走同一个生命周期。
+///
+/// 其余场景的日志写在各自的 `runs/<时间戳>/logs/`，随 run 目录一起删。
+/// 放在 `test/logs/` 而不是 `test/data/logs/`：它是日志，不是数据资产——
+/// `data/` 下的东西删了要重算（缓存）或有持久价值（长期库），日志不满足
+/// 任何一条。
 pub fn log_dir() -> PathBuf {
-    data_dir().join("logs")
+    test_dir().join("logs")
 }
 
 /// 长期全链路库（跨运行存活，模拟真实用户长期使用）

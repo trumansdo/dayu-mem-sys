@@ -11,7 +11,6 @@ data/
 ├── longterm/main.history.jsonl  每轮冒烟的统计快照（入库）
 ├── cache/<key>.jsonl     向量缓存（不入库，重算要花钱或算力）
 ├── snapshots/            长期库备份（不入库）
-└── logs/                 长期库的日志与指标（不入库）
 ```
 
 ## 各目录的来源与删除代价
@@ -24,7 +23,6 @@ data/
 | `longterm/` | `cargo xt smoke longterm` | ⚠️ 谨慎 | `--reset` 重建，历史基线丢失 |
 | `cache/` | `harness.embed_cached` | ⚠️ 谨慎 | 重算要花 API 钱或本地算力 |
 | `snapshots/` | `cargo xt smoke longterm --reset` | ✅ 能 | 只是备份 |
-| `logs/` | 各场景 | ✅ 能 | 无价值 |
 
 ## 为什么数据集不入库
 

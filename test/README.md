@@ -72,8 +72,9 @@ test/
 │   ├── longterm/main.tdb        长期全链路库
 │   ├── longterm/main.history.jsonl  每轮冒烟的统计快照
 │   ├── cache/<key>.jsonl        向量缓存
-│   ├── snapshots/               长期库备份
-│   └── logs/
+│   └── snapshots/               长期库备份
+│
+├── logs/                        跨运行日志（只有长期库场景写这里）
 │
 ├── config/                      配置
 │   ├── base.toml                唯一完整配置
