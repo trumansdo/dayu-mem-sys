@@ -1,0 +1,12 @@
+[meta]
+name = "bench-sweep"
+kind = "bench"
+desc = "参数扫描：1000 球 × 30 查询下扫各参数的影响"
+script = "bench/sweep.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--balls", "1000", "--queries", "30"]
+
+[assert]
+exit_code = 0

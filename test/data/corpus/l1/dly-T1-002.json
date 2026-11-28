@@ -1,0 +1,46 @@
+{
+  "corpus_id": "dly-T1-002",
+  "domain": "daily",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想做道鲫鱼的菜，家里人都爱吃，但我总做不好。关键是小火慢炖四十分钟，火候不能急，中途别频繁翻动。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "调味只要盐和一点点糖，别的都别放，不然盖住本味。厨房的抽油烟机该洗了。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "鲫鱼怎么弄才不腥不老？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想做道鲫鱼的菜，家里人都爱吃，但我总做不好。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "厨房的抽油烟机该洗了。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 2,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "鲫鱼"
+  ],
+  "scenario": "cooking"
+}

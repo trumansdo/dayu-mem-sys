@@ -1,0 +1,39 @@
+{
+  "corpus_id": "fin-T3-002",
+  "domain": "finance",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "有笔三年期的贷款，年化利率百分之五点一。等额本息和先息后本两种还法，总利息差了将近两成。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "现金流稳就选等额本息，前期回款慢就选先息后本。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "银行网点周末不营业。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个百分之五点一，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "有笔三年期的贷款，年化利率百分之五点一。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "百分之五点一"
+  ],
+  "scenario": "loan"
+}

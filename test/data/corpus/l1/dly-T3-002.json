@@ -1,0 +1,39 @@
+{
+  "corpus_id": "dly-T3-002",
+  "domain": "daily",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想做道五花肉的菜，家里人都爱吃，但我总做不好。关键是提前泡发两小时，火候不能急，中途别频繁翻动。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "调味只要盐和一点点糖，别的都别放，不然盖住本味。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "厨房的抽油烟机该洗了。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个五花肉，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想做道五花肉的菜，家里人都爱吃，但我总做不好。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "五花肉"
+  ],
+  "scenario": "cooking"
+}

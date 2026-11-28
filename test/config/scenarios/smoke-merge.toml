@@ -1,0 +1,13 @@
+[meta]
+name = "smoke-merge"
+kind = "smoke"
+desc = "合并链路冒烟：同义球合并后球数下降、管道不悬空"
+script = "smoke/merge-smoke.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--threshold", "0.9"]
+
+[assert]
+exit_code = 0
+require_checks = true

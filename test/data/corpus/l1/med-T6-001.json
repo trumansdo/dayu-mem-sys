@@ -1,0 +1,50 @@
+{
+  "corpus_id": "med-T6-001",
+  "domain": "medical",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "患者体重减轻三公斤，还伴有夜间干咳，已经持续三个月了。另外用药上要注意：阴虚火旺者忌服。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关于光催化降解速率的机制，现在有两种解释。一种认为受冷却速率主导，另一种觉得是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "辨证应该是肝郁脾虚，《黄帝内经》里有相近的条文。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "这个人夜间干咳都三个月了，还体重减轻三公斤，你说该怎么辨证？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "患者体重减轻三公斤，还伴有夜间干咳，已经持续三个月了。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关于光催化降解速率的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受冷却速率主导，另一种觉得是界面效应。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "夜间干咳"
+  ],
+  "scenario": "symptom"
+}

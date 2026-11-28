@@ -1,0 +1,13 @@
+[meta]
+name = "smoke-probe"
+kind = "smoke"
+desc = "部署守门员：napi 加载 / 配置解析 / 库 open / 一次 recall 全链路"
+script = "smoke/probe.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx"]
+
+[assert]
+exit_code = 0
+require_checks = true

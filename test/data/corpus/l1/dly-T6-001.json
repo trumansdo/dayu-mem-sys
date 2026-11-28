@@ -1,0 +1,50 @@
+{
+  "corpus_id": "dly-T6-001",
+  "domain": "daily",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "梅雨季想去昆明待几天，三四天的行程，不想赶。另外几个硬要求：不要人多的景点，而且别排太满。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关于酶促反应初速度的机制，现在有两种解释。一种认为受退火温度主导，另一种觉得是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "建议住老城区，白天走街串巷，晚上找本地小馆。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "梅雨季去昆明，不要人多的景点，你帮我排个行程？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "梅雨季想去昆明待几天，三四天的行程，不想赶。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关于酶促反应初速度的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受退火温度主导，另一种觉得是界面效应。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "昆明"
+  ],
+  "scenario": "travel"
+}

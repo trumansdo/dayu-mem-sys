@@ -1,0 +1,12 @@
+[meta]
+name = "bench-tune"
+kind = "bench"
+desc = "参数寻优：多轮坐标下降"
+script = "bench/tune.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--balls", "1000", "--queries", "30", "--rounds", "2"]
+
+[assert]
+exit_code = 0

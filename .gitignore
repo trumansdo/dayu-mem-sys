@@ -23,28 +23,31 @@ test/config/http.toml
 # 可视化工具的本地配置：个人模型路径/密钥放这里，`config/default.toml` 入库当模板
 config/local.toml
 
-# ---- 数据集：派生产物，由 test/gen-dataset.cjs 从人工语料生成 ----
-# 源（入库）：test/corpus.cjs + test/lib/corpus.cjs + test/gen-dataset.cjs
-# 产物（不入库）：test/datasets/*.json —— 改了源就重跑生成器，sourceHash 会变，
-# 向量缓存随之自动换代。所以没必要把 11MB 的派生 JSON 塞进版本库。
-test/datasets/*.json
-
-# ---- 一次性运行产物：整目录可删 ----
-test/out/
-
-# ---- 长期库：只保留人读的历史记录，库与向量缓存不入库 ----
-# 用 `test/data/*` 而不是 `test/data/`，否则 git 不会进目录，
-# 后面的 `!` 例外规则失效
+# ---- 数据资产（test/data/）----
+# 用 `test/data/*` 而不是 `test/data/`，否则 git 不会进目录，后面的 `!` 例外规则失效。
+# 入库：语料源 corpus/、README
+# 不入库：数据集、场景 JSON、长期库、缓存、快照、日志
 test/data/*
 !test/data/README.md
-!test/data/main.history.jsonl
+!test/data/corpus/
+!test/data/corpus/**
+!test/data/longterm/
+!test/data/longterm/main.history.jsonl
 
-# ---- 基准评测：保留报告与配置快照，排除库、日志、向量缓存 ----
-# 一次运行 = 一个自描述目录，见 test/memory-eval/README.md
+# ---- 运行产物（test/runs/）----
+# 一次运行 = 一个自包含目录。整目录可删，零损失。
+test/runs/
+
+# ---- 重构前的评测产物（test/memory-eval/）----
+# 只保留报告与配置快照，排除库、日志、向量缓存
 test/memory-eval/*/store/
 test/memory-eval/*/logs/
 test/memory-eval/*/cache/
 test/memory-eval/*/serve.log
+
+# ---- 重构前的历史产物（test/out/）----
+# 保留在磁盘供离线分析，但不入库
+test/out/
 
 # napi 构建产物
 *.node
@@ -79,12 +82,8 @@ web/dist/.trunk-lock
 
 # 临时数据（评测输出、下载中转、临时导出）。
 # 约定：凡 `.tmp/` 下的东西都可以随时删，不入库。
-# 正式数据不放这里——`test/corpus/l1/` 是**正式测试资产**，必须入库。
+# 正式数据不放这里——`test/data/corpus/l1/` 是**正式测试资产**，必须入库。
 .tmp/
 
-# 场景测试的派生产物：29 MB × 5 档，随时可从源 jsonl 重新生成（test/bin/scenario-gen.cjs）
-# 只入库脚本、格式说明与结果汇总
-test/scenarios/pi-*.json
-test/scenarios/_smoke-*.json
-test/runs/*.tdb*
-test/runs/*.json
+# 场景测试的派生产物：29 MB × 5 档，随时可从源 jsonl 重新生成
+# （test/code/scenario/scenario-gen.cjs）

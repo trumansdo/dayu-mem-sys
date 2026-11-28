@@ -1,0 +1,46 @@
+{
+  "corpus_id": "law-T1-001",
+  "domain": "legal",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "乙方在合同里约定了验收标准，履行期限是六十日。逾期的话按每日千分之一算违约金，而且要经双方确认后才生效。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "这个条款对乙方偏不利，我建议把验收标准改成双向对等。合同附件里还有一份办公室平面图。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "乙方那个合同里验收标准是怎么写的？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "乙方在合同里约定了验收标准，履行期限是六十日。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "合同附件里还有一份办公室平面图。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 2,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "验收标准"
+  ],
+  "scenario": "contract"
+}

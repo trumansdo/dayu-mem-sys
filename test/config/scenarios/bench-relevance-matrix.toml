@@ -1,0 +1,12 @@
+[meta]
+name = "bench-relevance-matrix"
+kind = "bench"
+desc = "相关率矩阵：注入量 × 预算"
+script = "bench/relevance-matrix.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--inject", "5000"]
+
+[assert]
+exit_code = 0

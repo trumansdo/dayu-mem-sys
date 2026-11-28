@@ -1,0 +1,55 @@
+{
+  "corpus_id": "dly-T4-001",
+  "domain": "daily",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "梅雨季想去成都待几天，三四天的行程，不想赶。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "预算控制在人均 5 千以内。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "想做道五花肉的菜，家里人都爱吃，但我总做不好。关键是先焯水去腥，火候不能急，中途别频繁翻动。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "建议住老城区，白天走街串巷，晚上找本地小馆。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "梅雨季去成都，住得离地铁近，你帮我排个行程？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "梅雨季想去成都待几天，三四天的行程，不想赶。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "想做道五花肉的菜，家里人都爱吃，但我总做不好。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "关键是先焯水去腥，火候不能急，中途别频繁翻动。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "成都"
+  ],
+  "scenario": "travel"
+}

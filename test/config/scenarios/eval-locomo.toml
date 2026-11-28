@@ -1,0 +1,12 @@
+[meta]
+name = "eval-locomo"
+kind = "eval"
+desc = "公开基准 LoCoMo：分层抽样 100 题"
+script = "eval/run-eval.cjs"
+
+[run]
+profile = "lms"
+args = ["--dataset", "locomo", "--sample", "100", "--stratified", "--config", "lms"]
+
+[assert]
+exit_code = 0

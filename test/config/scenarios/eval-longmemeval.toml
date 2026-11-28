@@ -1,0 +1,12 @@
+[meta]
+name = "eval-longmemeval"
+kind = "eval"
+desc = "公开基准 LongMemEval：oracle 分片 50 题"
+script = "eval/run-eval.cjs"
+
+[run]
+profile = "lms"
+args = ["--dataset", "longmemeval", "--split", "oracle", "--sample", "50", "--seed", "0", "--config", "lms"]
+
+[assert]
+exit_code = 0

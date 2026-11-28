@@ -1,0 +1,50 @@
+{
+  "corpus_id": "dly-T5-002",
+  "domain": "daily",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想做道干香菇的菜，家里人都爱吃，但我总做不好。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关键是提前泡发两小时，火候不能急，中途别频繁翻动。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「关键是提前泡发两小时，火候不能急，中途别频繁翻动」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "调味只要盐和一点点糖，别的都别放，不然盖住本味。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "干香菇怎么弄才不腥不老？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想做道干香菇的菜，家里人都爱吃，但我总做不好。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关键是提前泡发两小时，火候不能急，中途别频繁翻动。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "干香菇"
+  ],
+  "scenario": "cooking"
+}

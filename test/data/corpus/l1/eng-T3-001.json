@@ -1,0 +1,39 @@
+{
+  "corpus_id": "eng-T3-001",
+  "domain": "engineering",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "库存服务最近老是定时任务重复执行，只在批量导入超过五千条的时候出现。我查了监控，QPS在故障窗口里从 3 倍涨到 15 倍。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "初步判断是连接池的配置跟实际负载对不上，先把阈值调低观察一下。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "对了，文档站上周换了新的主题配色。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个定时任务重复执行，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "库存服务最近老是定时任务重复执行，只在批量导入超过五千条的时候出现。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "定时任务重复执行"
+  ],
+  "scenario": "bug-report"
+}

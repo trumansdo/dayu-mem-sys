@@ -1,0 +1,39 @@
+{
+  "corpus_id": "med-T3-002",
+  "domain": "medical",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想了解黄芪这味药，《神农本草经》里是怎么说的。性味归经和常用配伍得说清楚。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "主要用在少阳不和，常跟另一味药同用增强疗效。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "药房上周刚进了一批新货。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个黄芪，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想了解黄芪这味药，《神农本草经》里是怎么说的。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "黄芪"
+  ],
+  "scenario": "herb"
+}

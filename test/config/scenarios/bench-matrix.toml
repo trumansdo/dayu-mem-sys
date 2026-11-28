@@ -1,0 +1,12 @@
+[meta]
+name = "bench-matrix"
+kind = "bench"
+desc = "多后端 × 多配置矩阵：onnx / lms / http 横向对比"
+script = "bench/matrix.cjs"
+
+[run]
+profile = "onnx"
+args = ["--balls", "375", "--queries", "30", "--threshold", "0.3"]
+
+[assert]
+exit_code = 0

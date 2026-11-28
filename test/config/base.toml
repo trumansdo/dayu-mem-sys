@@ -92,6 +92,11 @@ embedding_tokenizer_path = ""
 embedding_api_base = ""
 embedding_api_key = ""
 embedding_api_model = ""
+# GGUF 后端的四个键同理必须留位（见上方注释）
+embedding_gguf_path = ""
+embedding_gguf_colbert_dir = ""
+embedding_gguf_threads = 0
+embedding_gguf_max_tokens = 32
 
 # --- 可观测性 ---
 log_dir = "logs"
@@ -165,3 +170,99 @@ idle_secs = 300
 # 一轮最多处理多少个 profile，剩下的下一轮继续
 max_profiles_per_round = 8
 dry_run = false
+
+# ============================================================
+# 多向量通道（docs/16 §5）
+#
+# 球的摘要文本经 ColBERT 编码成 N×dim token 矩阵，检索时算 MaxSim
+# 叠加到余弦上。docs/19 实测：语义改写类查询 +12.5pp。
+#
+# 需要 embedding_backend = "gguf"（只有它能取逐 token 向量）。
+# ============================================================
+
+[multivec]
+# 默认开：只有 gguf 后端能提供 token 向量，其他后端会自动降级为关闭
+# （`load_multivec_backend` 返回 None），所以这里的 true 不会影响 http/onnx 配置。
+#
+# 注意：2026-11-21 的 LoCoMo 复验显示多向量通道收益为负（R@1 -0.2pp）
+# 且归档耗时 6 倍，`docs/14` §13.9。这里保持 true 只是为了让 gguf 配置
+# 能直接测到通道效果；生产默认建议 false。
+enabled = true
+# 每球最多保留多少 token 向量（1024 维 × 32 = 128 KB/球）
+max_tokens = 32
+# 叠加系数：combined = cos + beta·max(0, maxsim + bias − cos)
+# 0.2 是 120 球强干扰集实测值（`docs/14` 第十二节）：
+# 0.5 时总体 R@1 72.5%→70.8%；0.2 时 73.3%，A 类（语义改写）持平。
+beta = 0.2
+# 尺度校正：实测 maxsim 均值比 cos 低约 0.03，不校正则叠加项 81% 不触发
+bias = 0.15
+# 对余弦 Top-K 个球算 MaxSim（不做全库）
+top_k = 64
+# 余弦低于此值不算 MaxSim（「根本不是同一件事」的球不该靠词级证据复活）
+gate_min_cos = 0.2
+# 校验内容指纹：球内容变了则跳过旧多向量
+fingerprint_check = true
+# token 向量维度；0 = 由后端决定
+dim = 0
+
+# ============================================================
+# 词面通道（docs/16 §3.5）
+#
+# BM25 词面匹配。docs/19 实测（旧参数 beta=0.6/bias=0.25）：小库无效且有害。
+# 120 球强干扰集重测（docs/14 第十二节）：beta=0.3/bias=0.05 时总体 +1.7pp、
+# B 类持平、C 类 +6.5pp；且必须配 `start_dedupe_threshold=0` 才能避免
+# 「重排把干扰球排前 → 去重把正确球当重复丢掉」。
+# ============================================================
+
+[lexical]
+enabled = false
+# BM25 词频饱和参数（Robertson & Walker 1994）
+k1 = 1.2
+# BM25 长度归一化参数
+b = 0.75
+top_k = 64
+# 叠加系数（与 multivec.beta 同构）
+# 0.3 是实测值：0.6 时总体 72.5%→69.2%、B 类（精确串）93.5%→90.3%
+beta = 0.3
+# 尺度校正
+# 0.05 是实测值：0.25 时低余弦球被抬 0.21，足以压过正确球
+bias = 0.05
+
+# ============================================================
+# 碎片判据（docs/14 第十五节）
+#
+# 「碎片」= 不承载任何可陈述命题的文本：「好」「收到」「第2条」。
+# 它们不该成为记忆——进图只会污染起始球选择。
+#
+# 为什么不用长度判据：长度是相关性极弱的代理指标。
+#   「什么是 MVCC」（8 字符）该建球
+#   「好的，我明白了」（8 字符）不该
+# ============================================================
+
+[fragment]
+# ① 极短阈值：去空白后字符数 ≤ 此值直接判碎片。
+# 1 是保守值：2 字符的「收到」是纯应答、「对的」是有效确认，
+# 长度分不开，只能交给 ② 的白名单。
+hard_max_chars = 1
+
+# ② 是否启用应答白名单（整条匹配，不是包含匹配）
+ack_whitelist_enabled = true
+
+# ③ 是否启用裸引用判定（「第2条」「上面那个」）
+bare_reference_enabled = true
+
+# ④ 去停用字后的剩余字符数上限。0 = 关闭。
+#
+# 默认关闭：这一层依赖停用字表的质量，而当前表
+# （`dayu-chunk::tier::is_stop_char`）把「好」「来」「看」当停用字，
+# 又漏了「呀」「啦」这类语气词——结果是「对的」剩「对」（1 字）被判碎片。
+# 等停用字表修好再打开。
+min_content_chars = 0
+
+# 词表文件。配了就从文件读，替换下面的内联值。
+# 格式见 test/config/fragment_lexicon.example.toml
+# lexicon_path = "test/config/fragment_lexicon.example.toml"
+
+# 内联词表（词少时直接写这里；词多用 lexicon_path）
+# ack_words = ["好", "收到", "ok"]
+# bare_references = ["上面那个", "再说一遍"]

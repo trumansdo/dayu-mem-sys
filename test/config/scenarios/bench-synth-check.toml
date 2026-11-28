@@ -1,0 +1,12 @@
+[meta]
+name = "bench-synth-check"
+kind = "bench"
+desc = "合成语料一致性检查"
+script = "bench/synth-check.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--balls", "600"]
+
+[assert]
+exit_code = 0

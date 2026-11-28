@@ -1,0 +1,46 @@
+{
+  "corpus_id": "eng-T1-002",
+  "domain": "engineering",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想给风控引擎加个批量接口，现在调用方一次只能提交一条，太慢了。另外设计上有个约束：必须兼容旧版本客户端。压测过了，单条提交 5 次每秒，批量能到 30 次每秒。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "建议默认每批 12 条，超了就拆；熔断器按批次计数，别按条。另外团队下个月要搬工位。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "风控引擎那个批量接口你打算怎么设计？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想给风控引擎加个批量接口，现在调用方一次只能提交一条，太慢了。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "另外团队下个月要搬工位。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 3,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "批量接口"
+  ],
+  "scenario": "bug-report"
+}

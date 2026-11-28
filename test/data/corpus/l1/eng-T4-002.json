@@ -1,0 +1,55 @@
+{
+  "corpus_id": "eng-T4-002",
+  "domain": "engineering",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想给库存服务加个批量接口，现在调用方一次只能提交一条，太慢了。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "压测过了，单条提交 3 次每秒，批量能到 30 次每秒。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "订单服务最近老是接口偶发 502，只在实例重启后的前两分钟的时候出现。我查了监控，错误率在故障窗口里从 5 倍涨到 48 倍。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "建议默认每批 5 条，超了就拆；连接池按批次计数，别按条。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "库存服务那个批量接口你打算怎么设计？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想给库存服务加个批量接口，现在调用方一次只能提交一条，太慢了。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "订单服务最近老是接口偶发 502，只在实例重启后的前两分钟的时候出现。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "我查了监控，错误率在故障窗口里从 5 倍涨到 48 倍。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "批量接口"
+  ],
+  "scenario": "api-design"
+}

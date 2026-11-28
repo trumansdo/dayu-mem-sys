@@ -1,0 +1,39 @@
+{
+  "corpus_id": "sci-T3-001",
+  "domain": "science",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "研究酶促反应初速度，用原位X射线衍射测了一批样品。把冷却速率从低到高扫了一遍，下降了百分之二十三。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "拐点出现在中间区间，说明存在一个最优冷却速率。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "实验室的恒温箱上周刚校准过。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个酶促反应初速度，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "研究酶促反应初速度，用原位X射线衍射测了一批样品。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "酶促反应初速度"
+  ],
+  "scenario": "experiment"
+}

@@ -1,0 +1,39 @@
+{
+  "corpus_id": "law-T3-002",
+  "domain": "legal",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "乙方没按验收标准履行，已经超过三十日了。对方主张按合同总额的百分之十索赔，理由是验收合格后。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "从证据看乙方过错比较明显，不过合同总额的百分之十的计算基数可以争。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "双方之前还有过一次合作，但那次的合同已经履行完了。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个验收标准，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "乙方没按验收标准履行，已经超过三十日了。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "验收标准"
+  ],
+  "scenario": "dispute"
+}

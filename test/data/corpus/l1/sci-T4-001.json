@@ -1,0 +1,55 @@
+{
+  "corpus_id": "sci-T4-001",
+  "domain": "science",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "研究超导临界温度，用扫描电镜观察测了一批样品。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "把冷却速率从低到高扫了一遍，提升了百分之十七。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "关于磁畴壁钉扎的机制，现在有两种解释。一种认为受pH 值主导，另一种觉得是界面效应。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "拐点出现在中间区间，说明存在一个最优冷却速率。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "超导临界温度跟冷却速率是什么关系？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "研究超导临界温度，用扫描电镜观察测了一批样品。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "关于磁畴壁钉扎的机制，现在有两种解释。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "一种认为受pH 值主导，另一种觉得是界面效应。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "超导临界温度"
+  ],
+  "scenario": "experiment"
+}

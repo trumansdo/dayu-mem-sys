@@ -1,0 +1,12 @@
+[meta]
+name = "bench-dedupe"
+kind = "bench"
+desc = "起始球去重阈值校准"
+script = "bench/dedupe-threshold.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx"]
+
+[assert]
+exit_code = 0

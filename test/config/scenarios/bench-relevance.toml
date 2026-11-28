@@ -1,0 +1,12 @@
+[meta]
+name = "bench-relevance"
+kind = "bench"
+desc = "语义相关率：5000 球 × 预算 10 × top 5"
+script = "bench/relevance.cjs"
+
+[run]
+profile = "onnx"
+args = ["--profile", "onnx", "--balls", "5000", "--budget", "10", "--top", "5"]
+
+[assert]
+exit_code = 0

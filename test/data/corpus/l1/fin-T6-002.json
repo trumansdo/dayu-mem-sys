@@ -1,0 +1,50 @@
+{
+  "corpus_id": "fin-T6-002",
+  "domain": "finance",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "有笔三年期的贷款，年化利率百分之三点五。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "春节前想去杭州待几天，三四天的行程，不想赶。预算控制在人均 3 千以内。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "现金流稳就选等额本息，前期回款慢就选先息后本。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "三年期、利率百分之三点五，等额本息和先息后本选哪个？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "有笔三年期的贷款，年化利率百分之三点五。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "春节前想去杭州待几天，三四天的行程，不想赶。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "预算控制在人均 3 千以内。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "百分之三点五"
+  ],
+  "scenario": "loan"
+}

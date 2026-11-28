@@ -1,0 +1,55 @@
+{
+  "corpus_id": "sci-T4-002",
+  "domain": "science",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "关于超导临界温度的机制，现在有两种解释。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "一种认为受冷却速率主导，另一种觉得是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "研究酶促反应初速度，用恒电位极化曲线测了一批样品。把pH 值从低到高扫了一遍，提升了百分之十七。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "用原位X射线衍射能把两者分开，关键看出现明显拐点。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "超导临界温度那两种解释，怎么区分？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "关于超导临界温度的机制，现在有两种解释。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "研究酶促反应初速度，用恒电位极化曲线测了一批样品。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "把pH 值从低到高扫了一遍，提升了百分之十七。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "超导临界温度"
+  ],
+  "scenario": "theory"
+}

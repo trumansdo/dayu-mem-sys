@@ -15,15 +15,15 @@
 | 移除 mock 后端（改用显式注入） | ✅ | `DayuCore::new(config, backend)` |
 | HTTP 嵌入后端（OpenAI 兼容） | ✅ | `crates/dayu-embedding/src/http.rs` |
 | 配置驱动后端选择 | ✅ | `embedding_backend = onnx / http / test` |
-| 连通性验证 | ✅ | `test/bin/probe.cjs`（8 条断言） |
+| 连通性验证 | ✅ | `test/code/smoke/probe.cjs`（8 条断言） |
 | 真实语料（15 领域 × 25 条） | ✅ | `test/corpus.cjs` |
-| 规模冒烟 50 / 500 / 5 000 / 50 000 / 100 000 | ✅ | `docs/10`、`test/out/<运行目录>/result.json` |
-| 参数扫描（budget / start_top_n） | ✅ | `docs/10` §4 |
-| 相关率测量（召回 ∩ 相关 / 相关） | ✅ | `docs/10` §9 |
+| 规模冒烟 50 / 500 / 5 000 / 50 000 / 100 000 | ✅ | `docs/09`、`test/runs/<运行目录>/result.json` |
+| 参数扫描（budget / start_top_n） | ✅ | `docs/09` §4 |
+| 相关率测量（召回 ∩ 相关 / 相关） | ✅ | `docs/09` §9 |
 | 起始球同义去重 | ✅ 已实现 | `Config.start_dedupe_threshold = 0.95` |
 | 离线合并 `merge` | ❌ 骨架 | `dayu merge` 只打印一行 |
-| 嵌入模型对照（4B vs 0.6B） | ✅ | `docs/11` §3~4，注入限 5 条时纯度 0.940 vs 0.807（p=0.016） |
-| 跨规模对照（500→10000 球） | ✅ | `docs/11` §5，同领域率各规模均不显著（p≥0.23）；自洽性 N≥5000 时 4B 显著更好 |
+| 嵌入模型对照（4B vs 0.6B） | ✅ | `docs/10` §3~4，注入限 5 条时纯度 0.940 vs 0.807（p=0.016） |
+| 跨规模对照（500→10000 球） | ✅ | `docs/10` §5，同领域率各规模均不显著（p≥0.23）；自洽性 N≥5000 时 4B 显著更好 |
 | ANN 索引（检索延迟） | ❌ 未做 | 见 §五 |
 
 ---
@@ -93,12 +93,12 @@
 
 | # | 任务 | 依据 |
 |:--:|:--|:--|
-| 0 | 实现 `merge` 执行体（判据 / size 合并 / 管道搬运 / 计数合并） | `docs/10` §9.7，去重只是兜底 |
+| 0 | 实现 `merge` 执行体（判据 / size 合并 / 管道搬运 / 计数合并） | `docs/09` §9.7，去重只是兜底 |
 
 | # | 任务 | 依据 |
 |:--:|:--|:--|
-| 1 | `total_water_budget` 与 `start_dedupe_threshold` **联合扫描**后定值 | `docs/10` §9.8，去重会让水集中，两者必须联动 |
-| 2 | `start_top_n` 3 → **5** | `docs/10` §4.2，5 命中率最高 |
+| 1 | `total_water_budget` 与 `start_dedupe_threshold` **联合扫描**后定值 | `docs/09` §9.8，去重会让水集中，两者必须联动 |
+| 2 | `start_top_n` 3 → **5** | `docs/09` §4.2，5 命中率最高 |
 | 3 | 同步 `docs/03` §17 配置总表与默认 toml | 文档一致性 |
 
 ### P1：检索延迟
@@ -135,9 +135,9 @@
 cargo build -p dayu-napi --release --no-default-features --features http
 cp target/release/dayu_napi.dll test/dayu_test.node
 cp test/config/http.example.toml test/config/http.toml   # 填入 api key
-node test/bin/probe.cjs --profile http
+node test/code/smoke/probe.cjs --profile http
 node test/lab/scale.cjs --profile http --ladder --budget 10 --top 5
 ```
 
 `test/` 下入库：脚本（`bin/`）、公共逻辑（`lib/`）、配置（`config/`）、语料（`corpus.cjs`）、说明（`README.md`）。
-不入库：`test/out/`（一次性产物）、`test/data/`（长期库与向量缓存）、`test/config/http.toml`（含密钥）。
+不入库：`test/runs/`（一次性产物）、`test/data/`（长期库与向量缓存）、`test/config/http.toml`（含密钥）。

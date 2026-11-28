@@ -1,0 +1,50 @@
+{
+  "corpus_id": "law-T5-002",
+  "domain": "legal",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "乙方没按验收标准履行，已经超过九十日了。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "对方主张按合同总额的百分之五索赔，理由是书面通知后。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「对方主张按合同总额的百分之五索赔，理由是书面通知」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "从证据看乙方过错比较明显，不过合同总额的百分之五的计算基数可以争。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "乙方没按验收标准履行，对方要合同总额的百分之五，这索赔站得住吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "乙方没按验收标准履行，已经超过九十日了。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "对方主张按合同总额的百分之五索赔，理由是书面通知后。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "验收标准"
+  ],
+  "scenario": "dispute"
+}

@@ -1,0 +1,39 @@
+{
+  "corpus_id": "law-T3-001",
+  "domain": "legal",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "供货方在合同里约定了保密义务，履行期限是六十日。逾期的话按每日千分之一算违约金，而且要书面通知后才生效。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "这个条款对供货方偏不利，我建议把保密义务改成双向对等。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "合同附件里还有一份办公室平面图。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个保密义务，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "供货方在合同里约定了保密义务，履行期限是六十日。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "保密义务"
+  ],
+  "scenario": "contract"
+}

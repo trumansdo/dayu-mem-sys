@@ -1,0 +1,55 @@
+{
+  "corpus_id": "fin-T4-001",
+  "domain": "finance",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "打算把三成的仓位放在同业存单指数基金，持有五年。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "主要看信用利差，历史上这个组合的信用利差大概在百分之十几。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "有笔十年期的贷款，年化利率百分之四点二。等额本息和先息后本两种还法，总利息差了将近两成。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "五年的期限的话，这个比例能接受，但每季度得再平衡一次。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "同业存单指数基金放三成、拿五年，信用利差要怎么控？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "打算把三成的仓位放在同业存单指数基金，持有五年。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "有笔十年期的贷款，年化利率百分之四点二。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "等额本息和先息后本两种还法，总利息差了将近两成。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "同业存单指数基金"
+  ],
+  "scenario": "portfolio"
+}

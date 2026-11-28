@@ -1,0 +1,50 @@
+{
+  "corpus_id": "med-T5-002",
+  "domain": "medical",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想了解当归这味药，《伤寒论》里是怎么说的。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "性味归经和常用配伍得说清楚。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「性味归经和常用配伍得说清楚。」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "主要用在肝郁脾虚，常跟另一味药同用增强疗效。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "当归在《伤寒论》里怎么用？有什么禁忌？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想了解当归这味药，《伤寒论》里是怎么说的。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "性味归经和常用配伍得说清楚。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "当归"
+  ],
+  "scenario": "herb"
+}

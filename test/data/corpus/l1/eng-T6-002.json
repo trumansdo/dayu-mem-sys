@@ -1,0 +1,50 @@
+{
+  "corpus_id": "eng-T6-002",
+  "domain": "engineering",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想给库存服务加个批量接口，现在调用方一次只能提交一条，太慢了。另外设计上有个约束：内存占用不能超过 512MB。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "清明前后想去杭州待几天，三四天的行程，不想赶。预算控制在人均 3 千以内。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "建议默认每批 12 条，超了就拆；重试策略按批次计数，别按条。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "库存服务那个批量接口你打算怎么设计？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想给库存服务加个批量接口，现在调用方一次只能提交一条，太慢了。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "清明前后想去杭州待几天，三四天的行程，不想赶。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "预算控制在人均 3 千以内。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "批量接口"
+  ],
+  "scenario": "api-design"
+}

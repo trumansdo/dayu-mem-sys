@@ -1,0 +1,50 @@
+{
+  "corpus_id": "law-T6-002",
+  "domain": "legal",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "甲方没按保密义务履行，已经超过六十日了。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "深秋想去杭州待几天，三四天的行程，不想赶。预算控制在人均 2 千以内。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "从证据看甲方过错比较明显，不过合同总额的百分之十的计算基数可以争。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "甲方没按保密义务履行，对方要合同总额的百分之十，这索赔站得住吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "甲方没按保密义务履行，已经超过六十日了。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "深秋想去杭州待几天，三四天的行程，不想赶。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "预算控制在人均 2 千以内。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "保密义务"
+  ],
+  "scenario": "dispute"
+}

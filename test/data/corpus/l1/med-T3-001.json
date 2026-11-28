@@ -1,0 +1,39 @@
+{
+  "corpus_id": "med-T3-001",
+  "domain": "medical",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "患者体重减轻三公斤，还伴有右上腹隐痛，已经持续三个月了。舌淡苔白，脉沉细，面色少华，四肢欠温。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "辨证应该是肝郁脾虚，《神农本草经》里有相近的条文。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "患者提到最近换了新的枕头。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个右上腹隐痛，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "患者体重减轻三公斤，还伴有右上腹隐痛，已经持续三个月了。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "右上腹隐痛"
+  ],
+  "scenario": "symptom"
+}
