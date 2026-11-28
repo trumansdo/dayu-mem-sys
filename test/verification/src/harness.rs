@@ -435,13 +435,7 @@ pub fn write_meta(
 /// 所以先转 JSON，剔掉 null，再转 TOML——被剔的字段在反序列化时会回落到
 /// `Default`，语义上等价于「没设」。
 fn dump_config(run: &ArtifactDir, config: &Config) -> anyhow::Result<()> {
-    let mut value = serde_json::to_value(config)?;
-    strip_nulls(&mut value);
-    let toml_value: toml::Value = toml::Value::try_from(value)
-        .map_err(|e| anyhow::anyhow!("配置转 TOML 失败: {e}"))?;
-
-    let body = toml::to_string_pretty(&toml_value)
-        .map_err(|e| anyhow::anyhow!("配置序列化失败: {e}"))?;
+    let body = config_to_toml(config)?;
     let header = format!(
         "# 当次运行实际生效的配置\n\
          #\n\
@@ -453,6 +447,20 @@ fn dump_config(run: &ArtifactDir, config: &Config) -> anyhow::Result<()> {
     );
     std::fs::write(run.config_path(), header + &body)?;
     Ok(())
+}
+
+/// 把配置序列化成 TOML 文本（剔除 null）
+///
+/// 场景矩阵需要为每个参数组合生成一份临时配置传给 `dayu-cli --config`，
+/// 跟 `dump_config` 用的是同一套序列化规则——两边必须一致，
+/// 否则「矩阵里的组合」和「手动跑的组合」会出现细微差异。
+pub fn config_to_toml(config: &Config) -> anyhow::Result<String> {
+    let mut value = serde_json::to_value(config)?;
+    strip_nulls(&mut value);
+    let toml_value: toml::Value = toml::Value::try_from(value)
+        .map_err(|e| anyhow::anyhow!("配置转 TOML 失败: {e}"))?;
+    toml::to_string_pretty(&toml_value)
+        .map_err(|e| anyhow::anyhow!("配置序列化失败: {e}"))
 }
 
 /// 递归剔除 JSON 对象里的 null 值
@@ -542,7 +550,7 @@ fn ensure_ort_dylib() {
     if std::env::var_os("ORT_DYLIB_PATH").is_some() {
         return;
     }
-    let dll = paths::repo_root().join("models/onnxruntime/lib/onnxruntime.dll");
+    let dll = paths::ort_dylib();
     if dll.exists() {
         // SAFETY: 各场景在单线程初始化阶段调用，无并发读写环境变量
         unsafe { std::env::set_var("ORT_DYLIB_PATH", dll) };

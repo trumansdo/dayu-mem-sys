@@ -30,6 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dayu_domain::error::EmbeddingError;
+use dayu_domain::GpuLayers;
 
 /// 重排配置。
 #[derive(Debug, Clone)]
@@ -101,7 +102,7 @@ impl GgufRerankBackend {
             backend,
             &config.model_path,
             // `n_gpu_layers` 是模型级参数，必须和 `gguf.rs` 的嵌入模型**各自**设。
-            &crate::gguf::model_params(self.config.n_gpu_layers),
+            &crate::gguf::model_params(config.n_gpu_layers),
         )
         .map_err(|e| {
             EmbeddingError::InferenceFailed(format!(

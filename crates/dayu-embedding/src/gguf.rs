@@ -38,6 +38,7 @@ use async_trait::async_trait;
 use dayu_domain::error::EmbeddingError;
 use dayu_domain::multivec::MultiVector;
 use dayu_domain::traits::{EmbeddingBackend, MultiVectorBackend};
+use dayu_domain::GpuLayers;
 use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;

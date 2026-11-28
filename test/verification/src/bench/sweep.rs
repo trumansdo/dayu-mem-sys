@@ -212,6 +212,7 @@ pub fn apply_param(cfg: &mut dayu_domain::Config, name: &str, v: f64) {
         "max_flow_depth" => cfg.max_flow_depth = v as usize,
         "max_lit_ball_count" => cfg.max_lit_ball_count = v as usize,
         "supplement_ratio" => cfg.supplement_ratio = v,
+        "supplement_threshold" => cfg.supplement_threshold = v,
         "max_supplement_ratio" => cfg.max_supplement_ratio = v,
         "min_water_threshold" => cfg.min_water_threshold = v,
         "base_loss" => cfg.base_loss = v,

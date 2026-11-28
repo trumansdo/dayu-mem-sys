@@ -89,8 +89,21 @@ pub fn snapshot_dir() -> PathBuf {
 ///
 /// 场景 json 是**输入**（由 `tools gen-dataset` 或人工写的 `pi-*.json`），
 /// 配置是场景专用 toml。两者放一起，因为一个场景和它的配置总是成对修改。
+/// 场景输入目录：`test/data/scenarios/`
+///
+/// 旧版指向 `test/scenarios/`——那个目录在重构时被清空了（里面的
+/// `scenario.toml` 是一份误放的 config 副本），真正的场景 JSON 一直在
+/// `data/scenarios/`。场景是**数据**，不是代码，所以归 data。
 pub fn scenario_dir() -> PathBuf {
-    test_dir().join("scenarios")
+    data_dir().join("scenarios")
+}
+
+/// onnxruntime.dll 的仓库内路径
+///
+/// 不依赖系统 PATH：实测机器上常有一个 1.17.1 的旧副本，ort 2.0 要求
+/// ≥ 1.31，撞上就 panic。仓库自带的那份是已知可用的。
+pub fn ort_dylib() -> PathBuf {
+    repo_root().join("models/onnxruntime/lib/onnxruntime.dll")
 }
 
 /// `dayu-cli` 可执行文件路径

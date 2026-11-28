@@ -1,11 +1,22 @@
 [meta]
 name = "scenario-matrix"
 kind = "scenario"
-desc = "场景矩阵：多档时间跨度 × 多配置，汇总命中率曲线"
+desc = "场景矩阵：配置组合 × 时间跨度 二维扫描，验证参数配合在不同记忆年龄下的表现"
 
 [run]
 profile = "onnx"
-args = ["--scenarios", "pi-1-week,pi-1-month,pi-1-year", "--run"]
+# 默认：单配置 × 五档跨度。要扫参数就加 --axes，要换场景就改 --scenarios。
+#
+# 参数轴语法：`name=v1,v2;name2=v3,v4`，多个轴做笛卡尔积。
+# 参数名见 test/verification/src/bench/sweep.rs 的 apply_param。
+#
+# 注意：pi-1-year 这类完整场景每档要 30+ 分钟，做参数探索时先用
+# *-small 场景（24 个查询点）确认方向，再上完整场景。
+args = [
+  "--scenarios", "pi-1-week,pi-1-month,pi-1-year,pi-2-year,pi-3-year",
+  "--profiles", "onnx",
+  "--run",
+]
 
 [assert]
 exit_code = 0
