@@ -4,14 +4,16 @@
 //! 一旦有人给 `Config` 加了字段却没往 toml 里加，清单就悄悄不完整了；
 //! 一旦有人改了默认值却没改 toml，两者就分叉了。
 //!
-//! 两条断言分别锁这两个方向：
+//! 三个断言分别锁三件事：
 //!   - `parses`：toml 结构合法，且能被 `Config` 反序列化
-//!   - `matches_default`：toml 里的每个值都等于 `Config::default()` 的对应字段
+//!   - `matches_default`：toml 里出现的每个值都等于 `Config::default()`
+//!   - `lists_every_field`：`Config::default()` 的每个字段都在 toml 文本里出现
 //!
-//! 第二个断言天然覆盖「漏字段」——toml 少了字段，`toml::Value` 里就没有那个
-//! key，而 `Config::default()` 序列化出来有，比较时暴露。
+//! 第三个断言是必需的，不能用第二个代替：`Config` 带 `#[serde(default)]`，
+//! toml 里漏掉的字段会被默认值填上，序列化后两边一样，`matches_default`
+//! 照样通过。所以「漏字段」只能从**文本**里查。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dayu_domain::Config;
 
@@ -82,5 +84,81 @@ fn matches_default() {
          里改默认值后重新导出。",
         diffs.len(),
         diffs.join("\n  ")
+    );
+}
+
+/// 从 TOML **文本**里收集出现的键路径（表名也算一个键）
+///
+/// 为什么不能靠 `matches_default`：`Config` 带 `#[serde(default)]`，
+/// toml 里漏掉的字段会被默认值填上，两边序列化后都是同一个值，
+/// 比对照样通过。所以要单独看「文本里写了哪些键」。
+fn toml_keys(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut keys = BTreeSet::new();
+    let mut commented = BTreeSet::new();
+    let mut table = String::new();
+
+    for line in text.lines() {
+        let s = line.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if s.starts_with('[') && s.ends_with(']') {
+            table = s[1..s.len() - 1].to_string();
+            keys.insert(table.clone());
+            continue;
+        }
+        // 注释掉的 `# key = ...` 也算「声明过」——Option 字段只能这么写，
+        // 因为 TOML 没有 null。
+        let (target, body) = match s.strip_prefix("# ") {
+            Some(rest) => (&mut commented, rest),
+            None => (&mut keys, s),
+        };
+        if let Some(k) = body.split(" = ").next() {
+            // 键名允许数字：`[lexical] k1` 和 `[lexical] b` 就是 BM25 的
+            // 参数名，过滤掉它们会让清单检查误报。
+            if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                target.insert(if table.is_empty() {
+                    k.to_string()
+                } else {
+                    format!("{table}.{k}")
+                });
+            }
+        }
+    }
+    (keys, commented)
+}
+
+/// `config/default.toml` 必须列出**每一个**字段
+///
+/// 这是「唯一清单」的机械保障。`matches_default` 只能保证「写了的值对」，
+/// 保证不了「没漏」——`#[serde(default)]` 会把缺失字段静默补上。
+#[test]
+fn lists_every_field() {
+    let (keys, commented) = toml_keys(DEFAULT_TOML);
+    let expected = flatten(serde_json::to_value(Config::default()).unwrap());
+
+    let mut missing = Vec::new();
+    for (path, value) in &expected {
+        if keys.contains(path) {
+            continue;
+        }
+        // `Option` 字段默认 `None`，TOML 无法表达 null，只能写成注释行
+        if value == "null" {
+            if commented.contains(path) {
+                continue;
+            }
+            missing.push(format!("{path}: Option 字段，注释行也没写"));
+            continue;
+        }
+        missing.push(format!("{path}: 完全缺失（默认 {value}）"));
+    }
+
+    assert!(
+        missing.is_empty(),
+        "config/default.toml 漏了 {} 个字段：\n  {}\n\n\
+         这个文件是全部配置项的唯一清单。给 Config 或其子结构体加字段时，\n\
+         必须同步在这里加一行（带「为什么是这个数」的注释）。",
+        missing.len(),
+        missing.join("\n  ")
     );
 }
