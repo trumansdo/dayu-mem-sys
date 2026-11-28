@@ -6,13 +6,17 @@
 use anyhow::Result;
 
 pub mod gen_dataset;
+pub mod scenario_gen;
+pub mod scenario_queries;
 
 pub fn dispatch(name: &str, args: &[String]) -> Result<()> {
     match name {
         "gen-dataset" => gen_dataset::run(args),
+        "scenario-gen" => scenario_gen::run(args),
+        "scenario-queries" => scenario_queries::run(args),
         other => anyhow::bail!(
-            "未知工具 `{other}`。可用：gen-dataset\n\
-             （corpus / migrate-cache / scenario-gen 尚未迁移）"
+            "未知工具 `{other}`。可用：gen-dataset / scenario-gen / scenario-queries\n\
+             （corpus 已内联到 corpus_data.rs；migrate-cache 无迁移对象，已删除）"
         ),
     }
 }
