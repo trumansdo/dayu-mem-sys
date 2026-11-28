@@ -56,6 +56,7 @@ impl Harness {
         config.log_dir = paths::rel(&log_dir);
         config.log_level = "warn".to_string();
         overrides(&mut config);
+        dump_config(&run, &config)?;
         let config = Arc::new(config);
 
         let backend = dayu_core::load_embedding_backend(&config)
@@ -100,6 +101,7 @@ impl Harness {
         config.log_dir = paths::rel(&paths::log_dir());
         config.log_level = "warn".to_string();
         overrides(&mut config);
+        dump_config(&run, &config)?;
         let config = Arc::new(config);
 
         let backend = dayu_core::load_embedding_backend(&config)
@@ -417,6 +419,58 @@ pub fn write_meta(
         checks_ok: checks.all_ok(),
     };
     paths::write_json(&run.meta_path(), &meta)
+}
+
+/// 把当次运行实际生效的配置写成 `config.toml`
+///
+/// 为什么必须落盘：一次运行的完整输入是「代码版本 + 配置 + 数据 + 场景参数」。
+/// 前三个里代码在 git 里、数据在 `data/` 里，只有配置是叠加出来的
+/// （base.toml + profile + overrides + 运行时注入），事后无法重建。
+/// 旧 cjs 版 `runner.cjs` 会拷一份，重写 harness 时丢了这个功能——
+/// 导致「跑完一次却不知道它用的是哪套参数」。
+///
+/// 为什么不用 `toml::to_string(&config)` 直出：TOML 没有 null，
+/// `Option::None` 会让序列化直接报错。而 `Config` 里有 8 个 Option 字段
+/// （`db_path`、`embedding_dim`、各 `gpu_layers` 等），绝大多数时候是 None。
+/// 所以先转 JSON，剔掉 null，再转 TOML——被剔的字段在反序列化时会回落到
+/// `Default`，语义上等价于「没设」。
+fn dump_config(run: &ArtifactDir, config: &Config) -> anyhow::Result<()> {
+    let mut value = serde_json::to_value(config)?;
+    strip_nulls(&mut value);
+    let toml_value: toml::Value = toml::Value::try_from(value)
+        .map_err(|e| anyhow::anyhow!("配置转 TOML 失败: {e}"))?;
+
+    let body = toml::to_string_pretty(&toml_value)
+        .map_err(|e| anyhow::anyhow!("配置序列化失败: {e}"))?;
+    let header = format!(
+        "# 当次运行实际生效的配置\n\
+         #\n\
+         # 自动生成，不要手改。值 = config/base.toml + profile 覆盖\n\
+         # + 场景 overrides + 运行时注入的 db_path/log_dir。\n\
+         # 值为 null 的 Option 字段已剔除——反序列化时会回落到默认值。\n\
+         # 想复现这次运行：用本文件作为 `--config` 即可。\n\
+         \n"
+    );
+    std::fs::write(run.config_path(), header + &body)?;
+    Ok(())
+}
+
+/// 递归剔除 JSON 对象里的 null 值
+fn strip_nulls(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            map.retain(|_, val| !val.is_null());
+            for val in map.values_mut() {
+                strip_nulls(val);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for val in arr.iter_mut() {
+                strip_nulls(val);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 在临时目录里建一个空库路径（用于单元测试，不污染 runs/）

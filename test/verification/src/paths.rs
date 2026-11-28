@@ -227,6 +227,14 @@ impl ArtifactDir {
     pub fn scenario_path(&self) -> PathBuf {
         self.dir.join("scenario.json")
     }
+    /// 当次运行实际生效的完整配置快照
+    ///
+    /// 为什么不放 `meta.json`：`meta.json` 只有 `profile` 名字（如 "onnx"），
+    /// 而实际生效的配置是 base.toml + profile 覆盖 + 场景 overrides + 运行时
+    /// 注入的 db_path/log_dir 叠加的结果。只看 profile 名字无法复现一次运行。
+    pub fn config_path(&self) -> PathBuf {
+        self.dir.join("config.toml")
+    }
 }
 
 /// 新建一次运行的产物目录：`artifacts/<时间戳>-<场景>[-<标签>]/`
