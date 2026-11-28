@@ -13,7 +13,7 @@ use dayu_domain::traits::*;
 use dayu_domain::types::*;
 use dayu_observability::{
     METRIC_BLOCKED_PIPE_COUNT, METRIC_FLOW_LOSS_BY_PIPE_WEIGHT, METRIC_FLOW_SUPPLEMENT_BY_PIPE_WEIGHT,
-    METRIC_FLOW_TRIGGER_RATE, METRIC_LIT_BALL_COUNT, MetricsRecorder,
+    METRIC_FLOW_DEPTH_REACHED, METRIC_FLOW_TRIGGER_RATE, METRIC_LIT_BALL_COUNT, MetricsRecorder,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn base_scores(v: &[(BallId, f64)]) -> HashMap<BallId, f64> {
 ///
 /// 逐球取 max 而不是相加：两条通道是「证据」，不是「加分项」。
 /// 相加会让两个中等证据胜过一个强证据，实测会把 A 类从 87.5% 拉到 75%
-/// （`docs/19` §四发现 3）。
+/// （`docs/37` §四发现 3）。
 fn merge_max(a: HashMap<BallId, f64>, b: HashMap<BallId, f64>) -> Vec<(BallId, f64)> {
     let mut out: HashMap<BallId, f64> = a;
     for (id, s) in b {
@@ -119,13 +119,13 @@ pub struct FlowEngine {
     loss_model: Arc<dyn LossModel>,
     metrics: Option<Arc<dyn MetricsRecorder>>,
     clock: Arc<dyn dayu_domain::traits::Clock>,
-    /// 多向量后端（`docs/16` §5.2）：`None` 时退化纯余弦
+    /// 多向量后端（`docs/35` §5.2）：`None` 时退化纯余弦
     multivec: Option<Arc<dyn MultiVectorBackend>>,
-    /// 词面索引（`docs/16` §3.5）：`None` 时不走 BM25
+    /// 词面索引（`docs/35` §3.5）：`None` 时不走 BM25
     ///
     /// `RwLock` 而不是 `Mutex`：检索是读多写少（每次 recall 读一次、
     /// 每次建球写一次），读锁可并发。
-    lexical: Option<Arc<std::sync::RwLock<crate::lexical::Bm25Index>>>,
+    lexical: Option<Arc<std::sync::RwLock<dayu_lexical::LexicalStore>>>,
 }
 
 /// 一次流动的完整结果
@@ -178,7 +178,7 @@ impl FlowEngine {
         }
     }
 
-    /// 注入多向量后端（`docs/16` §5.2）
+    /// 注入多向量后端（`docs/35` §5.2）
     ///
     /// 只有注入且 `config.multivec.enabled` 时，`flow_with_query`
     /// 才会走 MaxSim 重排。不注入则完全退化纯余弦，行为与之前一致。
@@ -196,8 +196,8 @@ impl FlowEngine {
         self.multivec = Some(backend);
     }
 
-    /// 运行时注入词面索引（`docs/16` §3.5）
-    pub fn set_lexical(&mut self, index: Arc<std::sync::RwLock<crate::lexical::Bm25Index>>) {
+    /// 运行时注入词面索引（`docs/35` §3.5）
+    pub fn set_lexical(&mut self, index: Arc<std::sync::RwLock<dayu_lexical::LexicalStore>>) {
         self.lexical = Some(index);
     }
 
@@ -215,7 +215,7 @@ impl FlowEngine {
             .await
     }
 
-    /// 执行一次流动，附带查询原文（`docs/16` §5.2）
+    /// 执行一次流动，附带查询原文（`docs/35` §5.2）
     ///
     /// 与 [`flow`](Self::flow) 的唯一区别：起始球选择时可用 `query_text`
     /// 走 MaxSim 重排。`flow` 保持原签名，因为 51 处调用点里绝大多数
@@ -483,7 +483,7 @@ impl FlowEngine {
     ///
     /// 相对阈值是必需的：球数上万时，总会有几个球余弦超过 0.3，
     /// 只靠绝对阈值会让起始球数量随图规模增长，最终淹没整图。
-    /// 起始球选择的只读探针（`docs/19` 评测用）
+    /// 起始球选择的只读探针（`docs/37` 评测用）
     ///
     /// 返回重排后的完整候选序列（已去重、已截断到 `start_top_n`）。
     /// 与 `flow` 的区别：不做扩散和结算，直接暴露「重排把谁排到了前面」。
@@ -549,7 +549,7 @@ impl FlowEngine {
         // 串行叠加会互相伤害：BM25 先把某个错误球拉到 1.0，
         // MaxSim 再在 1.0 的基础上做 `cos + β·max(0, ...)` 已无空间，
         // 正确球反而追不上。并行取 max 让两条通道各自独立发言，
-        // 谁给出更强的证据就用谁的（`docs/19` §四发现 3）。
+        // 谁给出更强的证据就用谁的（`docs/37` §四发现 3）。
         let base = filtered;
         let by_mv = self
             .rerank_by_maxsim(storage, query_text, base.clone())
@@ -587,7 +587,7 @@ impl FlowEngine {
     /// 起始球同义去重
     ///
     /// `threshold <= 0` 时不去重。否则按余弦降序贪心：候选与任一已选球的
-    /// MaxSim 重排（`docs/16` §5.2）
+    /// MaxSim 重排（`docs/35` §5.2）
     ///
     /// 把余弦候选的分数从 `cos` 换成 `combined(cos, maxsim_norm, beta)`。
     /// 没有多向量后端、未开启、编码失败、或候选为空时原样返回——
@@ -660,7 +660,7 @@ impl FlowEngine {
         Ok(out)
     }
 
-    /// 词面重排（`docs/16` §3.5）
+    /// 词面重排（`docs/35` §3.5）
     ///
     /// 与 MaxSim 同构：`combined = cos + beta * max(0, bm25_norm - cos)`。
     /// 未开启、无索引、查询为空、索引为空时原样返回。
@@ -693,11 +693,13 @@ impl FlowEngine {
                     return candidates;
                 }
             };
-            guard.search(
-                text,
-                cfg.top_k,
-                crate::lexical::Bm25Params { k1: cfg.k1, b: cfg.b },
-            )
+            match guard.search(text, cfg.top_k) {
+                Ok(h) => h,
+                Err(e) => {
+                    tracing::warn!(error = %e, "词面检索失败，跳过 BM25");
+                    return candidates;
+                }
+            }
         };
         if hits.is_empty() {
             return candidates;
@@ -706,11 +708,11 @@ impl FlowEngine {
 
         let bm25: HashMap<BallId, f64> = hits.into_iter().collect();
 
-        // 池内相对归一化（`docs/16` §3.5，`docs/19` §四发现 2）
+        // 池内相对归一化（`docs/35` §3.5，`docs/37` §四发现 2）
         //
         // 绝对 BM25 分与余弦不可比：单个强匹配词的归一化分只有 0.3–0.4，
         // 而余弦常在 0.7–0.9。但直接把池内最强命中映射到 1.0 也不行——
-        // 那会压过任何余弦（实测 A 类从 87.5% 掉到 75%，见 `docs/19` §四）。
+        // 那会压过任何余弦（实测 A 类从 87.5% 掉到 75%，见 `docs/37` §四）。
         //
         // 所以映射到 `[FLOOR, CEIL]`，`CEIL` 取 0.70：略高于余弦的
         // p90（实测 0.66），使「强词面命中」能追平优秀余弦但不会
@@ -1006,6 +1008,11 @@ impl FlowEngine {
             m.record_counter(METRIC_FLOW_TRIGGER_RATE, 1, &[("status", "success")]);
             m.record_gauge(METRIC_LIT_BALL_COUNT, lit_balls.len() as f64, &[]);
             m.record_gauge(METRIC_BLOCKED_PIPE_COUNT, blocked_pipes.len() as f64, &[]);
+            m.record_gauge(
+                METRIC_FLOW_DEPTH_REACHED,
+                lit_balls.iter().map(|l| l.depth).max().unwrap_or(0) as f64,
+                &[],
+            );
         }
 
         (lit_balls, blocked_pipes)

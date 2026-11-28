@@ -1524,7 +1524,7 @@ mod tests {
     ///
     /// delta = base_reinforcement × relevance × (1 + supplement × supplement_reinforce_ratio)
     /// relevance = sqrt(cos(S,B) × cos(query,B)) × hop_discount
-    /// —— 不含 water：相关性只由记忆内容决定（docs/07 第二层）。
+    /// —— 不含 water：相关性只由记忆内容决定（docs/26 第二层）。
     #[tokio::test]
     async fn settle_increment_matches_hand_calculated_value() {
         let store = temp_store();
@@ -1567,7 +1567,7 @@ mod tests {
         );
     }
 
-    /// 第二层理念断言：相关性只由记忆内容决定，**与水量无关**（docs/07）。
+    /// 第二层理念断言：相关性只由记忆内容决定，**与水量无关**（docs/26）。
     ///
     /// 反例：relevance 曾乘 `lit.water`，导致强线索（W₀×3）下语义仅 0.25
     /// 相关的球也被判为“强化球”，`strengthen_threshold_X` 退化成魔数。
@@ -1772,7 +1772,7 @@ mod tests {
 
     /// 第二层理念断言：同等相关性下不区分激活强弱——注入顺序不受水量影响。
     ///
-    /// 水量差异反映的是路径通畅度，不是回答价值（docs/07 第二层）。
+    /// 水量差异反映的是路径通畅度，不是回答价值（docs/26 第二层）。
     #[tokio::test]
     async fn injection_order_ignores_water_strength() {
         let store = temp_store();
@@ -2133,7 +2133,7 @@ mod tests {
     proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(500))]
 
-        /// 不变量（docs/07 第一层）：S 只增不减、永不超过 S_max、永不倒退
+        /// 不变量（docs/26 第一层）：S 只增不减、永不超过 S_max、永不倒退
         #[test]
         fn stability_growth_is_monotone_and_capped(
             s0 in 0.0f64..30.0,
