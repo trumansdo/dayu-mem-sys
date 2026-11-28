@@ -1,0 +1,13 @@
+[meta]
+name = "eval-run"
+kind = "eval"
+desc = "数据集评测：hitRate / domainHitRate / mrr"
+script = "eval/run_eval.rs"
+
+[run]
+profile = "onnx"
+args = ["--dataset", "main", "--limit", "2000"]
+
+[assert]
+exit_code = 0
+require_checks = true

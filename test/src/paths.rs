@@ -59,6 +59,29 @@ pub fn longterm_dir() -> PathBuf {
 pub fn snapshot_dir() -> PathBuf {
     data_dir().join("snapshots")
 }
+
+/// 场景声明与场景专用配置：`test/scenarios/`
+///
+/// 场景 json 是**输入**（由 `tools gen-dataset` 或人工写的 `pi-*.json`），
+/// 配置是场景专用 toml。两者放一起，因为一个场景和它的配置总是成对修改。
+pub fn scenario_dir() -> PathBuf {
+    test_dir().join("scenarios")
+}
+
+/// `dayu-cli` 可执行文件路径
+///
+/// 场景矩阵需要「每档一个全新进程」，所以必须走子进程。找不到二进制时
+/// 给出明确提示，而不是让 `Command::new` 抛一个没有上下文的 ENOENT。
+pub fn cli_binary() -> anyhow::Result<PathBuf> {
+    let exe = if cfg!(windows) { "dayu-cli.exe" } else { "dayu-cli" };
+    let path = repo_root().join("target/debug").join(exe);
+    anyhow::ensure!(
+        path.exists(),
+        "找不到 {}——先跑 ./build.sh build",
+        path.display()
+    );
+    Ok(path)
+}
 pub fn log_dir() -> PathBuf {
     data_dir().join("logs")
 }

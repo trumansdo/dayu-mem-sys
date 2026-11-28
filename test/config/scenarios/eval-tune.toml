@@ -1,0 +1,12 @@
+[meta]
+name = "eval-tune"
+kind = "eval"
+desc = "在真实数据集上扫召回参数，看命中率曲线"
+script = "eval/tune_eval.rs"
+
+[run]
+profile = "onnx"
+args = ["--dataset", "main", "--param", "total_water_budget", "--from", "2", "--to", "10", "--steps", "5"]
+
+[assert]
+exit_code = 0

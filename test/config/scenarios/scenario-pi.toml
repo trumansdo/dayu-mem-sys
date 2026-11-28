@@ -2,7 +2,7 @@
 name = "scenario-pi"
 kind = "scenario"
 desc = "场景矩阵：多档时间跨度 × 多配置，汇总命中率曲线"
-script = "scenario/scenario-matrix.cjs"
+script = "scenario/matrix.rs"
 
 [run]
 profile = "onnx"
@@ -10,3 +10,4 @@ args = ["--scenarios", "pi-1w,pi-1m,pi-1y", "--run"]
 
 [assert]
 exit_code = 0
+require_checks = true

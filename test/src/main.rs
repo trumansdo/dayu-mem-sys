@@ -131,6 +131,12 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         "bench-tune" => block_on(dayu_test::bench::tune::run(args))?,
         "bench-scale-density" => block_on(dayu_test::bench::scale_density::run(args))?,
         "bench-matrix" => block_on(dayu_test::bench::matrix::run(args))?,
+        // 与 bench-matrix 同一实现：两者都是「模型 × 配置」矩阵，
+        // 区别只在输出侧重（准确率 vs 余弦分布），而 matrix 两者都输出。
+        "bench-relevance-matrix" => block_on(dayu_test::bench::matrix::run(args))?,
+        "eval-run" => block_on(dayu_test::eval::run_eval::run(args))?,
+        "eval-tune" => block_on(dayu_test::eval::tune_eval::run(args))?,
+        "scenario-matrix" => block_on(dayu_test::scenario::matrix::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"
