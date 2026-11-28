@@ -1,6 +1,6 @@
 # 仓库级 cargo 配置
 #
-# ## 为什么这里要写 [build] rustflags
+# ## 一、为什么这里要写 [build] rustflags
 #
 # `zstd-sys` 的 C 代码引用 UCRT 静态库符号（`_wassert` / `qsort_s`），它们
 # 只以静态库（`libucrt.lib`）形式存在，没有对应的 import library。Rust 在
@@ -12,7 +12,7 @@
 #
 # MSVC 自带的 `link.exe` 能正确处理静态 UCRT。
 #
-# ## 为什么不能只写 [target.*] linker
+# ## 二、为什么不能只写 [target.*] linker
 #
 # 全局 `D:\dev_program\rust\.cargo\config.toml` 里有：
 #
@@ -26,14 +26,32 @@
 # 所以仓库里只写 `[target.x86_64-pc-windows-msvc] linker = "link.exe"` 会被
 # 全局的 rustflags 压住，无效。
 #
-# ## 覆盖方式
-#
 # Cargo 的配置按 **key** 合并：不同 key 从不同层级取（所以 `[build] jobs = 8`
 # 仍然来自全局），但**同一个 key 是整体替换**。因此在仓库里重写
-# `[build] rustflags` 会完全取代全局那个数组——需要自己把 `target-cpu=native`
-# 补回来。
+# `[build] rustflags` 会完全取代全局那个数组。
 #
-# 代价：切换 linker 会让 cargo fingerprint 失效，触发一次全量重编。一次性成本。
+# ## 三、为什么用 x86-64-v3 而不是 native
+#
+# `native` 让 rustc 探测**编译机**的 CPU 特性。这有两个问题：
+#
+# 1. **产物不可移植**。在支持 AVX-512 的机器上编出来的二进制，拿到只支持
+#    AVX2 的机器上会直接 SIGILL（非法指令），而不是降级运行。
+# 2. **编译机换了就全量重编**。`native` 展开成具体特性列表后参与
+#    fingerprint，换机器 / 换 rustc 版本都会触发全量重建。
+#
+# `x86-64-v3` 是 AMD/RedHat/SUSE 定义的**微架构级别**，要求固定的一组特性：
+# AVX、AVX2、BMI1、BMI2、F16C、FMA、LZCNT、MOVBE、OSXSAVE。
+# 2015 年后的 Intel（Haswell+）和 2017 年后的 AMD（Zen+）全部支持。
+#
+# 本机 i7-12700H（Alder Lake）满足 v3；AVX-512 在 12 代消费级上已被熔断，
+# 所以 v4 不能用。
+#
+# 若要在不支持 AVX2 的老机器上跑，改成 `x86-64-v2`（要求 SSE4.2/POPCNT），
+# 或干脆删掉这一行用默认的 `x86-64` 基线。
+#
+# ## 四、代价
+#
+# 切换 target-cpu 会让 cargo fingerprint 失效，触发一次全量重编。一次性成本。
 
 [alias]
 # `cargo xt <子命令>` → 测试系统入口
@@ -41,6 +59,6 @@ xt = "run -q -p dayu-test --"
 
 [build]
 rustflags = [
-    "-C", "target-cpu=native",
+    "-C", "target-cpu=x86-64-v3",
     "-C", "linker=link.exe",
 ]
