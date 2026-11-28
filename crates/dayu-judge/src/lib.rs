@@ -10,8 +10,13 @@ mod engine;
 mod ort;
 mod rule;
 
+#[cfg(feature = "decision-model")]
+pub mod decision_model;
+
 pub use engine::{JudgeEngine, VerdictPostProcessor};
 pub use ort::DEFAULT_JUDGE_PROMPT_TEMPLATE;
 #[cfg(feature = "onnx")]
 pub use ort::OrtJudgeBackend;
 pub use rule::RuleJudgeBackend;
+#[cfg(feature = "decision-model")]
+pub use decision_model::DecisionModelBackend;

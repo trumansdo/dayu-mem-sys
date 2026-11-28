@@ -18,7 +18,7 @@ use dayu_domain::types::{BackendKind, JudgeCapabilities, JudgeInput, Verdict};
 ///
 /// 只输出 `belong_confidence`（与最像的已有球的余弦）和 `belongs_to`。
 /// 三档判定（归属 / 灰区新建 / 确认新建）由 `JudgeEngine` 按
-/// `belong_confidence` 决定，见 `docs/14` 12.15。
+/// `belong_confidence` 决定，见 `docs/33` 12.15。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RuleJudgeBackend;
 
@@ -79,6 +79,7 @@ mod tests {
             candidate_embedding: vec![0.5; 8],
             recent_window: Vec::new(),
             candidate_archetypes: cands,
+            candidate_summaries: Vec::new(),
         }
     }
 

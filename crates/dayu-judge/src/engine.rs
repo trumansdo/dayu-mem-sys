@@ -1,6 +1,6 @@
 //! 判别器引擎：业务逻辑层
 //!
-//! 处理管线（全部只看 `belong_confidence`，见 `docs/14` 12.15）：
+//! 处理管线（全部只看 `belong_confidence`，见 `docs/33` 12.15）：
 //! 1. 起念闸门 → `should_judge=false` 直接丢弃
 //! 2. 归属检查 → `belong_confidence ≥ belong_confidence_threshold` 挂已有球
 //! 3. 灰区判断 → `belong_confidence ∈ [gray_zone_lower, threshold)` 建 Tentative
@@ -171,6 +171,7 @@ mod tests {
             candidate_embedding: vec![0.1, 0.2],
             recent_window: vec![],
             candidate_archetypes: vec![],
+            candidate_summaries: vec![],
         }
     }
 

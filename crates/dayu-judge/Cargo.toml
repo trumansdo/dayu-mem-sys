@@ -6,9 +6,18 @@ license.workspace = true
 
 [features]
 onnx = ["ort", "tokenizers", "ndarray", "serde_json"]
+# Jev-Style 决策模型后端。
+#
+# 依赖 `dayu-embedding` 的 `gguf` feature——`llama.cpp` 的
+# `LlamaBackend::init()` 是**进程级一次性**的，两个 crate 各自初始化
+# 会让第二个返回 `BackendAlreadyInitialized`。把模型加载机制放在
+# `dayu-embedding`（它已经拥有全局 backend），本 crate 只做
+# 「渲染 + 映射」策略层。
+decision-model = ["dep:dayu-embedding", "dayu-embedding/gguf", "dep:tokio", "tokio/rt-multi-thread"]
 
 [dependencies]
 dayu-domain = { path = "../dayu-domain" }
+dayu-embedding = { path = "../dayu-embedding", optional = true }
 async-trait.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
@@ -16,6 +25,7 @@ ort = { workspace = true, optional = true }
 tokenizers = { workspace = true, optional = true }
 ndarray = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "time"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
