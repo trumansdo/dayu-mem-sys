@@ -11,14 +11,14 @@ use dayu_domain::types::*;
 // 测试目录
 // ============================================================
 
-/// 测试产物根目录：`<workspace>/test/out`
+/// 测试产物根目录：`<workspace>/test/runs/_testkit`
 ///
-/// 落在 `out/` 而不是 `test/` 根：`test/out/` 是「一次性产物，整目录可删」的
-/// 唯一位置（见 `test/README.md`），已在 .gitignore 里。测试跑出来的 db / 日志
-/// 散落在 `test/` 根会破坏这个约定。
+/// 与 `test/runs/<时间戳>-<场景名>/` 同层，但用 `_testkit` 前缀区分——
+/// 它是单元测试的散装产物，不是一次有场景声明的运行。
+/// `test/runs/` 已在 .gitignore 里，整个目录可删。
 pub fn test_root() -> std::path::PathBuf {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/out");
-    std::fs::create_dir_all(&root).expect("创建 test/out 目录失败");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/runs/_testkit");
+    std::fs::create_dir_all(&root).expect("创建 test/runs/_testkit 目录失败");
     root
 }
 
@@ -364,6 +364,7 @@ pub fn sample_judge_input(text: &str, embedding: Vec<f32>) -> JudgeInput {
         candidate_embedding: embedding,
         recent_window: vec!["上一句话".to_string()],
         candidate_archetypes: vec![(BallId(1), 0.5)],
+        candidate_summaries: vec![(BallId(1), "上一句话".to_string())],
     }
 }
 

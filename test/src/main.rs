@@ -1,0 +1,123 @@
+//! dayu 测试入口
+//!
+//! ```text
+//! cargo run -p dayu-test -- list
+//! cargo run -p dayu-test -- info smoke-probe
+//! cargo run -p dayu-test -- smoke probe
+//! cargo run -p dayu-test -- bench scale --balls 100
+//! cargo run -p dayu-test -- eval locomo
+//! cargo run -p dayu-test -- scenario pi --input data/scenarios/pi-1m-s.json
+//! ```
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+use dayu_test::config::{Kind, ScenarioDecl};
+
+#[derive(Parser)]
+#[command(name = "dayu-test", about = "dayu 测试与基准", version)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 列出全部场景声明
+    List,
+    /// 查看一个场景的声明
+    Info {
+        /// 场景名（如 smoke-probe）
+        name: String,
+    },
+    /// 运行冒烟场景（有断言）
+    Smoke {
+        /// 场景名（去掉 `smoke-` 前缀，如 probe / merge / longterm）
+        name: String,
+        /// 透传给场景的参数
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// 运行基准场景（只产数字）
+    Bench {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// 运行公开基准
+    Eval {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// 运行场景长跑
+    Scenario {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::List => cmd_list(),
+        Cmd::Info { name } => cmd_info(&name),
+        Cmd::Smoke { name, args } => run_kind(Kind::Smoke, &format!("smoke-{name}"), &args),
+        Cmd::Bench { name, args } => run_kind(Kind::Bench, &format!("bench-{name}"), &args),
+        Cmd::Eval { name, args } => run_kind(Kind::Eval, &format!("eval-{name}"), &args),
+        Cmd::Scenario { name, args } => run_kind(Kind::Scenario, &format!("scenario-{name}"), &args),
+    }
+}
+
+fn cmd_list() -> Result<()> {
+    let all = ScenarioDecl::load_all()?;
+    if all.is_empty() {
+        println!("（无场景声明）");
+        return Ok(());
+    }
+    println!("{:<28} {:<10} {}", "NAME", "KIND", "DESC");
+    println!("{}", "-".repeat(90));
+    for (_, d) in &all {
+        println!("{:<28} {:<10} {}", d.meta.name, d.meta.kind.as_str(), d.meta.desc);
+    }
+    println!("\n共 {} 个场景", all.len());
+    Ok(())
+}
+
+fn cmd_info(name: &str) -> Result<()> {
+    let d = ScenarioDecl::find(name)?;
+    println!("场景：{}", d.meta.name);
+    println!("类型：{}", d.meta.kind.as_str());
+    println!("说明：{}", d.meta.desc);
+    if let Some(p) = &d.run.profile {
+        println!("配置：{}", p);
+    }
+    if !d.run.args.is_empty() {
+        println!("参数：{}", d.run.args.join(" "));
+    }
+    println!(
+        "断言：exit_code={} require_checks={}",
+        d.assert.exit_code, d.assert.require_checks
+    );
+    Ok(())
+}
+
+/// 校验声明与命令一致，然后分发到具体实现
+fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
+    let decl = ScenarioDecl::find(name)?;
+    anyhow::ensure!(
+        decl.meta.kind == expected,
+        "场景 `{name}` 的类型是 {}，不是 {}",
+        decl.meta.kind.as_str(),
+        expected.as_str()
+    );
+
+    // 场景实现按名字分发。尚未迁移的场景在这里报错，而不是静默失败。
+    let _ = args;
+    anyhow::bail!(
+        "场景 `{}` 尚未迁移到 Rust 实现。\n\
+         参考 test/REFACTOR-2026-11-28.md 的迁移计划。",
+        decl.meta.name
+    );
+}

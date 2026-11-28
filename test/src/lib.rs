@@ -1,0 +1,11 @@
+//! dayu 测试与基准
+//!
+//! 四类资产严格分离（见 `test/README.md`）：
+//!   - `src/`      可执行逻辑
+//!   - `data/`     数据资产（跨运行存活）
+//!   - `config/`   配置与场景声明
+//!   - `runs/`     运行产物（整目录可删）
+
+pub mod config;
+pub mod harness;
+pub mod paths;

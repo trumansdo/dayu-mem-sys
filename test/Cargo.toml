@@ -1,0 +1,31 @@
+[package]
+name = "dayu-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "dayu 测试与基准：冒烟、基准、评测、场景长跑"
+
+[dependencies]
+dayu-core = { path = "../crates/dayu-core" }
+dayu-domain = { path = "../crates/dayu-domain" }
+dayu-config = { path = "../crates/dayu-config" }
+dayu-embedding = { path = "../crates/dayu-embedding" }
+dayu-storage = { path = "../crates/dayu-storage" }
+dayu-observability = { path = "../crates/dayu-observability" }
+dayu-testkit = { path = "../crates/dayu-testkit" }
+
+anyhow = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.8"
+chrono = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "fs"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[features]
+# 与 dayu-cli 一致：默认 onnx，HTTP 后端用 --no-default-features --features http
+default = ["onnx"]
+onnx = ["dayu-core/onnx", "dayu-embedding/onnx"]
+http = ["dayu-core/http", "dayu-embedding/http"]
