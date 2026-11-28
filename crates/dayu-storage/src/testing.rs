@@ -109,6 +109,15 @@ impl StorageBackend for TestStore {
             .await
     }
 
+    async fn load_cold_contents_batch(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<(BallId, Vec<Content>)>, StorageError> {
+        self.opened()
+            .load_cold_contents_batch(ids)
+            .await
+    }
+
     async fn get_multivector(&self, ball_id: BallId) -> Result<Option<MultiVector>, StorageError> {
         self.opened().get_multivector(ball_id).await
     }

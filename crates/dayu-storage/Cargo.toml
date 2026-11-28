@@ -26,4 +26,4 @@ rmw-utf8 = "0.0.6"
 tempfile = "3"
 dayu-testkit = { path = "../dayu-testkit" }
 proptest = "1.12.0"
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

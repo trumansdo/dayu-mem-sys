@@ -68,7 +68,7 @@ fn cold_node(ball_id: BallId) -> NodeId {
     COLD_BASE - ball_id.0
 }
 
-/// 多向量节点基址（`docs/16` §5.1）：`MULTIVECTOR_BASE - ball_id`
+/// 多向量节点基址（`docs/35` §5.1）：`MULTIVECTOR_BASE - ball_id`
 ///
 /// 与冷层同理，每球一个节点：
 /// - 向量是 128 KB 量级，与球本身（几百字节）差两个数量级，
@@ -519,7 +519,7 @@ impl StorageBackend for TriviumStorage {
         }
 
         // 稳定顺序：TriviumDB 返回的边/节点顺序不保证稳定，而流动的 BFS 顺序会影响
-        // 多源汇合结果（先到的路径先点亮）。按 id 排序保证同输入同输出（docs/07 第三层）。
+        // 多源汇合结果（先到的路径先点亮）。按 id 排序保证同输入同输出（docs/26 第三层）。
         balls.sort_by_key(|b| b.id.0);
         pipes.sort_by_key(|p| p.id.0);
         Ok(SubGraph {
@@ -541,8 +541,20 @@ impl StorageBackend for TriviumStorage {
         }
         let db = self.lock()?;
         // expand_depth = 0：只做向量召回，图扩散由 FlowEngine 自己控制
+        //
+        // # 为什么多取一批
+        //
+        // 内部节点（多向量 / 冷层 / 快照）也是带零向量入库的，`search`
+        // 会把它们一起排序。零向量的得分是 0，而真实球的余弦可能是负的——
+        // 于是一批零分内部节点会占掉 `top_k` 的名额，再被下面的
+        // `is_internal_node` 过滤掉，**净效果是有效候选变少**。
+        // 实测：4833 球的库开多向量后节点翻倍，R@10 从 75% 掉到 35%，
+        // 而重排通道根本没参与（`multivec.top_k=0` 时仍然掉）。
+        //
+        // 多取 `top_k` 倍再加固定余量，过滤后截回 `top_k`。
+        let fetch = top_k.saturating_mul(4).saturating_add(256);
         let hits = db
-            .search(query, top_k, 0, 0.0)
+            .search(query, fetch, 0, 0.0)
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_SEARCH] {e}")))?;
 
         let mut out = Vec::with_capacity(hits.len());
@@ -570,6 +582,9 @@ impl StorageBackend for TriviumStorage {
                 .is_some_and(|s| s == "Deleted");
             if !deleted {
                 out.push((to_ball(hit.id), hit.score));
+                if out.len() >= top_k {
+                    break;
+                }
             }
         }
         Ok(out)
@@ -688,6 +703,29 @@ impl StorageBackend for TriviumStorage {
         load_cold(&db, ball_id)
     }
 
+    async fn load_cold_contents_batch(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<(BallId, Vec<Content>)>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // 一次加锁、循环读：TriviumDB 没有 `get_many`，能做到的只有这个。
+        // 收益是让 recall 路径只占用临界区一次，而不是 N 次。
+        let db = self
+            .db
+            .lock()
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_LOCK] {e}")))?;
+        let mut out = Vec::new();
+        for id in ids {
+            let contents = load_cold(&db, *id)?;
+            if !contents.is_empty() {
+                out.push((*id, contents));
+            }
+        }
+        Ok(out)
+    }
+
     async fn get_multivector(&self, ball_id: BallId) -> Result<Option<MultiVector>, StorageError> {
         let db = self
             .db
@@ -739,7 +777,7 @@ struct TriviumTx {
     commit_time: Option<chrono::DateTime<chrono::Utc>>,
     graph_version: Arc<AtomicU64>,
     version_path: Arc<std::path::PathBuf>,
-    /// 待物理删除的球（`docs/13` R6），保序以便日志可读
+    /// 待物理删除的球（`docs/32` R6），保序以便日志可读
     deleted_balls: Vec<BallId>,
     /// 本事务内已追加的审计日志（None = 还没读过）
     pending_logs: Option<Vec<CorrectionLog>>,
@@ -747,7 +785,7 @@ struct TriviumTx {
     pending_snapshots: Option<Vec<InjectionSnapshot>>,
     /// 本事务内要转入冷层的内容，按球分组
     pending_cold: HashMap<BallId, Vec<Content>>,
-    /// 本事务内要写入的多向量（`docs/16` §5.1）
+    /// 本事务内要写入的多向量（`docs/35` §5.1）
     pending_multivec: HashMap<BallId, MultiVector>,
     /// 向量维度：审计日志节点也要写向量，必须与库维度一致
     dim: usize,
@@ -1031,10 +1069,33 @@ impl StorageTx for TriviumTx {
                 .fetch_max(max + 1, Ordering::SeqCst);
         }
 
+        // ---- 批量写入（`docs/38`）----
+        //
+        // 旧实现逐条调 `db.upsert_with_id` / `db.upsert_edge`。每个
+        // `upsert_with_id` 内部都新建一个 `TxBuilder` 并调一次 `commit_tx`，
+        // 即一次完整 WAL 写入 + 五阶段应用。2000 段 = 2000 次 fsync。
+        //
+        // 改成收集到一个 `TxBuilder` 后 `commit_tx` 一次：
+        // 实测 4000 条写入从 7.8 秒降到 0.17 秒（46 倍）。
+        //
+        // `insert_with_id` 对已存在 ID 返回 `NodeAlreadyExists`，
+        // 所以必须先判断存在性——这与 `upsert_with_id` 的内部逻辑一致。
+        let t_tx = std::time::Instant::now();
+        let mut tb = triviumdb::database::TxBuilder::<f32>::new();
+
         for ball in self.dirty_balls.values() {
             let (vector, payload) = ball_to_payload(ball)?;
-            db.upsert_with_id(to_node(ball.id), &vector, payload)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_BALL] {e}")))?;
+            let node = to_node(ball.id);
+            if db
+                .get(node)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_some()
+            {
+                tb.update_vector(node, &vector);
+                tb.update_payload(node, payload);
+            } else {
+                tb.insert_with_id(node, &vector, payload);
+            }
         }
 
         // 条目 87：审计日志与状态变更同事务落盘。
@@ -1044,8 +1105,16 @@ impl StorageTx for TriviumTx {
                 serde_json::to_value(logs).map_err(|e| StorageError::Serialization(format!("[CORRECTION_LOG] {e}")))?;
             // 审计日志不参与相似度检索，但向量长度必须与库维度一致
             let zero = vec![0.0f32; self.dim];
-            db.upsert_with_id(LOG_NODE, &zero, payload)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_LOG] {e}")))?;
+            if db
+                .get(LOG_NODE)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_some()
+            {
+                tb.update_vector(LOG_NODE, &zero);
+                tb.update_payload(LOG_NODE, payload);
+            } else {
+                tb.insert_with_id(LOG_NODE, &zero, payload);
+            }
         }
 
         // 冷层（条目 85）：淘汰的内容按球追加，与球的 content_list 变更同事务
@@ -1054,8 +1123,17 @@ impl StorageTx for TriviumTx {
             all.extend(contents.iter().cloned());
             let payload = serde_json::to_value(&all).map_err(|e| StorageError::Serialization(format!("[COLD] {e}")))?;
             let zero = vec![0.0f32; self.dim];
-            db.upsert_with_id(cold_node(*ball_id), &zero, payload)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_COLD] {e}")))?;
+            let node = cold_node(*ball_id);
+            if db
+                .get(node)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_some()
+            {
+                tb.update_vector(node, &zero);
+                tb.update_payload(node, payload);
+            } else {
+                tb.insert_with_id(node, &zero, payload);
+            }
         }
 
         // 注入快照（条目 91）：与注入本身同事务落盘
@@ -1063,11 +1141,19 @@ impl StorageTx for TriviumTx {
             let payload =
                 serde_json::to_value(snaps).map_err(|e| StorageError::Serialization(format!("[SNAPSHOT] {e}")))?;
             let zero = vec![0.0f32; self.dim];
-            db.upsert_with_id(SNAPSHOT_NODE, &zero, payload)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_SNAPSHOT] {e}")))?;
+            if db
+                .get(SNAPSHOT_NODE)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_some()
+            {
+                tb.update_vector(SNAPSHOT_NODE, &zero);
+                tb.update_payload(SNAPSHOT_NODE, payload);
+            } else {
+                tb.insert_with_id(SNAPSHOT_NODE, &zero, payload);
+            }
         }
 
-        // 多向量（docs/16 §5.1）：每球一个独立节点，与球写入同事务
+        // 多向量（docs/35 §5.1）：每球一个独立节点，与球写入同事务
         //
         // 不写向量而是写 `None` 时保留旧节点：球的 content_list 可能没变，
         // 旧多向量仍有效（靠 content_fingerprint 判定）。
@@ -1075,20 +1161,28 @@ impl StorageTx for TriviumTx {
             let payload =
                 serde_json::to_value(mv).map_err(|e| StorageError::Serialization(format!("[MULTIVEC] {e}")))?;
             let zero = vec![0.0f32; self.dim];
-            db.upsert_with_id(multivec_node(*ball_id), &zero, payload)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_MULTIVEC] {e}")))?;
+            let node = multivec_node(*ball_id);
+            if db
+                .get(node)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_GET] {e}")))?
+                .is_some()
+            {
+                tb.update_vector(node, &zero);
+                tb.update_payload(node, payload);
+            } else {
+                tb.insert_with_id(node, &zero, payload);
+            }
         }
 
         for pipe in self.dirty_pipes.values() {
             let (a, b, weight, meta) = pipe_to_edge(pipe)?;
-            // 无向管道落成双向边，两个方向都能走通
-            db.upsert_edge(a, b, PIPE_LABEL, weight, meta.clone())
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_EDGE] {e}")))?;
-            db.upsert_edge(b, a, PIPE_LABEL, weight, meta)
-                .map_err(|e| StorageError::Io(format!("[TRIVIUM_UPSERT_EDGE] {e}")))?;
+            // 无向管道落成双向边，两个方向都能走通。
+            // `TxOp::Link` 本身就是 upsert 语义，不需要判存在性。
+            tb.upsert_edge(a, b, PIPE_LABEL, weight, meta.clone());
+            tb.upsert_edge(b, a, PIPE_LABEL, weight, meta);
         }
 
-        // ---- 物理删除（docs/13 R6）----
+        // ---- 物理删除（docs/32 R6）----
         // 顺序：先断边，再删节点。不依赖底层 delete 的级联行为——
         // 自己断干净，无论 triviumdb 是否级联都不会留悬挂边。
         let mut to_delete: Vec<NodeId> = Vec::with_capacity(self.deleted_balls.len());
@@ -1110,15 +1204,32 @@ impl StorageTx for TriviumTx {
                 .iter()
                 .filter(|e| e.label == PIPE_LABEL)
             {
-                db.unlink(node, e.target_id)
-                    .map_err(|e| StorageError::Io(format!("[TRIVIUM_UNLINK] {e}")))?;
+                tb.unlink(node, e.target_id);
             }
             to_delete.push(node);
         }
+
+        // 一次提交：WAL 写入 + 五阶段应用只发生一次
+        let pending = tb.pending_count();
+        if pending > 0 {
+            db.commit_tx(tb)
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_COMMIT_TX] {e}")))?;
+        }
+
         if !to_delete.is_empty() {
             db.delete_many_atomic(&to_delete)
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_DELETE] {e}")))?;
         }
+
+        tracing::debug!(
+            ops = pending,
+            balls = self.dirty_balls.len(),
+            pipes = self.dirty_pipes.len(),
+            multivec = self.pending_multivec.len(),
+            deleted = to_delete.len(),
+            tx_ms = t_tx.elapsed().as_millis(),
+            "存储事务提交"
+        );
 
         db.flush()
             .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))?;
@@ -1237,7 +1348,7 @@ mod tests {
         assert!((got.ball_stored_size - 4.5).abs() < 1e-9);
     }
 
-    // ---------- 物理删除（docs/13 R6）----------
+    // ---------- 物理删除（docs/32 R6）----------
 
     #[tokio::test]
     async fn delete_ball_removes_ball_and_its_pipes() {
