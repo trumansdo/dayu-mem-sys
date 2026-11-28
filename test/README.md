@@ -96,7 +96,7 @@ cargo xt info eval-locomo        # 看场景声明
 
 **场景名就是命令**。参数在 `config/scenarios/<名字>.toml` 里，可读、可 diff、可复制。
 
-`cargo xt` 是 `.cargo/config.toml` 里的别名（`run -q -p dayu-test --`）。
+`cargo xt` 是 `.cargo/config.toml` 里的别名（`run -q -p dayu-verification --`）。
 但**链接必须走 `./build.sh`**：全局 cargo 配置强制 `rust-lld`，而 `zstd-sys`
 的 C 代码需要 MSVC 的 `link.exe` 才能找到 UCRT 静态库符号。所以实际命令是
 `./build.sh test-run smoke probe`。
@@ -163,7 +163,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 | 4 冒烟 / 基准 | `test/src/smoke/`、`test/src/bench/` | `./build.sh test-run …` | 真实嵌入 + 真实库 | 3 + 13 |
 | 5 评测 / 场景 | `test/src/eval/`、`test/src/scenario/` | 同上 | 公开数据集 / 真实对话历史 | 2 + 1 |
 
-**1-3 在 crate 里，4-5 在 `test/` 里**。`test/` 现在也是 Rust（`dayu-test` crate），
+**1-3 在 crate 里，4-5 在 `test/` 里**。`test/` 现在也是 Rust（`dayu-verification` crate），
 所以全部测试都在同一个编译器下：类型错在编译期暴露，而不是运行时。
 
 早先 4-5 层是 cjs，因为它只能通过 napi 从进程外驱动核心。napi 绑定移除后，

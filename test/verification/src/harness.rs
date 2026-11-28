@@ -87,7 +87,7 @@ impl Harness {
         };
         if !db.exists() {
             anyhow::bail!(
-                "长期库不存在：{}。先跑 `cargo run -p dayu-test -- smoke longterm --reset`",
+                "长期库不存在：{}。先跑 `cargo run -p dayu-verification -- smoke longterm --reset`",
                 db.display()
             );
         }

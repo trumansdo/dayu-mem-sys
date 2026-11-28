@@ -1,21 +1,21 @@
 //! dayu 测试入口
 //!
 //! ```text
-//! cargo run -p dayu-test -- list
-//! cargo run -p dayu-test -- info smoke-probe
-//! cargo run -p dayu-test -- smoke probe
-//! cargo run -p dayu-test -- bench scale --balls 100
-//! cargo run -p dayu-test -- eval locomo
-//! cargo run -p dayu-test -- scenario pi --input data/scenarios/pi-1m-s.json
+//! cargo run -p dayu-verification -- list
+//! cargo run -p dayu-verification -- info smoke-probe
+//! cargo run -p dayu-verification -- smoke probe
+//! cargo run -p dayu-verification -- bench scale --balls 100
+//! cargo run -p dayu-verification -- eval locomo
+//! cargo run -p dayu-verification -- scenario pi --input data/scenarios/pi-1m-s.json
 //! ```
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use dayu_test::config::{Kind, ScenarioDecl};
+use dayu_verification::config::{Kind, ScenarioDecl};
 
 #[derive(Parser)]
-#[command(name = "dayu-test", about = "dayu 测试与基准", version)]
+#[command(name = "dayu-verification", about = "dayu 测试与基准", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -74,7 +74,7 @@ fn main() -> Result<()> {
         Cmd::Bench { name, args } => run_kind(Kind::Bench, &format!("bench-{name}"), &args),
         Cmd::Eval { name, args } => run_kind(Kind::Eval, &format!("eval-{name}"), &args),
         Cmd::Scenario { name, args } => run_kind(Kind::Scenario, &format!("scenario-{name}"), &args),
-        Cmd::Tools { name, args } => dayu_test::tools::dispatch(&name, &args),
+        Cmd::Tools { name, args } => dayu_verification::tools::dispatch(&name, &args),
     }
 }
 
@@ -123,28 +123,28 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
 
     // 场景实现按名字分发
     let ok = match decl.meta.name.as_str() {
-        "smoke-probe" => block_on(dayu_test::smoke::probe::run(args))?,
-        "smoke-merge" => block_on(dayu_test::smoke::merge_smoke::run(args))?,
-        "smoke-longterm" => block_on(dayu_test::smoke::smoke::run(args))?,
-        "bench-scale" => block_on(dayu_test::bench::scale::run(args))?,
-        "bench-dedupe" => block_on(dayu_test::bench::dedupe_threshold::run(args))?,
-        "bench-merge-offline" => block_on(dayu_test::bench::merge_offline::run(args))?,
-        "bench-merge-write" => block_on(dayu_test::bench::merge_write::run(args))?,
-        "bench-sweep" => block_on(dayu_test::bench::sweep::run(args))?,
-        "bench-relevance" => block_on(dayu_test::bench::relevance::run(args))?,
-        "bench-compare" => block_on(dayu_test::bench::offline::compare(args))?,
-        "bench-relevance-rate" => block_on(dayu_test::bench::offline::rate(args))?,
-        "bench-synth-check" => block_on(dayu_test::bench::synth_check::run(args))?,
-        "bench-reinforce-check" => block_on(dayu_test::bench::reinforce_check::run(args))?,
-        "bench-tune" => block_on(dayu_test::bench::tune::run(args))?,
-        "bench-scale-density" => block_on(dayu_test::bench::scale_density::run(args))?,
-        "bench-matrix" => block_on(dayu_test::bench::matrix::run(args))?,
+        "smoke-probe" => block_on(dayu_verification::smoke::probe::run(args))?,
+        "smoke-merge" => block_on(dayu_verification::smoke::merge_smoke::run(args))?,
+        "smoke-longterm" => block_on(dayu_verification::smoke::smoke::run(args))?,
+        "bench-scale" => block_on(dayu_verification::bench::scale::run(args))?,
+        "bench-dedupe" => block_on(dayu_verification::bench::dedupe_threshold::run(args))?,
+        "bench-merge-offline" => block_on(dayu_verification::bench::merge_offline::run(args))?,
+        "bench-merge-write" => block_on(dayu_verification::bench::merge_write::run(args))?,
+        "bench-sweep" => block_on(dayu_verification::bench::sweep::run(args))?,
+        "bench-relevance" => block_on(dayu_verification::bench::relevance::run(args))?,
+        "bench-compare" => block_on(dayu_verification::bench::offline::compare(args))?,
+        "bench-relevance-rate" => block_on(dayu_verification::bench::offline::rate(args))?,
+        "bench-synth-check" => block_on(dayu_verification::bench::synth_check::run(args))?,
+        "bench-reinforce-check" => block_on(dayu_verification::bench::reinforce_check::run(args))?,
+        "bench-tune" => block_on(dayu_verification::bench::tune::run(args))?,
+        "bench-scale-density" => block_on(dayu_verification::bench::scale_density::run(args))?,
+        "bench-matrix" => block_on(dayu_verification::bench::matrix::run(args))?,
         // 与 bench-matrix 同一实现：两者都是「模型 × 配置」矩阵，
         // 区别只在输出侧重（准确率 vs 余弦分布），而 matrix 两者都输出。
-        "bench-relevance-matrix" => block_on(dayu_test::bench::matrix::run(args))?,
-        "eval-run" => block_on(dayu_test::eval::run_eval::run(args))?,
-        "eval-tune" => block_on(dayu_test::eval::tune_eval::run(args))?,
-        "scenario-matrix" => block_on(dayu_test::scenario::matrix::run(args))?,
+        "bench-relevance-matrix" => block_on(dayu_verification::bench::matrix::run(args))?,
+        "eval-run" => block_on(dayu_verification::eval::run_eval::run(args))?,
+        "eval-tune" => block_on(dayu_verification::eval::tune_eval::run(args))?,
+        "scenario-matrix" => block_on(dayu_verification::scenario::matrix::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"

@@ -1,18 +1,18 @@
 [package]
-name = "dayu-test"
+name = "dayu-verification"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "dayu 测试与基准：冒烟、基准、评测、场景长跑"
+description = "dayu 验证套件：冒烟、基准、评测、场景长跑"
 
 [dependencies]
-dayu-core = { path = "../crates/dayu-core" }
-dayu-domain = { path = "../crates/dayu-domain" }
-dayu-config = { path = "../crates/dayu-config" }
-dayu-embedding = { path = "../crates/dayu-embedding" }
-dayu-storage = { path = "../crates/dayu-storage" }
-dayu-observability = { path = "../crates/dayu-observability" }
-dayu-testkit = { path = "../crates/dayu-testkit" }
+dayu-core = { path = "../../crates/dayu-core" }
+dayu-domain = { path = "../../crates/dayu-domain" }
+dayu-config = { path = "../../crates/dayu-config" }
+dayu-embedding = { path = "../../crates/dayu-embedding" }
+dayu-storage = { path = "../../crates/dayu-storage" }
+dayu-observability = { path = "../../crates/dayu-observability" }
+dayu-testkit = { path = "../../crates/dayu-testkit" }
 
 anyhow = { workspace = true }
 clap = { version = "4", features = ["derive"] }

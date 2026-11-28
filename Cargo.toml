@@ -17,7 +17,7 @@ members = [
     "crates/dayu-lexical",
 
     "test/corpus-gen",
-    "test",
+    "test/verification",
 ]
 
 [workspace.package]

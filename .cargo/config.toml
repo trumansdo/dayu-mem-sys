@@ -50,3 +50,7 @@ rustflags = [
 # 显式覆盖全局的 rust-lld。仓库级 key 优先于全局级，不依赖 rustflags 的合并顺序。
 [target.x86_64-pc-windows-msvc]
 linker = "link.exe"
+
+[alias]
+# `cargo xt <子命令>` → 验证套件入口（等价于 `cargo run -q -p dayu-verification --`）
+xt = "run -q -p dayu-verification --"

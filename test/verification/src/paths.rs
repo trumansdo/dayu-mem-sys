@@ -13,12 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// `test/` 目录（编译期已知，无需查找）
+///
+/// `CARGO_MANIFEST_DIR` 是 `test/verification/`（crate 根），上一级才是 `test/`。
 pub fn test_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()
-            .expect("解析 test/ 目录失败")
+            .expect("解析 test/verification 目录失败")
+            .parent()
+            .expect("test/verification 没有父目录")
+            .to_path_buf()
     })
 }
 
