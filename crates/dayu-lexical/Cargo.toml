@@ -1,0 +1,23 @@
+[package]
+name = "dayu-lexical"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dayu-domain = { path = "../dayu-domain" }
+# 中文分词。选择理由见 `src/token.rs` 模块注释：不用 jieba 时只能
+# unigram+bigram 暴力切，索引膨胀一倍且「球」与「起始球」无法区分。
+jieba-rs = "0.7"
+serde_json.workspace = true
+# 普通依赖而非 dev-dependency：`open_tempdir` 是公开 API，examples 和
+# 集成测试都要用。`tempfile` 只在 Windows 上调几个 Win32 API，很轻。
+tempfile = "3"
+thiserror.workspace = true
+tracing.workspace = true
+triviumdb = "0.9.0"
+
+[dev-dependencies]
+# 仅用于 `tests/bm25_reference.rs`：拿独立实现对照 BM25 公式有没有写错。
+# 不参与生产构建。
+bm25 = "2"

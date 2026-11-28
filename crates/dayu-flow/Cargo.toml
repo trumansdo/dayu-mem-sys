@@ -8,6 +8,7 @@ license.workspace = true
 dayu-domain = { path = "../dayu-domain" }
 dayu-config = { path = "../dayu-config" }
 dayu-observability = { path = "../dayu-observability" }
+dayu-lexical = { path = "../dayu-lexical" }
 tracing.workspace = true
 thiserror.workspace = true
 
