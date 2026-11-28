@@ -57,6 +57,7 @@ if /i "%~1"=="check-ws" goto :check_ws
 if /i "%~1"=="test" goto :test
 if /i "%~1"=="test-ws" goto :test_ws
 if /i "%~1"=="build" goto :build
+if /i "%~1"=="build-release" goto :build_release
 if /i "%~1"=="example" goto :example
 goto :usage
 
@@ -78,6 +79,12 @@ goto :eof
 :test_ws
 cd /d D:\code_space\rust\ztool\dayu-mem-sys
 cargo test --workspace --exclude dayu-cli
+goto :eof
+
+:build_release
+cd /d D:\code_space\rust\ztool\dayu-mem-sys
+cargo build --release -p dayu-serve --features gguf
+if errorlevel 1 exit /b 1
 goto :eof
 
 :build

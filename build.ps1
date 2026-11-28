@@ -99,10 +99,10 @@ switch ($Task) {
     'test'     { cargo test -p dayu-embedding --features gguf }
     'test-ws'  { cargo test --workspace --exclude dayu-cli }
     # Rust 化测试系统：单元测试 + 场景入口
-    # dayu-test 依赖 dayu-storage（zstd），与 dayu-cli 同样需要在 build.ps1
+    # dayu-verification 依赖 dayu-storage（zstd），与 dayu-cli 同样需要在 build.ps1
     # 修复过的 PATH/INCLUDE/LIB 下链接，直接 cargo 会因 UCRT 符号不匹配失败。
-    'test-rust' { cargo test -p dayu-test -- @Rest }
-    'test-run'  { cargo run -p dayu-test -- @Rest }
+    'test-rust' { cargo test -p dayu-verification -- @Rest }
+    'test-run'  { cargo run -p dayu-verification -- @Rest }
     'clippy'   { cargo clippy --workspace --all-targets -- -D warnings }
     'build'    { cargo build -p dayu-embedding --features gguf }
     'example'  { cargo run -p dayu-embedding --features gguf --example gguf_demo }
