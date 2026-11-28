@@ -15,3 +15,5 @@ pub mod harness;
 pub mod paths;
 pub mod smoke;
 pub mod stats;
+pub mod synth;
+pub mod synth_data;

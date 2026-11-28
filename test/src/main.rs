@@ -126,6 +126,7 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         "bench-relevance" => block_on(dayu_test::bench::relevance::run(args))?,
         "bench-compare" => block_on(dayu_test::bench::offline::compare(args))?,
         "bench-relevance-rate" => block_on(dayu_test::bench::offline::rate(args))?,
+        "bench-synth-check" => block_on(dayu_test::bench::synth_check::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"

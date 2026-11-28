@@ -84,16 +84,8 @@ pub async fn run(args: &[String]) -> Result<bool> {
     // ---------- 1. 建基准库（只做一次） ----------
     let mems = ds.memories(balls)?.to_vec();
     let texts: Vec<&str> = mems.iter().map(|m| m.text.as_str()).collect();
-    let meta = CacheMeta::new(
-        &profile,
-        &profile,
-        // dim 在 init 之后才知道，但缓存键需要它。先按 profile 探一次。
-        0,
-        ds.id.clone(),
-        ds.source_hash.clone(),
-    );
-    // 用真实 dim 重建 meta：先跑一次 init 取 dim 太浪费，改为读已有缓存文件名
-    // 不可靠（可能还没建）。这里直接 init 一个临时库拿 dim。
+    // 缓存键需要 dim，但 dim 在 init 之后才知道。先跑一个临时库拿 dim，
+    // 立刻删掉——比猜一个值再重建缓存文件便宜得多。
     let probe_run = paths::new_run("sweep-probe", Some(&profile))?;
     let probe = Harness::init(&profile, probe_run.clone(), |_| {}, false).await?;
     let dim = probe.dim;
