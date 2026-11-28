@@ -1,12 +1,12 @@
 [meta]
 name = "bench-relevance-rate"
 kind = "bench"
-desc = "离线分析：读最近一次 relevance 运行，算相关率分位数"
-script = "bench/relevance-rate.cjs"
+desc = "相关率趋势：从 bench-relevance 历史里拉 overall 指标"
+script = "src/bench/offline.rs"
 
 [run]
-profile = "onnx"
-args = []
+profile = "none"
+args = ["--last", "20"]
 
 [assert]
 exit_code = 0

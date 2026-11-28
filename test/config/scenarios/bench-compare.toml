@@ -1,0 +1,12 @@
+[meta]
+name = "bench-compare"
+kind = "bench"
+desc = "对比同场景多次运行的某个数值字段"
+script = "src/bench/offline.rs"
+
+[run]
+profile = "none"
+args = ["--scenario", "bench-scale", "--field", "hitRate", "--last", "20"]
+
+[assert]
+exit_code = 0

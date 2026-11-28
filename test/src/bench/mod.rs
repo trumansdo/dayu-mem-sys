@@ -6,6 +6,7 @@
 pub mod dedupe_threshold;
 pub mod merge_offline;
 pub mod merge_write;
+pub mod offline;
 pub mod scale;
 pub mod sweep;
 pub mod relevance;

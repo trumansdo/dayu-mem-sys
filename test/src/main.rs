@@ -124,7 +124,8 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
         "bench-merge-write" => block_on(dayu_test::bench::merge_write::run(args))?,
         "bench-sweep" => block_on(dayu_test::bench::sweep::run(args))?,
         "bench-relevance" => block_on(dayu_test::bench::relevance::run(args))?,
-        "bench-merge-offline" => block_on(dayu_test::bench::merge_offline::run(args))?,
+        "bench-compare" => block_on(dayu_test::bench::offline::compare(args))?,
+        "bench-relevance-rate" => block_on(dayu_test::bench::offline::rate(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"
