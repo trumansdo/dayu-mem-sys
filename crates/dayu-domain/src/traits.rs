@@ -55,7 +55,27 @@ pub trait StorageBackend: Send + Sync {
     /// 冷层是「被淘汰出内容列表的旧内容」，按球 ID 索引。没有则返回空。
     async fn load_cold_contents(&self, ball_id: BallId) -> Result<Vec<Content>, StorageError>;
 
-    /// 读某个球的多向量（`docs/16` §5.1）
+    /// 批量读冷层内容（`hydrate_cold_contents` 用）
+    ///
+    /// # 为什么不是「对每个球调 `load_cold_contents`」
+    ///
+    /// 那个写法是 N+1：子图里有几十个球，每个球一次 `db.lock()`。
+    /// TriviumDB 的 `get` 本身是 mmap 读、单次微秒级，但 `lock()` 是
+    /// **全局互斥**——recall 与 archive 并发时，N 次加锁意味着 N 次
+    /// 让出临界区的机会，延迟被放大成 N 倍。
+    ///
+    /// TriviumDB 0.9.0 **没有** `get_many`（`docs/36` §6.2 的读取组只有
+    /// `get` / `get_payload`），所以「批量」能做到的是**一次加锁 + 循环**，
+    /// 不是减少 I/O 次数。收益是锁竞争，不是磁盘读。
+    ///
+    /// 返回 `(ball_id, contents)`，只含**有冷层内容**的球——调用方不用
+    /// 自己过滤空列表。
+    async fn load_cold_contents_batch(
+        &self,
+        ids: &[BallId],
+    ) -> Result<Vec<(BallId, Vec<Content>)>, StorageError>;
+
+    /// 读某个球的多向量（`docs/35` §5.1）
     ///
     /// 多向量是 1024 维 × N token 的稠密矩阵，与球的其余字段体积相差
     /// 两个数量级，所以**单独存一个节点**（`MULTIVECTOR_BASE - ball_id`），
@@ -105,7 +125,7 @@ pub trait StorageTx: Send + Sync {
     /// 插入或更新球
     async fn upsert_ball(&mut self, ball: &Ball) -> Result<(), StorageError>;
 
-    /// 插入或替换球的多向量（`docs/16` §5.1）
+    /// 插入或替换球的多向量（`docs/35` §5.1）
     ///
     /// 与 `upsert_ball` 分开调用而不是合并：多向量的编码是**异步且可能失败**的
     /// （模型没加载、文本过长），失败了球本身仍应写入。拆开让「球写入」
@@ -180,7 +200,7 @@ pub trait StorageTx: Send + Sync {
         decay_days: f64,
     ) -> Result<(), StorageError>;
 
-    /// 物理删除球（`docs/13` R6）
+    /// 物理删除球（`docs/32` R6）
     ///
     /// **调用方责任**：必须先把该球的边与内容归属处理完（合并到保留球），
     /// 再调此方法。实现侧会顺带断掉该球的所有管道边，但不会帮忙搬内容。
@@ -263,13 +283,13 @@ pub trait EmbeddingBackend: Send + Sync {
 ///    只能返回 `Err` 或 `None`，把「不支持」伪装成「运行时失败」。
 /// 2. **模型可以不同**：单向量是 bge-m3（1024 维），多向量是 ColBERT（128 维），
 ///    两者来自不同模型、不同生命周期。
-/// 3. **可选降级**：多向量后端不存在时，调用方回退单通道（`docs/16` §3.4），
+/// 3. **可选降级**：多向量后端不存在时，调用方回退单通道（`docs/35` §3.4），
 ///    这个「没有」是类型层面的 `Option<Arc<dyn MultiVectorBackend>>`，
 ///    不是运行时的 `Result::Err`。
 ///
 /// **实现约束**：返回的每个 token 向量必须已 L2 归一化。
 /// 否则 `dot != cosine`，`maxsim_norm` 的 `[0, 1]` 假设失效
-/// （`docs/16` §5.2.3 要点 7）。实现方在返回前必须归一化。
+/// （`docs/35` §5.2.3 要点 7）。实现方在返回前必须归一化。
 #[async_trait]
 pub trait MultiVectorBackend: Send + Sync {
     /// 编码单条文本为 token 级多向量

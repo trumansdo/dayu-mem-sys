@@ -160,15 +160,32 @@ pub enum ConflictStrategy {
 }
 
 /// 判别器后端类型（条目 99：按配置分派）
+///
+/// # 序列化形式
+///
+/// 用 `snake_case`（`"rule"` / `"ort"` / `"decision_model"`），与
+/// `embedding_backend = "http"` 的写法保持一致。同时保留 PascalCase
+/// 别名，因为早期配置与测试写的是 `"Rule"`——两种都能读。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BackendKind {
     /// ONNX 模型后端（嵌入 + 规则，或未来的决策小模型）
+    #[serde(alias = "Ort")]
     Ort,
     /// 纯规则后端：不加载任何模型，只用嵌入相似度与阈值
     ///
     /// 与 `Ort` 的区别不是「有没有嵌入」——嵌入来自 `EmbeddingBackend`，
     /// 两个后端共用；区别是 `Ort` 还会加载判别模型本身。
+    #[serde(alias = "Rule")]
     Rule,
+    /// Jev-Style 决策小模型（GGUF + `llama-cpp-2`）
+    ///
+    /// 与 `Ort` / `Rule` 的本质区别：它**读文本**。
+    /// 把「候选文本」与「各候选球的摘要」渲染成多选判定格式，
+    /// 用 slot logits 打分，softmax 后取 argmax 作为归属。
+    /// 配置见 `DecisionModelConfig`。
+    #[serde(alias = "DecisionModel")]
+    DecisionModel,
 }
 
 impl BackendKind {
@@ -176,6 +193,7 @@ impl BackendKind {
         match self {
             Self::Ort => "ort",
             Self::Rule => "rule",
+            Self::DecisionModel => "decision_model",
         }
     }
 }

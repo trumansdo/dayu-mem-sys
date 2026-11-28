@@ -81,6 +81,14 @@ pub enum JudgeError {
 
     #[error("后端不可用")]
     BackendUnavailable,
+
+    /// 后端初始化失败（加载模型、校验 tokenizer、配置缺失等）
+    ///
+    /// 与 [`JudgeError::BackendUnavailable`] 的区别：后者是「能力不存在」
+    /// （如没开 `onnx` feature），前者是「能力存在但这次没起来」，
+    /// 通常带有可操作的细节（路径、token id、缺哪个字段）。
+    #[error("后端初始化失败：{0}")]
+    BackendInit(String),
 }
 
 // ============================================================

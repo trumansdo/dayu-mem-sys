@@ -314,7 +314,7 @@ pub struct Content {
     pub status: ContentStatus,
     /// 这条内容的产生时间（UTC，带时区）
     ///
-    /// 用途：`as_of_date` 时间过滤——「截至某时间点记住了什么」（`docs/12` 评测协议）。
+    /// 用途：`as_of_date` 时间过滤——「截至某时间点记住了什么」（`docs/31` 评测协议）。
     /// 过滤只发生在**注入选择**那一步，不参与流动、结算、强度、衰减。
     ///
     /// 为什么不把时间拼进 `text`：那会污染嵌入——「2026-11-12T00:22:00+08:00
@@ -399,12 +399,26 @@ pub struct InjectionBlock {
 }
 
 /// 判别器输入
-#[derive(Clone, Debug)]
+///
+/// # 为什么 `candidate_archetypes` 和 `candidate_summaries` 是两个平行数组
+///
+/// 规则后端只需要「ID + 余弦」——余弦就是它的全部判据。
+/// 决策模型后端（Jev-Style）要把候选**读成文本**再比较，需要摘要。
+/// 拆成两个字段而不是合并成一个结构体，是为了让只读余弦的后端不必
+/// 构造摘要、也不必为多出的字段做无谓的克隆（候选最多 20 条）。
+#[derive(Clone, Debug, Default)]
 pub struct JudgeInput {
     pub candidate_text: String,
     pub candidate_embedding: Vec<f32>,
     pub recent_window: Vec<String>,
     pub candidate_archetypes: Vec<(BallId, f32)>,
+    /// 候选球的摘要文本（`(id, summary)`）
+    ///
+    /// 只给需要读文本的后端用（`BackendKind::DecisionModel`）。
+    /// 规则后端忽略它；`Ort` 后端忽略它。
+    /// 空表示「调用方没有提供摘要」——决策模型后端会退化为
+    /// 只显示 ID 与余弦，并在 `Verdict.reason` 里标注降级原因。
+    pub candidate_summaries: Vec<(BallId, String)>,
 }
 
 /// 判别器输出（裁决）

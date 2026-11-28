@@ -11,6 +11,10 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+# 多向量的紧凑序列化：f16 + base64。JSON 数字数组约 10 字节/float，
+# 4833 个球的载荷能撑到 GB 级，直接顶到进程提交上限。
+base64 = "0.22"
+half = "2"
 
 [dev-dependencies]
 proptest = "1.12.0"

@@ -1,12 +1,12 @@
 //! 多向量（token 级）表示与相关性计算
 //!
-//! 本模块实现 `docs/16-多向量相关性方案（定稿）` §3.1 的三条公式：
+//! 本模块实现 `docs/35-多向量相关性方案（定稿）` §3.1 的三条公式：
 //!
 //! 1. `TokenMatrix` —— 行优先扁平存储的多向量视图
 //! 2. `maxsim_norm` —— 归一化 MaxSim，落在 `[0, 1]`
 //! 3. `combined`    —— 双通道合成，恒有 `combined >= cos`
 //!
-//! 设计取舍见 `docs/16` §5.2.3 的八个正确性要点，逐条落实在代码注释里。
+//! 设计取舍见 `docs/35` §5.2.3 的八个正确性要点，逐条落实在代码注释里。
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl<'a> TokenMatrix<'a> {
     /// - `dim == 0`（无法切分）
     /// - `data.len() % dim != 0`（尾部有残缺 token）
     ///
-    /// 第二条是 docs/16 §5.2.3 要点 2：`chunks_exact` 在长度不整除时
+    /// 第二条是 docs/35 §5.2.3 要点 2：`chunks_exact` 在长度不整除时
     /// **静默丢弃**尾部元素，不报错。构造函数必须在这里拦住，
     /// 否则错误会以「分数略低」的形式无声传播。
     pub fn new(data: &'a [f32], dim: usize) -> Option<Self> {
@@ -73,16 +73,65 @@ impl<'a> TokenMatrix<'a> {
 /// 存储布局：`K × dim` 的行优先扁平数组，`K` 为 token 数。
 ///
 /// `content_fingerprint` 记录「生成这份多向量时内容列表的指纹」。
-/// 流动时比对球的当前指纹与它——不等就回退单通道（docs/16 §3.1 ④）。
+/// 流动时比对球的当前指纹与它——不等就回退单通道（docs/35 §3.1 ④）。
 /// 不用版本号是因为指纹是纯函数，不需要任何协调。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MultiVector {
     /// `K × dim` 行优先扁平存储
+    ///
+    /// 落库时按 f16 + base64 编成字符串（`mv_data` 模块）：JSON 数字数组
+    /// 约 10 字节/float，一个 32×1024 的球就要 320 KB，一场 480 轮的对话
+    /// 有近 5000 个球，序列化阶段直接吃掉几 GB。f16+base64 是 88 KB，
+    /// 且解析不经过 `serde_json::Value` 的树。
+    #[serde(with = "mv_data")]
     pub data: Vec<f32>,
     /// 每 token 维度
     pub dim: usize,
     /// 生成时的内容指纹；query 多向量用 0（无内容列表）
     pub content_fingerprint: u64,
+}
+
+/// `MultiVector::data` 的紧凑序列化
+///
+/// 写：`f32 → f16 → 小端字节 → base64`。读：两种都接受——
+/// 字符串走新格式，数组走旧格式（兼容已落库的库文件）。
+mod mv_data {
+    use base64::Engine as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[f32], s: S) -> Result<S::Ok, S::Error> {
+        let mut bytes = Vec::with_capacity(v.len() * 2);
+        for x in v {
+            bytes.extend_from_slice(&half::f16::from_f32(*x).to_le_bytes());
+        }
+        s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f32>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            /// 新格式：base64(f16 LE)
+            Packed(String),
+            /// 旧格式：JSON 数字数组
+            Plain(Vec<f32>),
+        }
+        match Repr::deserialize(d)? {
+            Repr::Plain(v) => Ok(v),
+            Repr::Packed(s) => {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(s.as_bytes())
+                    .map_err(serde::de::Error::custom)?;
+                if !bytes.len().is_multiple_of(2) {
+                    return Err(serde::de::Error::custom("多向量字节数不是 f16 的整数倍"));
+                }
+                Ok(bytes
+                    .chunks_exact(2)
+                    .map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32())
+                    .collect())
+            }
+        }
+    }
 }
 
 impl MultiVector {
@@ -202,12 +251,12 @@ fn dot_normalized(a: &[f32], b: &[f32]) -> f32 {
 /// 除以 `K` 得到「平均每个 query token 的最好匹配度」，落在 `[0, 1]`，
 /// 才能和余弦相加。
 ///
-/// 三个正确性要点（docs/16 §5.2.3）：
+/// 三个正确性要点（docs/35 §5.2.3）：
 ///
 /// 1. `best` 初始化 `NEG_INFINITY`——全负相似度时 `max(负值, 0)` 会虚高。
 ///    球和 query 语义相反时，真实最大值是 `-0.3`，不是 `0`。
 /// 2. 用 `f64` 汇总——32 个 f32 相加有累积误差，f64 保证跨平台可复现
-///    （`docs/07` 第三层要求）。
+///    （`docs/26` 第三层要求）。
 /// 3. 空输入返回 `None`——调用方回退单通道，不是当成 0 分。
 ///    `None` 与 `Some(0.0)` 语义完全不同：前者是「算不了」，后者是「算了，不相关」。
 ///
@@ -294,7 +343,7 @@ pub fn combined_calibrated(cos: f64, maxsim_norm: f64, beta: f64, bias: f64) -> 
 }
 
 // ============================================================
-// 单测（docs/16 §5.2.6 的八条正确性要求）
+// 单测（docs/35 §5.2.6 的八条正确性要求）
 // ============================================================
 
 #[cfg(test)]
