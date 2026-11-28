@@ -68,11 +68,11 @@
 
 | 14 可观测性完整 | ✅ | 2026-11-09 | 12 | tracing span + 12 个决策点埋点 + metrics.jsonl + 诊断规则 |
 
-| 15 规模压测 | ✅ | 2026-11-10 | — | 100/1000/5000 球冒烟（`docs/10`） |
+| 15 规模压测 | ✅ | 2026-11-10 | — | 100/1000/5000 球冒烟（`docs/29`） |
 
 | 16 最终验收 | ✅ | 2026-11-11 | — | 条目表 P0–P7 全绿；见下方「条目表核对」 |
 
-| 🔧 球合并（docs/13） | ✅ | 2026-11-10 | 23 | 写入端兜底 + 离线并查集 + 五层测试 |
+| 🔧 球合并（docs/32） | ✅ | 2026-11-10 | 23 | 写入端兜底 + 离线并查集 + 五层测试 |
 
 | 🔧 球分裂判据配置化 | ✅ | 2026-11-11 | 12 | 条目 63 三条判据全进 `[split]` 段 |
 
@@ -114,7 +114,7 @@ cargo test --workspace --all-features
 
 | 3 聚合 | 12 | `crates/dayu-core/tests/e2e*`，真 ONNX 模型 |
 
-| 4 冒烟 | 3 脚本 | `test/bin/*.cjs`，26 条断言，失败退出码非 0 |
+| 4 冒烟 | 3 场景 | `cargo xt smoke {probe,merge,longterm}`，26 条断言，失败退出码非 0 |
 
 | 5 基准 | — | 需 LoCoMo / LongMemEval 数据集，未覆盖 |
 
@@ -164,7 +164,7 @@ cargo test --workspace --all-features
 
 | 2026-11-07 10:05 | 按实测纠正本文件（阶段 9 状态、已知限制、测试数、事实源约定） | ✅ 未改动任何代码与 docs/ |
 
-| 2026-11-08 ~ 11-10 | 维度治理（`Option<usize>`）→ reembed CLI → 真实 TriviumDB → 用例级测试 → 可观测性 → qid 串联 → 参数扫描 → 100/1000/5000 球规模冒烟 → docs/13 球合并机制（七步） | ✅ |
+| 2026-11-08 ~ 11-10 | 维度治理（`Option<usize>`）→ reembed CLI → 真实 TriviumDB → 用例级测试 → 可观测性 → qid 串联 → 参数扫描 → 100/1000/5000 球规模冒烟 → docs/32 球合并机制（七步） | ✅ |
 
 | 2026-11-11 上午 | 测试分层补齐（P8）：proptest 4 条 + 契约 5 条 + 聚合 1 条 + 冒烟脚本 | ✅ 233 通过 |
 
@@ -340,7 +340,7 @@ cargo test --workspace --all-features
 
 - [x] 第 3 层聚合：`duplicate_writes_are_absorbed_and_recall_is_not_repetitive`（真 ONNX）
 
-- [x] 第 4 层冒烟：`test/bin/merge-smoke.cjs`（15 条断言，失败退出码非 0）
+- [x] 第 4 层冒烟：`cargo xt smoke merge`（15 条断言，失败退出码非 0）
 
 - [x] 第 5 层基准：未覆盖（需 LoCoMo / LongMemEval 数据集）
 
@@ -373,7 +373,7 @@ cargo test --workspace --all-features
 
       顺序 merge → split → similarity → archive，只在空闲时跑，默认关闭
 
-- [ ] 12 公开基准对照：`run-eval.cjs` 已加 `--merge` / `--consolidate-split`，
+- [ ] 12 公开基准对照：`cargo xt eval run` 尚无 `--merge` / `--consolidate-split`，
 
       但只能跑完后记录终态；真正的 A/B 对照需 mceval 支持 ingest/query 分离（等上游）
 
@@ -819,7 +819,7 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 > 「对应条目」列写 `docs/01` 的编号；写「—」表示**概念条目里没有这一条**，
 
-> 只存在于 `docs/03`（API 表）/ `docs/06`（实施规划）/ `docs/12`（评测协议）。
+> 只存在于 `docs/03`（API 表）/ `docs/25`（实施规划）/ `docs/31`（评测协议）。
 
 > 这个区分很重要：条目里没有的东西，不能拿「违反条目」当验收标准。
 
@@ -877,9 +877,9 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 |:--|:--|:--|:--|:--|
 
-| U-5 | `as_of_date` 时间过滤 | —（`docs/12` 评测协议字段） | ✅ **字段已加**：`Content.created_at: Option<DateTime<Utc>>`（带时区），旧数据为 `None` 时回落到球的 `created_at`。**过滤逻辑尚未接**：`/search` 仍忽略 `as_of_date`，注入选择里还没按时间裁剪 | 🟡 |
+| U-5 | `as_of_date` 时间过滤 | —（`docs/31` 评测协议字段） | ✅ **字段已加**：`Content.created_at: Option<DateTime<Utc>>`（带时区），旧数据为 `None` 时回落到球的 `created_at`。**过滤逻辑尚未接**：`/search` 仍忽略 `as_of_date`，注入选择里还没按时间裁剪 | 🟡 |
 
-| ~~U-7~~ | ~~摘要 / 抽象层巩固算法未定~~ | —（`docs/03` §21.2 + `docs/06` 规划） | ✅ **决定不做**：摘要的替代品是冷层转存（条目 85，超 `content_list_max` 自动转冷、注入时按需回源）；抽象就是合并（`mergeSweep`）。`docs/03` §21.2 已改为「不做」并写明理由 | ✅ |
+| ~~U-7~~ | ~~摘要 / 抽象层巩固算法未定~~ | —（`docs/03` §21.2 + `docs/25` 规划） | ✅ **决定不做**：摘要的替代品是冷层转存（条目 85，超 `content_list_max` 自动转冷、注入时按需回源）；抽象就是合并（`mergeSweep`）。`docs/03` §21.2 已改为「不做」并写明理由 | ✅ |
 
 
 
@@ -911,7 +911,7 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 
 
-`run-eval.cjs` 的 `--merge` / `--consolidate-split` 只在评测**跑完后**执行，
+`eval run` 的合并开关只在评测**跑完后**执行（尚未实现），
 
 记录库的终态。真正的对照（同一份数据，一组巩固、一组不巩固，比答案质量）
 
@@ -919,7 +919,7 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 
 
-在那之前，「合并/分裂是否让回答更好」只有 `test/lab/relevance.cjs` 在自有
+在那之前，「合并/分裂是否让回答更好」只有 `cargo xt bench relevance` 在自有
 
 语料上的结论（唯一基础句 92 → 113），**没有公开基准上的数据**。
 
@@ -1061,7 +1061,7 @@ cargo clippy --workspace --all-targets    0 警告
 
 **日期**：2026-11-12
 **报告**：`test/out/matrix-report.md`
-**脚本**：`test/bin/matrix.cjs` + `test/lib/metrics.cjs`
+**脚本**：`cargo xt bench matrix`
 
 ### 19.1 准确率定义
 
@@ -1113,7 +1113,7 @@ cargo clippy --workspace --all-targets    0 警告
 
 **日期**：2026-11-12
 **报告**：`test/out/sweep-report.md`
-**脚本**：`test/bin/sweep.cjs`
+**脚本**：`cargo xt bench sweep`
 **模型**：qwen3-embedding-0.6b（1024 维）
 
 ### 20.1 方法
@@ -1177,8 +1177,8 @@ cargo clippy --workspace --all-targets    0 警告
 ## 阶段 21：参数寻优（8 个有效参数的最佳配合）
 
 **日期**：2026-11-12
-**报告**：`test/out/tune-report.md` + `docs/10` §12
-**脚本**：`test/bin/tune.cjs`
+**报告**：`test/out/tune-report.md` + `docs/29` §12
+**脚本**：`cargo xt bench tune`
 **模型**：qwen3-embedding-0.6b
 
 ### 21.1 方法
@@ -1201,29 +1201,29 @@ cargo clippy --workspace --all-targets    0 警告
 
 ### 21.3 四条结论
 
-1. **默认水量 2.5 过大**：召回随水量上升（60.8%→86.5%），精确率崩得更快（80.4%→22.5%）。多出来的水点亮的是噪音球。与 `docs/09` §5.4「推荐 2.5」冲突——那份结论来自 6 球小图。
+1. **默认水量 2.5 过大**：召回随水量上升（60.8%→86.5%），精确率崩得更快（80.4%→22.5%）。多出来的水点亮的是噪音球。与 `docs/28` §5.4「推荐 2.5」冲突——那份结论来自 6 球小图。
 2. **真正有效的只有 3 个参数**：`total_water_budget`（条目 1.1）、`start_ball_relative_threshold` / `start_top_n`（条目 1.2）。其余 5 个在 budget=0.5 下水到不了第 2 跳，全部失效。
 3. **所有参数最优方向都是「减少扩散」**：budget 降、top_n 降、固定 budget=1.0 时 base_loss 反而升到 0.5。当前语料上扩散对注入准确率是负贡献。
 4. **与 §11「点亮球数」结论不矛盾**：`base_loss` 对点亮球数影响 44.6%–53.1%，对注入准确率影响 0%。**调参前必须先明确优化目标是哪个**——两个口径的调参方向完全相反。
 
 ### 21.4 警告
 
-最优值是为合成语料调的（15 领域共享主题词）。真实库领域更稀疏，`budget=0.5` 可能让跨领域联想完全失效。**应在自己的语料上跑 `tune.cjs`，不要照搬。**
+最优值是为合成语料调的（15 领域共享主题词）。真实库领域更稀疏，`budget=0.5` 可能让跨领域联想完全失效。**应在自己的语料上跑 `cargo xt bench tune`，不要照搬。**
 
 ---
 
 ## 阶段 22：公开基准上的参数寻优（LoCoMo）
 
 **日期**：2026-11-12
-**报告**：`test/out/tune-eval-report.md` + `docs/10` §13
-**脚本**：`test/memory-eval/tune-eval.cjs`（新增 `--set` 支持）
+**报告**：`test/out/tune-eval-report.md` + `docs/29` §13
+**脚本**：`cargo xt eval tune`（`--param/--from/--to/--steps` 覆盖任意召回侧参数）
 **数据**：`test/memory-eval/tune-2026-11-12T07-18-22-256Z.json`
 
 ### 22.1 方法
 
 LoCoMo，20 题 stratified seed=0，qwen3-0.6b。单因子扫描 15 组，每组独立起 `dayu-serve`、独立库、完整重灌。约 95 分钟。
 
-`run-eval.cjs` 新增 `--set k=v,...` 任意配置覆盖（走 `config.cjs` 的 `applyOverrides`）。
+`eval run` 支持 `--set k=v,...` 任意配置覆盖（走 `config::apply_overrides`）。
 
 ### 22.2 结果
 

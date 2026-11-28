@@ -337,6 +337,9 @@ n=20 与 n=100 的 R@5/R@10 差异**不是回归**：n=20 的 stratified 抽样
 旧二进制直接 404。所以一致性证据只来自 n=20（新旧同参数、逐项相同），
 n=100 仅证明大样本可跑通。
 
+> 注：`test/memory-eval/run-eval.cjs` 已于 2026-11-28 迁移为
+> `cargo xt eval run`（`test/verification/src/eval/run_eval.rs`）。以下保留当时记录。
+
 注：`test/memory-eval/run-eval.cjs` 与 `README.md` 曾在本机被一条 Deny ACL 锁住
 （`Authenticated Users` 被拒 `ReadData/ExecuteFile`，连 `SYSTEM`/`Administrators`
 的 `ExecuteFile` 也被拒）。已用管理员终端 `icacls <file> /reset` 重置为继承权限，
