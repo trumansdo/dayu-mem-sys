@@ -1,65 +1,600 @@
-# 可视化默认配置
+# 大禹水利记忆网络 · 全量配置
 #
-# `dayu-serve --preset visual` 找不到本文件就起不来（默认路径 `config/default.toml`）。
-# 这里只写「必须显式给」的字段：`Config` 上带 `#[serde(default)]`，
-# 缺失字段一律回落到 `Config::default()`（见 crates/dayu-domain/src/types/config.rs）。
+# ============================================================================
+# 这份文件是全部配置项的唯一清单
+# ============================================================================
 #
-# 换模型或换服务：直接改下面三行；有密钥或本机绝对路径的，复制成
-# `config/local.toml` 再改——那个文件名已在 .gitignore 里。
+# `Config` 上带 `#[serde(default)]`（见 crates/dayu-domain/src/types/config.rs），
+# 缺失字段一律回落到代码默认值。但本文件必须列出每一个字段——
+# 目的是「打开一个文件就能看到系统有多少可调项、默认值是多少」。
 #
-# 嵌入后端取值：
+# 修改规则（crates/dayu-config/src/lib.rs 顶部有同一份约束的注释）：
+#   1. 给 Config 或其子结构体新增字段时，必须同步在本文件加一行；
+#   2. 改默认值时，必须同步改本文件的值；
+#      crates/dayu-config/tests/default_toml.rs 会逐字段断言两者一致；
+#   3. 本文件的值就是默认值——任何字段写成非默认值，
+#      「default.toml 表达默认配置」这个前提就失效了。
+#
+# 例外：db_path 与 log_dir 是运行期路径，由 dayu-serve / 测试 harness
+# 在加载后覆盖，本文件只给默认值不刻意留空。
+#
+# 换模型或换服务：改下面 embedding_* 那几行；有密钥或本机绝对路径的，
+# 复制成 config/local.toml 再改——那个文件名已在 .gitignore 里。
+#
+# 结构：顶层是扁平的，只有 merge / split / consolidation / create /
+# fragment / multivec / lexical / decision_model 是子表。
+#
+# ============================================================================
+
+
+# ============================================================================
+# 流动：水怎么走、走多深、什么时候停
+# ============================================================================
+
+# 水最多走几跳。
+# 实测在默认 loss 下从未成为瓶颈——水在 1–2 跳就低于 min_water_threshold。
+# 想让它生效必须先降 base_loss。
+max_flow_depth = 5
+
+# 单次 recall 最多点亮多少球。超过即截断，防止大库上失控。
+max_lit_ball_count = 50
+
+# 起始球数量：查询向量与球向量直接相似度最高的前 N 个。
+# 3 是保守值；实测 5 的命中率更高（0.987 vs 0.976），但注入量也更大。
+start_top_n = 3
+
+# 起始球的绝对相似度下界。低于此值不进候选。
+start_ball_threshold = 0.3
+
+# 起始球的相对下界：相似度必须 ≥ 最高分 × 该比例。
+# 0.85 意味着「只比最高分低 15% 以内的才算起始球」。
+# 大库上这条会主导——10 万球时候选被压到 1.1 个，start_top_n 无处发力。
+start_ball_relative_threshold = 0.85
+
+# 起始球同义去重：两个起始球余弦 > 此值视为同一个，只留水量高的。
+start_dedupe_threshold = 0.95
+
+# 总水量预算。不是「能点亮多少球」，而是「水能走多远」。
+#
+# 6.0 的推导：单跳通过条件是
+#   (budget / 起始球数) × (1 - loss(w)) > 1/(1+w)
+# 默认 w=0.5 时 loss=0.6、阻力=0.667，要求单球水量 > 1.67；
+# 起始球 3 个 → budget 至少要 5.0。取 6.0 留余量。
+# 2.5 时水过不了第一跳，联想机制完全失效。
+total_water_budget = 6.0
+
+# 补充比例：每跳把上游水量的这个比例作为「补充」继续传。
+supplement_ratio = 0.2
+
+# 补充的上限倍数（相对原始水量）。防止长链条上水量越补越多。
+max_supplement_ratio = 2.0
+
+# 补充的相似度门槛：低于此值不补充（防止沿弱边扩散）。
+# 实测注入量主要由这个值决定，不是 total_water_budget——
+# 想增加注入量调水量是无效功。
+supplement_threshold = 0.45
+
+# 水量在管道上怎么分。
+#   "Weighted" — 按管道粗细分配（默认）
+#   "Equal"    — 平均分配
+# 注意：`SplitMode` 没有 rename_all，toml 里必须写 PascalCase。
+split_mode = "Weighted"
+
+
+# ============================================================================
+# 结算：走到之后怎么算相关性、怎么排序
+# ============================================================================
+
+# 每跳的折扣率：走一跳损失 10% 的相关性。
+discount_per_hop = 0.1
+
+# 折扣的下限：折扣最多扣到 50%，之后不再继续扣。
+min_discount = 0.5
+
+# 强线索阈值：查询与球的相似度超过此值视为「强线索」，
+# 该球的水量乘以 strong_cue_multiplier。
+strong_cue_threshold = 0.8
+
+# 强线索的水量倍数。与 strong_cue_threshold 是同一个二值开关的两端，
+# 实测两者完全对称（调参只该动一个）。
+strong_cue_multiplier = 3.0
+
+# 排序公式：score = 相关性^a × size_effective^b
+sort_exponent_a = 1.0
+
+# 0 = 注入排序只看相关性，不乘 size_effective。
+# 理由：大小已通过补充机制影响过流动结果，再乘一次是把同一信号算两遍。
+sort_exponent_b = 0.0
+
+# size_effective 的饱和曲线：size 超过一定值后收益递减。
+size_saturation_gamma = 1.0
+
+# 水流上下文与查询向量的混合系数：
+# 最终查询向量 = (1-α) × 原始查询 + α × 水流加权平均。
+# 0 = 纯原始查询；1 = 纯水流上下文。
+flow_context_blend_alpha = 0.2
+
+
+# ============================================================================
+# 强化：走对了怎么记功
+# ============================================================================
+
+# 只有水量 ≥ 此值的球才记功（防止噪音球被强化）。
+strengthen_eligibility_threshold = 0.7
+
+# 单次强化的最小增量：低于此值不写入（减少小写入）。
+min_strengthen_value = 0.05
+
+# 基础强化量：球被点亮一次，size 增加这么多（再乘以水量权重）。
+base_reinforcement = 0.1
+
+# 补充球的强化比例：补充球不是「主角」，只记主角的 50% 功劳。
+supplement_reinforce_ratio = 0.5
+
+# 强化的最小阈值：低于此值视为噪音，不写库。
+min_reinforcement_threshold = 0.001
+
+# 管道强化因子：水走过的管道，粗细增加 base × 这个比例。
+pipe_strengthen_factor = 0.05
+
+# 管道强化的最小阈值。
+min_pipe_reinforce_threshold = 0.01
+
+# 球的初始稳定性（天）。
+ball_stability_init = 30.0
+
+# 球的稳定性上限（天）。超过后不再增长。
+ball_stability_max = 30.0
+
+# 稳定性的增长系数：每次强化使稳定性增长 k 倍。
+ball_stability_k = 1.0
+
+# 稳定性的衰减周期（天）：长期不用的球，稳定性按这个周期衰减。
+ball_stability_decay_days = 365.0
+
+
+# ============================================================================
+# 衰减：管道被挡的软化
+# ============================================================================
+
+# 管道被挡时的折扣率：水被挡住一次，该管道权重乘 (1 - 0.1)。
+blocked_discount = 0.1
+
+# 管道被挡的累积上限：折扣最多累积到 5.0 倍。
+blocked_cap = 5.0
+
+# 被挡折扣的恢复周期（天）：长期不挡了，折扣按这个周期恢复。
+blocked_decay = 7.0
+
+
+# ============================================================================
+# 归档：什么时候把球移出活跃集
+# ============================================================================
+
+# 球多久没被点亮就归档（天）。
+archive_inactive_days = 90.0
+
+# 球的 size 低于此值时归档（即使最近被点亮过）。
+archive_size_threshold = 0.2
+
+# 活跃球数上限：超过后触发归档扫描。
+max_active_balls = 10000
+
+# 管道多久没被水走过就归档（天）。
+pipe_archive_inactive_days = 180.0
+
+# 管道粗细低于此值时归档。
+pipe_archive_thickness_threshold = 0.01
+
+
+# ============================================================================
+# 注入：选哪些球、渲染成什么
+# ============================================================================
+
+# 注入方式：
+#   "Token"     — 按 token 预算截断（默认）
+#   "BallCount" — 按球数截断
+# 注意：`InjectionMode` 没有 rename_all，toml 里必须写 PascalCase。
+injection_mode = "Token"
+
+# token 预算：注入内容的总 token 上限。
+token_budget = 2048
+
+# 单次注入的球数上限。
+max_balls_per_inject = 10
+
+# 点亮球数上限（与 max_lit_ball_count 不同：这个限制的是「注入」不是「点亮」）。
+lit_count_cap = 1000
+
+# 字符/token 换算比例（用于估算，不精确）。
+chars_per_token = 4
+
+# size → token 的换算：size = 1.0 对应多少 token 的原文。
+tokens_per_size = 20.0
+
+# 管道粗细的上限。
+pipe_thickness_ceiling = 1.0
+
+# 水流的最小阈值：低于此值的水不再继续传。
+min_water_threshold = 0.01
+
+# 渲染分档阈值：按相关性把球渲染成不同详细程度。
+#   ≥ 0.7  — 完整原文
+#   ≥ 0.6  — 深印象（摘要 + 关键句）
+#   ≥ 0.5  — 印象（摘要）
+render_clear_threshold = 0.7
+render_deep_impression_threshold = 0.6
+render_impression_threshold = 0.5
+
+# 「印象」的最低门槛：低于此值不注入。
+impression_threshold = 0.3
+
+
+# ============================================================================
+# 嵌入后端
+# ============================================================================
+
+# 后端取值：
 #   "http"  — OpenAI 兼容接口（LM Studio / Ollama / vLLM，需 http feature）
-#   "onnx"  — 本地 ONNX 模型（需 onnx feature，另需 embedding_model_path 与
-#             embedding_tokenizer_path）
+#   "onnx"  — 本地 ONNX 模型（需 onnx feature）
+#   "gguf"  — 本地 GGUF 模型（需 gguf feature）
 #
-# `embedding_dim` 留空即由后端自己报告维度：http 会发一次探测请求（带冷加载重试），
-# onnx 直接读模型输出形状。不要在这里硬写维度，除非要「锁模型」。
+# 代码默认值是 "onnx"。可视化/本地开发常用的 http 配置在 `config/visual.toml`，
+# 那份文件用 `_base = "default.toml"` 继承本文件后只覆盖四行。
+embedding_backend = "onnx"
 
-embedding_backend = "http"
-embedding_api_base = "http://127.0.0.1:1234/v1"
-embedding_api_key = "lm-studio"
-embedding_api_model = "text-embedding-qwen3-embedding-0.6b"
+# ---- http 后端 ----
+# 三项都留空——代码默认不连任何远程服务。
+# 真要连的时候（本地 LM Studio / Ollama），复制 `config/visual.toml` 改成自己的。
+embedding_api_base = ""
+embedding_api_key = ""
+embedding_api_model = ""
 
-# 卸载到 GPU 的层数（只对 gguf / gguf-cuda 后端生效）
-#
-# 不写 = 按编译特性自动：`gguf-cuda` 全部卸载，`gguf` 纯 CPU。
+# ---- onnx 后端 ----
+# 留空则后端报错。
+embedding_model_path = ""
+embedding_tokenizer_path = ""
+
+# ---- gguf 后端 ----
+# 主模型路径（留空则后端报错）。
+embedding_gguf_path = ""
+# ColBERT 投影层目录（含 colbert_weight.f16 / colbert_bias.f16）。
+# 留空 = 关闭多向量通道。提取方法见 llama-multivec/docs/05-colbert投影层.md
+embedding_gguf_colbert_dir = ""
+# 线程数；0 = 由 llama.cpp 按核数自己定
+embedding_gguf_threads = 0
+# 单次嵌入的最大 token 数（超出截断）
+embedding_gguf_max_tokens = 32
+# 卸载到 GPU 的层数。
+# 不写 = 按编译特性自动：gguf-cuda 全部卸载，gguf 纯 CPU。
 # 实测 bge-m3（24 层 / 1.1 GB）在 8 GB 显存上：0 层 8.39 s、8 层 6.94 s、
 # 16 层 5.21 s、24 层 3.55 s——单调递减，全部卸载最快。
-# 留部分层在 CPU 只在显存装不下时才有意义。
 # embedding_gpu_layers = 24
 
-# 重排模型（Qwen3-Reranker）的卸载层数；不写 = 同 embedding 的自动规则
+# 重排模型（Qwen3-Reranker）的卸载层数；不写 = 同 embedding 的自动规则。
 # rerank_gpu_layers = 24
 
-# 决策小模型（Jev-Style）：`judge_backend = "decision_model"` 时生效，
-# 需要 `judge-decision` feature。三个 slot token id 必须与 GGUF 自带
-# 的 `readout_config.json` 一致——加载时后端会自己再校验一遍，
-# 不一致直接报错而不是跑出错误分数。
-#
-# 判别器后端取值：
+# ---- 通用 ----
+# 维度：留空即由后端自己报告（http 会发一次探测请求，onnx 读模型输出形状）。
+# 不要硬写，除非要「锁模型」——写错会导致所有向量失效。
+# embedding_dim = 1024
+
+# 模型标识：写进库的元数据，用于检测「库是用哪个模型建的」。
+# 留空则用 backend 名代替。
+embedding_model_id = ""
+
+# 是否对向量做 L2 归一化。关掉会让余弦相似度失去意义，除非有特殊理由。
+embedding_normalized = true
+
+
+# ============================================================================
+# 判别器
+# ============================================================================
+
+# 后端取值：
 #   "rule"           — 默认，零依赖（基于嵌入的规则）
 #   "ort"            — ONNX 模型（需 judge-onnx feature）
 #   "decision_model" — Jev-Style GGUF（需 judge-decision feature）
 judge_backend = "rule"
 
-[decision_model]
+# 「属于已有球」的置信度上界：高于此值直接判定属于，不调模型。
+judge_belong_confidence_threshold = 0.70
+
+# 灰区下界：低于此值直接判定不属于，不调模型。
+# [0.50, 0.70] 之间才调决策模型——实测 80% 的判定落在两端。
+judge_gray_zone_lower = 0.50
+
+# 灰区里送入决策模型的候选数。
+judge_candidate_top_k = 8
+
+
+# ============================================================================
+# 日志与指标
+# ============================================================================
+
+# 日志目录。运行期由 dayu-serve / 测试 harness 覆盖。
+log_dir = "logs"
+
+# 日志级别：trace / debug / info / warn / error
+log_level = "info"
+
+# 日志保留天数。
+log_retention_days = 7
+
+# 是否启用指标采集（metrics.jsonl）。
+metrics_enabled = true
+
+# 指标保留天数。
+metrics_retention_days = 90
+
+
+# ============================================================================
+# 建球
+# ============================================================================
+
+[create]
+# 新球的初始 size 下界与系数：size = max(min, factor × token 数 / tokens_per_size)
+size_init_min = 0.1
+size_init_factor = 0.5
+
+# 新球的初始稳定性（天）。
+ball_stability_init = 30.0
+
+# 新球连边的相似度阈值：与已有球的相似度超过此值才建管道。
+new_pipe_threshold = 0.5
+
+# 新球连边的数量：最多连最相似的 N 个。
+new_pipe_top_k = 2
+
+# 新管道的初始粗细 = 相似度 × 这个系数。
+new_pipe_initial_factor = 0.5
+
+# 新球向量与相似球向量的混合系数（0 = 完全用新向量）。
+embedding_blend_beta = 0.1
+
+# 是否启用「共激活连边」：两个球在同一次 recall 里都被点亮，就建一条弱管道。
+# 默认关闭——它会让图越来越密，且收益不明显。
+enable_co_activation_pipe = false
+co_activation_initial = 0.1
+
+# 离线建边的阈值与最小粗细（用于补边，不是写入路径）。
+offline_pipe_threshold = 0.7
+offline_pipe_min = 0.05
+
+# 单个球最多容纳多少条不同表述。
+# 5 的理由：一个球代表「一件事」，超过 5 条说明该靠分裂拆开，
+# 而不是把矛盾塞进同一个球（docs/01 §2.11）。
+# 这个值曾经在 build_ball 里被硬编码成 100，导致文档与实际行为不符。
+content_list_max = 5
+
+
+# ============================================================================
+# 合并
+# ============================================================================
+
+[merge]
+# 写入路径的合并：新球建完后，若与已有球相似度 > 阈值，直接并入。
+# 默认开启——它防止同义改写把库撑爆。
+write_enabled = true
+
+# 写入路径的合并阈值。0.90 比离线阈值（0.88）严，
+# 因为写入时没有全局视野，误合并的代价更高。
+write_threshold = 0.90
+
+# 写入路径的合并候选数。
+write_top_k = 3
+
+# 离线合并：定时扫全库，用并查集找同义簇。
+offline_enabled = true
+
+# 离线合并阈值。
+offline_threshold = 0.88
+
+# 离线合并单轮最多扫多少球（防止大库上跑太久）。
+offline_max_balls = 2000
+
+# 离线合并的近邻数：每个球只与最相似的 K 个比较（O(nk) 而非 O(n²)）。
+offline_neighbor_k = 8
+
+# 离线合并单轮最多合并多少次。
+offline_max_merges = 500
+
+# 是否合并已归档的球。
+merge_archived = false
+
+# 试运行：只报告会合并什么，不写库。
+dry_run = false
+
+
+# ============================================================================
+# 分裂
+# ============================================================================
+
+[split]
+# 离线分裂：球内表述的内聚度低于阈值时拆开。
+# 默认开启，但只在离线巩固里跑——内聚度是 O(n²)，写一次算一次不可接受。
+offline_enabled = true
+
+# 内聚度阈值：content_list 内两两余弦的均值低于此值时考虑分裂。
+cohesion_threshold = 0.6
+
+# 至少多少条表述才考虑分裂。
+min_contents = 5
+
+# 聚类阈值：分裂时用这个阈值做单链聚类。
+cluster_threshold = 0.75
+
+# 单轮最多检查多少球。
+max_balls = 2000
+
+# 单轮最多分裂多少次。
+max_splits = 100
+
+# 试运行。
+dry_run = false
+
+
+# ============================================================================
+# 巩固（离线定时任务）
+# ============================================================================
+
+[consolidation]
+# 默认关闭：评测时 profile 数 = 样本数，遍历会把评测拖慢。
+# 生产环境按需打开。
 enabled = false
-# 留空则后端报错；建议写 Q4_K_M（529 MB），Q8_0 精度更高但慢一倍
+
+# 多久跑一轮（秒）。
+interval_secs = 3600
+
+# 系统空闲多久后才跑（秒）。
+idle_secs = 300
+
+# 单轮最多处理多少个 profile。
+max_profiles_per_round = 8
+
+# 试运行。
+dry_run = false
+
+
+# ============================================================================
+# 多向量通道（ColBERT 式 MaxSim）
+# ============================================================================
+
+[multivec]
+# 默认关闭。开启需要 embedding_gguf_colbert_dir 指向权重目录。
+#
+# 为什么需要它：池化余弦把整段文本压成一个点，丢失词级对齐。
+# MaxSim 保留每个 token 的向量，用「每个查询 token 找最相似的文档 token」
+# 来打分，对长文档更准。
+#
+# 但要注意：实测 MaxSim 与池化余弦的 Spearman 是 0.91——高度冗余。
+# 它的价值在长文档，不在短查询。
+enabled = false
+
+# 参与 MaxSim 的最大 token 数（超出截断）。
+max_tokens = 32
+
+# 通道融合权重：最终分 = (1-β) × 稠密分 + β × MaxSim 分
+beta = 0.2
+
+# 融合偏置：给 MaxSim 分加一个常数底，防止它在低分区拖后腿。
+bias = 0.15
+
+# 每个查询 token 参与比较的候选数。
+top_k = 64
+
+# 门控：稠密分低于此值时，整个多向量通道跳过（省算力）。
+gate_min_cos = 0.2
+
+# 是否校验权重文件的指纹（模型换了但权重没换时会报错）。
+fingerprint_check = true
+
+# 多向量的维度；0 = 由后端报告。
+dim = 0
+
+
+# ============================================================================
+# 词面通道（BM25）
+# ============================================================================
+
+[lexical]
+# 默认关闭。开启需要词典（见 fragment.lexicon_path）。
+#
+# 为什么需要它：语义嵌入对「TriviumDB 0.9.0」这类专有名词 + 版本号
+# 几乎无效——它会和「TriviumDB 0.8.0」打成一样的分。BM25 能精确区分。
+enabled = false
+
+# BM25 的词频饱和参数。1.2 是文献里的常用值。
+k1 = 1.2
+
+# BM25 的文档长度归一化参数。0.75 是文献里的常用值。
+b = 0.75
+
+# 检索返回的候选数。
+top_k = 64
+
+# 通道融合权重。
+beta = 0.3
+
+# 融合偏置。
+bias = 0.05
+
+
+# ============================================================================
+# 碎片判据
+# ============================================================================
+
+[fragment]
+# 硬长度上界：文本长度 ≤ 此值直接判为碎片，不再往下判。
+# 1 意味着「只挡住空字符串与单字符」——四层判据的其余三层负责真正的过滤。
+hard_max_chars = 1
+
+# 是否启用纯应答词判据（「好的」「明白了」「收到」）。
+ack_whitelist_enabled = true
+
+# 是否启用裸指代判据（「这个」「那个」「上面说的」）。
+bare_reference_enabled = true
+
+# 内容的最小字符数：低于此值判为碎片。0 = 不设下界（交给上面三层）。
+min_content_chars = 0
+
+# 自定义应答词表；不写则用内置默认表。
+# ack_words = ["好的", "明白了", "收到"]
+
+# 自定义裸指代表；不写则用内置默认表。
+# bare_references = ["这个", "那个", "上面说的"]
+
+# 外部词典路径（用于分词，也用于上面的词表）。
+# 不写则用内置的 jieba 默认词典 + 领域词表。
+# lexicon_path = "config/fragment_lexicon.toml"
+
+
+# ============================================================================
+# 决策小模型（Jev-Style GGUF）
+# ============================================================================
+
+[decision_model]
+# 默认关闭。开启需要 judge_backend = "decision_model" 与 judge-decision feature。
+#
+# 它做的事：把「候选文本 + 各候选球摘要」渲染成多选格式，
+# 用 slot logits 一次性给所有候选打分——n 个候选只跑一次前向，
+# 而不是 n 次二分类。
+enabled = false
+
+# 模型路径。留空则后端报错。建议 Q4_K_M（529 MB），Q8_0 精度更高但慢一倍。
 model_path = ""
-n_threads = 0        # 0 = 由 llama.cpp 按核数自己定
-n_ctx = 0            # 0 = 用模型自带的最大上下文
-# softmax 温度，必须与 GGUF 的 readout_config.json 一致
-# 当前值来自 Jev-Style-0.8B-Decision-v3 的 temperatures.global
+
+# 线程数；0 = 由 llama.cpp 按核数自己定。
+n_threads = 0
+
+# 上下文长度；0 = 用模型自带的最大上下文。
+n_ctx = 0
+
+# softmax 温度，必须与 GGUF 的 readout_config.json 一致。
+# 当前值来自 Jev-Style-0.8B-Decision-v3 的 temperatures.global。
 temperature = 0.8800546821789332
-max_options = 20     # 送入模型的候选上限（含「都不属于」）
+
+# 送入模型的候选上限（含「都不属于」）。
+max_options = 20
+
+# 渲染时保留的对话状态字符数。
 max_state_chars = 2048
+
+# 「都不属于」选项的标签文本。
 none_option_label = "不属于任何已有记忆"
+
+# 解码超时（毫秒）。超时即放弃这次判定，回落到规则结果。
 decode_timeout_ms = 30000
-# 启动时校验三个 slot 文本各自编码为单 token 且 id 匹配
+
+# 启动时校验三个 slot 文本各自编码为单 token 且 id 匹配。
+# 不一致直接报错而不是跑出错误分数。
 verify_slot_tokens = true
-token_yes = 9542     # " yes"
-token_no = 874       # " no"
-token_arrow = 1411   # " ->"
+
+# 三个 slot token 的 id，必须与 GGUF 的 readout_config.json 一致。
+token_yes = 9542      # " yes"
+token_no = 874        # " no"
+token_arrow = 1411    # " ->"
+
 # 卸载到 GPU 的层数；不写 = 按编译特性自动。
 # 判别每次要跑 20 个选项的 slot logits，是三者里最重的，GPU 收益最明显。
 # n_gpu_layers = 24

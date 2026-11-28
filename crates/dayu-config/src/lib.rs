@@ -3,6 +3,31 @@
 //! TOML 解析 → ConfigSnapshot → arc-swap 热更新。
 //! 所有系数、阈值、预算可配置。
 //!
+//! # 约束：`config/default.toml` 必须与 `Config::default()` 完全一致
+//!
+//! `config/default.toml` 是**全部配置项的唯一清单**：它的每一行都是一个
+//! 可调项，它的每个值都等于代码里的默认值。这不是靠人记住，是靠测试锁住：
+//!
+//! - `tests/default_toml.rs::matches_default` 逐字段比对 toml 与
+//!   `Config::default()`。给 `Config` 或任一子结构体**新增字段**却没往
+//!   toml 里加，这个测试就红；**改默认值**却没同步 toml，也红。
+//! - `tests/visual_toml.rs` 锁 `config/visual.toml` 的 `_base` 继承。
+//!
+//! 所以改配置的完整流程是：
+//!   1. 改 `crates/dayu-domain/src/types/config.rs`（字段 + `Default`）；
+//!   2. 同步 `config/default.toml`（值 + 一行注释说明「为什么是这个数」）；
+//!   3. `./build.sh cargo 'test -p dayu-config'` 验证两者一致。
+//!
+//! 第 2 步的注释不是可选项：这个文件存在的意义就是「打开就能看懂每个
+//! 参数在管什么、默认值怎么来的」。只有数字没有理由的配置清单，读的人
+//! 只能靠猜。
+//!
+//! # 分层：default 是清单，visual 是覆盖
+//!
+//! `config/visual.toml` 用 `_base = "default.toml"` 继承全量默认值，
+//! 只覆盖「连哪个嵌入服务」四行（见 `load_toml_with_base`）。
+//! 这样清单可以保持「每个值都是默认值」的纯度，而预设仍能开箱即用。
+//!
 //! 热更新（`reload` / `update`）会把磁盘上的旧配置备份成
 //! `{文件名}.{时间戳}.bak`，再把新配置规范化写回原路径。
 //! 备份保留用户手写的注释与字段顺序；写回的是 `toml::to_string_pretty`
@@ -36,6 +61,73 @@ pub enum ConfigError {
 }
 
 // ============================================================
+// 带 base 的 TOML 加载
+// ============================================================
+
+/// 读 TOML，若顶层有 `_base = "相对路径"`，先读 base 再用本文件覆盖。
+///
+/// 为什么需要：`config/default.toml` 被定位成「全部配置项的唯一清单」，
+/// 它的每个值都等于 `Config::default()`。但可视化预设需要 4 个覆盖
+/// （http 后端 + 地址 + 密钥 + 模型名），如果直接写在 `default.toml` 里，
+/// 清单就不再等于默认值，两个用途互相污染。
+///
+/// 所以拆成两层：`default.toml` 是清单（全量、纯默认值），
+/// `visual.toml` 只有 `_base = "default.toml"` 加 4 行覆盖。
+///
+/// 合并语义是**递归覆盖**：表递归，数组和标量整体替换。不做深合并数组——
+/// 数组深合并会让「想删掉 base 里的一个元素」变成不可能。
+fn load_toml_with_base(path: &Path) -> Result<Config, ConfigError> {
+    let content = std::fs::read_to_string(path)?;
+    let mut value: toml::Value = toml::from_str(&content)?;
+
+    let base_name = value
+        .as_table()
+        .and_then(|t| t.get("_base"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+
+    if let Some(name) = base_name {
+        let base_path = path.parent().unwrap_or_else(|| Path::new(".")).join(&name);
+        let base_content = std::fs::read_to_string(&base_path).map_err(|e| {
+            ConfigError::Validation(format!(
+                "{} 声明了 _base = \"{name}\"，但读不到 {}: {e}",
+                path.display(),
+                base_path.display()
+            ))
+        })?;
+        let base_value: toml::Value = toml::from_str(&base_content)?;
+        value = merge_toml(base_value, value);
+    }
+
+    // `_base` 不是 Config 的字段，必须去掉，否则 toml 反序列化会因未知字段
+    // 静默忽略——静默忽略本身不报错，但留着会让下一次 `to_string` 把它写回去。
+    if let Some(t) = value.as_table_mut() {
+        t.remove("_base");
+    }
+
+    value
+        .try_into::<Config>()
+        .map_err(|e| ConfigError::Validation(format!("{} 字段类型不匹配: {e}", path.display())))
+}
+
+/// 递归覆盖：`over` 里的每个键覆盖 `base` 的同名键；两边都是表时递归。
+fn merge_toml(base: toml::Value, over: toml::Value) -> toml::Value {
+    match (base, over) {
+        (toml::Value::Table(mut b), toml::Value::Table(o)) => {
+            for (k, v) in o {
+                let merged = match b.remove(&k) {
+                    Some(old) => merge_toml(old, v),
+                    None => v,
+                };
+                b.insert(k, merged);
+            }
+            toml::Value::Table(b)
+        }
+        (_, over) => over,
+    }
+}
+
+// ============================================================
 // ConfigManager
 // ============================================================
 
@@ -60,8 +152,7 @@ impl ConfigManager {
 
     /// 从 TOML 文件加载配置，失败时回退到默认值
     pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
-        let content = std::fs::read_to_string(path)?;
-        let mut config: Config = toml::from_str(&content)?;
+        let mut config = load_toml_with_base(path)?;
         // 词表是独立文件，解析主配置后再加载——`FragmentConfig` 里只存路径，
         // 不把几百个词塞进 base.toml。
         load_fragment_lexicon(&mut config)?;

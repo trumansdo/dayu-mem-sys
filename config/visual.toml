@@ -1,0 +1,20 @@
+# 可视化 / 本地开发配置
+#
+# 继承 `config/default.toml`（全量配置清单，每个值都等于 `Config::default()`），
+# 只覆盖「默认值不可用」的四项——代码默认的 onnx 后端需要本地模型文件，
+# 而本地开发通常已经有 LM Studio / Ollama 在跑。
+#
+# 用法：
+#   ./build.sh serve           # --preset serve 也用这份
+#   dayu-serve --preset visual --config config/visual.toml
+#
+# 想接自己的服务：复制本文件成 `config/local.toml` 再改——
+# 那个文件名已在 .gitignore 里，不会误提交。
+#
+# 合并语义：递归覆盖。这里没写的字段全部来自 default.toml。
+_base = "default.toml"
+
+embedding_backend = "http"
+embedding_api_base = "http://127.0.0.1:1234/v1"
+embedding_api_key = "lm-studio"
+embedding_api_model = "text-embedding-qwen3-embedding-0.6b"

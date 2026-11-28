@@ -18,7 +18,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'check-ws', 'check-judge', 'test', 'test-ws', 'test-judge', 'test-rust', 'test-run', 'probe', 'compare', 'corpus-eval', 'clippy', 'build', 'example', 'eval', 'locomo-starts', 'diag', 'serve', 'serve-gguf')]
+    [ValidateSet('check', 'check-ws', 'check-judge', 'test', 'test-ws', 'test-judge', 'test-rust', 'test-run', 'cargo', 'probe', 'compare', 'corpus-eval', 'clippy', 'build', 'example', 'eval', 'locomo-starts', 'diag', 'serve', 'serve-gguf')]
     [string]$Task = '',
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest
@@ -103,6 +103,15 @@ switch ($Task) {
     # 修复过的 PATH/INCLUDE/LIB 下链接，直接 cargo 会因 UCRT 符号不匹配失败。
     'test-rust' { cargo test -p dayu-verification -- @Rest }
     'test-run'  { cargo run -p dayu-verification -- @Rest }
+    # 透传：在 build.ps1 修复过的环境里跑任意 cargo 命令
+    #
+    # 用法（必须把整个命令当一个字符串传，否则 PowerShell 会把 -p 之类
+    # 当成 build.ps1 自己的参数）：
+    #   ./build.sh cargo 'test -p dayu-config --test default_toml'
+    #
+    # 存在的理由：bash 直调 cargo 会因 PATH 重写找不到 link.exe，
+    # 而给每个 crate 都开一个 task 不可持续。
+    'cargo'     { Invoke-Expression ('cargo ' + ($Rest -join ' ')) }
     'clippy'   { cargo clippy --workspace --all-targets -- -D warnings }
     'build'    { cargo build -p dayu-embedding --features gguf }
     'example'  { cargo run -p dayu-embedding --features gguf --example gguf_demo }
@@ -112,7 +121,7 @@ switch ($Task) {
     'serve'    { cargo build -p dayu-serve --release --features gguf }
     'serve-gguf' { cargo check -p dayu-serve --features gguf }
     default {
-        Write-Host 'Usage: build.ps1 [check|check-ws|check-judge|test|test-ws|test-judge|test-rust|test-run|probe|compare|corpus-eval|clippy|build|example|eval|locomo-starts|diag|serve|serve-gguf]'
+        Write-Host 'Usage: build.ps1 [check|check-ws|check-judge|test|test-ws|test-judge|test-rust|test-run|cargo|probe|compare|corpus-eval|clippy|build|example|eval|locomo-starts|diag|serve|serve-gguf]'
         exit 1
     }
 }

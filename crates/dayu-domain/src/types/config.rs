@@ -68,6 +68,16 @@ impl<'de> Deserialize<'de> for GpuLayers {
 ///
 /// `#[serde(default)]`：任何缺失字段均回落到 `Default`，
 /// 新增配置项不会让旧配置文件加载失败。
+///
+/// # 加字段时必须做的事
+///
+/// `config/default.toml` 是本结构体（含所有子结构体）的**全量清单**。
+/// 在这里加一个字段，就必须同步在那边加一行，否则
+/// `crates/dayu-config/tests/default_toml.rs::matches_default` 会红。
+/// 改默认值同理——那个测试逐字段比对两边。
+///
+/// 这不是形式主义：`content_list_max` 曾经被硬编码成 100 而文档写 5，
+/// 两者分叉了半年没人发现，因为没有任何机制在比对「文档/配置」与「代码」。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {

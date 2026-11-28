@@ -32,7 +32,13 @@ impl Preset {
             Self::Serve => ("127.0.0.1:7788", true, false),
         };
         Resolved {
-            config: PathBuf::from("config/default.toml"),
+            // 可视化与长期服务用 visual.toml：它 `_base` 到 default.toml，
+            // 只覆盖「连哪个嵌入服务」四行。评测用纯 default.toml，
+            // 因为评测脚本会自己指定后端与模型，不该被可视化配置干扰。
+            config: match self {
+                Self::Eval => PathBuf::from("config/default.toml"),
+                Self::Visual | Self::Serve => PathBuf::from("config/visual.toml"),
+            },
             store_dir: PathBuf::from("out/serve-store"),
             listen: listen
                 .parse()
