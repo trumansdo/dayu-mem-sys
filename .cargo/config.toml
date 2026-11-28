@@ -1,22 +1,46 @@
 # 仓库级 cargo 配置
 #
-# 注意：**这里不要设 linker**。
+# ## 为什么这里要写 [build] rustflags
 #
-# 全局 `D:\dev_program\rust\.cargo\config.toml` 的 `[build] rustflags` 里写死了
-# `-C linker=rust-lld.exe`，而 `[build] rustflags` 会覆盖任何
-# `[target.<triple>] linker` 设置。仓库级的 target 段因此无效。
-#
-# zstd-sys 的 C 代码需要 UCRT 静态库符号（`_wassert` / `qsort_s`），
-# rust-lld 没有对应的 import library，会报：
+# `zstd-sys` 的 C 代码引用 UCRT 静态库符号（`_wassert` / `qsort_s`），它们
+# 只以静态库（`libucrt.lib`）形式存在，没有对应的 import library。Rust 在
+# x86_64-pc-windows-msvc 上默认用 `rust-lld`，会报：
 #
 #   rust-lld: error: undefined symbol: __declspec(dllimport) _wassert
+#   NOTE: a relevant symbol '_wassert' is available in
+#         ...\libucrt.lib but cannot be used because it is not an import library.
 #
-# 解决办法由 `build.ps1` 通过 `$env:RUSTFLAGS` 覆盖（环境变量优先级最高）：
+# MSVC 自带的 `link.exe` 能正确处理静态 UCRT。
 #
-#   $env:RUSTFLAGS = '-C target-cpu=native -C linker=link.exe'
+# ## 为什么不能只写 [target.*] linker
 #
-# 所以任何构建都必须走 `./build.sh`，不能直接 `cargo build`。
+# 全局 `D:\dev_program\rust\.cargo\config.toml` 里有：
+#
+#   [build]
+#   rustflags = ["-C", "target-cpu=native", "-C", "linker=rust-lld.exe"]
+#
+#   [target.x86_64-pc-windows-msvc]
+#   linker = "rust-lld.exe"
+#
+# `rustflags` 里的 `-C linker=` 是命令行参数，优先级高于 `[target.*] linker`。
+# 所以仓库里只写 `[target.x86_64-pc-windows-msvc] linker = "link.exe"` 会被
+# 全局的 rustflags 压住，无效。
+#
+# ## 覆盖方式
+#
+# Cargo 的配置按 **key** 合并：不同 key 从不同层级取（所以 `[build] jobs = 8`
+# 仍然来自全局），但**同一个 key 是整体替换**。因此在仓库里重写
+# `[build] rustflags` 会完全取代全局那个数组——需要自己把 `target-cpu=native`
+# 补回来。
+#
+# 代价：切换 linker 会让 cargo fingerprint 失效，触发一次全量重编。一次性成本。
 
 [alias]
 # `cargo xt <子命令>` → 测试系统入口
 xt = "run -q -p dayu-test --"
+
+[build]
+rustflags = [
+    "-C", "target-cpu=native",
+    "-C", "linker=link.exe",
+]

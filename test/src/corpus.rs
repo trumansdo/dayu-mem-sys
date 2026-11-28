@@ -108,9 +108,13 @@ mod tests {
     #[test]
     fn single_domain_of_two_links_both_ways() {
         let e = build_edges(&mems(&["a", "a"]));
-        // n=2：j=0 连 (0+7)%2=1，j=1 连 (1+7)%2=0，两条 k 各一次共 4 条
-        assert_eq!(e.len(), 4);
-        assert!(e.w.iter().all(|w| (0.5..=0.9).contains(w)));
+        // n=2：j=0 时 k=1 → (0+7)%2=1 有效，k=2 → (0+14)%2=0 自环跳过；
+        //       j=1 时 k=1 → (1+7)%2=0 有效，k=2 → (1+14)%2=1 自环跳过。
+        // 所以域内 2 条（双向），再加骨架 i=0 的 1 条，共 3 条。
+        assert_eq!(e.len(), 3);
+        // 域内权重 0.5~0.9，骨架权重 0.05~0.15
+        assert!(e.w.iter().any(|w| (0.5..=0.9).contains(w)));
+        assert!(e.w.iter().any(|w| *w < 0.2));
     }
 
     #[test]

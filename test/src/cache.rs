@@ -355,7 +355,12 @@ mod tests {
         }
         let mut other = meta();
         other.dim = 1024;
-        let err = Cache::open(p.clone(), other).unwrap_err().to_string();
+        // 用 match 而不是 unwrap_err：Cache 持有 File，不实现 Debug，
+        // 为了一个断言给它 derive(Debug) 不值得。
+        let err = match Cache::open(p.clone(), other) {
+            Ok(_) => panic!("身份不一致时应当报错"),
+            Err(e) => e.to_string(),
+        };
         assert!(err.contains("身份不匹配"), "实际: {err}");
         assert!(err.contains("dim"), "实际: {err}");
         let _ = std::fs::remove_file(&p);

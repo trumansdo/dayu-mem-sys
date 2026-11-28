@@ -61,13 +61,6 @@ $env:LIB = @(
 ) -join ';'
 $env:CC = $null
 $env:CXX = $null
-
-# zstd-sys 的 C 代码引用 UCRT 静态库符号（_wassert / qsort_s），rust-lld
-# 没有对应 import library。全局 config.toml 的 [build] rustflags 强制了
-# rust-lld，且 [build] rustflags 优先于任何 [target.*] linker 设置，
-# 所以只能在这里用环境变量覆盖（RUSTFLAGS 优先级最高）。
-# 同时保留全局的 target-cpu=native。
-$env:RUSTFLAGS = '-C target-cpu=native -C linker=link.exe'
 $env:CMAKE_GENERATOR = $null
 $env:CMAKE_MAKE_PROGRAM = $null
 
