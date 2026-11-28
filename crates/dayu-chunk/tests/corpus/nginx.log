@@ -1,0 +1,240 @@
+2026-11-14 14:00:00 [error] 12345#0: *1000 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.0.0, server: api.example.com
+2026-11-14 14:00:01 [crit] 12345#0: *1001 upstream prematurely closed connection while reading response header, client: 10.0.1.7, server: api.example.com
+2026-11-14 14:01:02 [crit] 12345#0: *1002 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.2.14, server: api.example.com
+2026-11-14 14:01:03 [crit] 12345#0: *1003 no live upstreams while connecting to upstream, client: 10.0.3.21, server: api.example.com
+2026-11-14 14:02:04 [crit] 12345#0: *1004 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.4.28, server: api.example.com
+2026-11-14 14:02:05 [warn] 12345#0: *1005 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.5.35, server: api.example.com
+2026-11-14 14:03:06 [crit] 12345#0: *1006 upstream prematurely closed connection while reading response header, client: 10.0.6.42, server: api.example.com
+2026-11-14 14:03:07 [error] 12345#0: *1007 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.7.49, server: api.example.com
+2026-11-14 14:04:08 [crit] 12345#0: *1008 no live upstreams while connecting to upstream, client: 10.0.8.56, server: api.example.com
+2026-11-14 14:04:09 [crit] 12345#0: *1009 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.9.63, server: api.example.com
+2026-11-14 14:05:10 [warn] 12345#0: *1010 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.10.70, server: api.example.com
+2026-11-14 14:05:11 [crit] 12345#0: *1011 upstream prematurely closed connection while reading response header, client: 10.0.11.77, server: api.example.com
+2026-11-14 14:06:12 [crit] 12345#0: *1012 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.12.84, server: api.example.com
+2026-11-14 14:06:13 [crit] 12345#0: *1013 no live upstreams while connecting to upstream, client: 10.0.13.91, server: api.example.com
+2026-11-14 14:07:14 [error] 12345#0: *1014 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.14.98, server: api.example.com
+2026-11-14 14:07:15 [warn] 12345#0: *1015 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.15.105, server: api.example.com
+2026-11-14 14:08:16 [crit] 12345#0: *1016 upstream prematurely closed connection while reading response header, client: 10.0.16.112, server: api.example.com
+2026-11-14 14:08:17 [crit] 12345#0: *1017 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.17.119, server: api.example.com
+2026-11-14 14:09:18 [crit] 12345#0: *1018 no live upstreams while connecting to upstream, client: 10.0.18.126, server: api.example.com
+2026-11-14 14:09:19 [crit] 12345#0: *1019 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.19.133, server: api.example.com
+2026-11-14 14:10:20 [warn] 12345#0: *1020 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.20.140, server: api.example.com
+2026-11-14 14:10:21 [error] 12345#0: *1021 upstream prematurely closed connection while reading response header, client: 10.0.21.147, server: api.example.com
+2026-11-14 14:11:22 [crit] 12345#0: *1022 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.22.154, server: api.example.com
+2026-11-14 14:11:23 [crit] 12345#0: *1023 no live upstreams while connecting to upstream, client: 10.0.23.161, server: api.example.com
+2026-11-14 14:12:24 [crit] 12345#0: *1024 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.24.168, server: api.example.com
+2026-11-14 14:12:25 [warn] 12345#0: *1025 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.25.175, server: api.example.com
+2026-11-14 14:13:26 [crit] 12345#0: *1026 upstream prematurely closed connection while reading response header, client: 10.0.26.182, server: api.example.com
+2026-11-14 14:13:27 [crit] 12345#0: *1027 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.27.189, server: api.example.com
+2026-11-14 14:14:28 [error] 12345#0: *1028 no live upstreams while connecting to upstream, client: 10.0.28.196, server: api.example.com
+2026-11-14 14:14:29 [crit] 12345#0: *1029 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.29.203, server: api.example.com
+2026-11-14 14:15:30 [warn] 12345#0: *1030 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.30.210, server: api.example.com
+2026-11-14 14:15:31 [crit] 12345#0: *1031 upstream prematurely closed connection while reading response header, client: 10.0.31.217, server: api.example.com
+2026-11-14 14:16:32 [crit] 12345#0: *1032 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.32.224, server: api.example.com
+2026-11-14 14:16:33 [crit] 12345#0: *1033 no live upstreams while connecting to upstream, client: 10.0.33.231, server: api.example.com
+2026-11-14 14:17:34 [crit] 12345#0: *1034 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.34.238, server: api.example.com
+2026-11-14 14:17:35 [error] 12345#0: *1035 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.35.245, server: api.example.com
+2026-11-14 14:18:36 [crit] 12345#0: *1036 upstream prematurely closed connection while reading response header, client: 10.0.36.252, server: api.example.com
+2026-11-14 14:18:37 [crit] 12345#0: *1037 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.37.3, server: api.example.com
+2026-11-14 14:19:38 [crit] 12345#0: *1038 no live upstreams while connecting to upstream, client: 10.0.38.10, server: api.example.com
+2026-11-14 14:19:39 [crit] 12345#0: *1039 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.39.17, server: api.example.com
+2026-11-14 14:20:40 [warn] 12345#0: *1040 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.40.24, server: api.example.com
+2026-11-14 14:20:41 [crit] 12345#0: *1041 upstream prematurely closed connection while reading response header, client: 10.0.41.31, server: api.example.com
+2026-11-14 14:21:42 [error] 12345#0: *1042 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.42.38, server: api.example.com
+2026-11-14 14:21:43 [crit] 12345#0: *1043 no live upstreams while connecting to upstream, client: 10.0.43.45, server: api.example.com
+2026-11-14 14:22:44 [crit] 12345#0: *1044 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.44.52, server: api.example.com
+2026-11-14 14:22:45 [warn] 12345#0: *1045 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.45.59, server: api.example.com
+2026-11-14 14:23:46 [crit] 12345#0: *1046 upstream prematurely closed connection while reading response header, client: 10.0.46.66, server: api.example.com
+2026-11-14 14:23:47 [crit] 12345#0: *1047 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.47.73, server: api.example.com
+2026-11-14 14:24:48 [crit] 12345#0: *1048 no live upstreams while connecting to upstream, client: 10.0.48.80, server: api.example.com
+2026-11-14 14:24:49 [error] 12345#0: *1049 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.49.87, server: api.example.com
+2026-11-14 14:25:50 [warn] 12345#0: *1050 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.50.94, server: api.example.com
+2026-11-14 14:25:51 [crit] 12345#0: *1051 upstream prematurely closed connection while reading response header, client: 10.0.51.101, server: api.example.com
+2026-11-14 14:26:52 [crit] 12345#0: *1052 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.52.108, server: api.example.com
+2026-11-14 14:26:53 [crit] 12345#0: *1053 no live upstreams while connecting to upstream, client: 10.0.53.115, server: api.example.com
+2026-11-14 14:27:54 [crit] 12345#0: *1054 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.54.122, server: api.example.com
+2026-11-14 14:27:55 [warn] 12345#0: *1055 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.55.129, server: api.example.com
+2026-11-14 14:28:56 [error] 12345#0: *1056 upstream prematurely closed connection while reading response header, client: 10.0.56.136, server: api.example.com
+2026-11-14 14:28:57 [crit] 12345#0: *1057 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.57.143, server: api.example.com
+2026-11-14 14:29:58 [crit] 12345#0: *1058 no live upstreams while connecting to upstream, client: 10.0.58.150, server: api.example.com
+2026-11-14 14:29:59 [crit] 12345#0: *1059 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.59.157, server: api.example.com
+2026-11-14 14:30:00 [warn] 12345#0: *1060 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.60.164, server: api.example.com
+2026-11-14 14:30:01 [crit] 12345#0: *1061 upstream prematurely closed connection while reading response header, client: 10.0.61.171, server: api.example.com
+2026-11-14 14:31:02 [crit] 12345#0: *1062 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.62.178, server: api.example.com
+2026-11-14 14:31:03 [error] 12345#0: *1063 no live upstreams while connecting to upstream, client: 10.0.63.185, server: api.example.com
+2026-11-14 14:32:04 [crit] 12345#0: *1064 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.64.192, server: api.example.com
+2026-11-14 14:32:05 [warn] 12345#0: *1065 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.65.199, server: api.example.com
+2026-11-14 14:33:06 [crit] 12345#0: *1066 upstream prematurely closed connection while reading response header, client: 10.0.66.206, server: api.example.com
+2026-11-14 14:33:07 [crit] 12345#0: *1067 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.67.213, server: api.example.com
+2026-11-14 14:34:08 [crit] 12345#0: *1068 no live upstreams while connecting to upstream, client: 10.0.68.220, server: api.example.com
+2026-11-14 14:34:09 [crit] 12345#0: *1069 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.69.227, server: api.example.com
+2026-11-14 14:35:10 [error] 12345#0: *1070 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.70.234, server: api.example.com
+2026-11-14 14:35:11 [crit] 12345#0: *1071 upstream prematurely closed connection while reading response header, client: 10.0.71.241, server: api.example.com
+2026-11-14 14:36:12 [crit] 12345#0: *1072 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.72.248, server: api.example.com
+2026-11-14 14:36:13 [crit] 12345#0: *1073 no live upstreams while connecting to upstream, client: 10.0.73.255, server: api.example.com
+2026-11-14 14:37:14 [crit] 12345#0: *1074 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.74.6, server: api.example.com
+2026-11-14 14:37:15 [warn] 12345#0: *1075 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.75.13, server: api.example.com
+2026-11-14 14:38:16 [crit] 12345#0: *1076 upstream prematurely closed connection while reading response header, client: 10.0.76.20, server: api.example.com
+2026-11-14 14:38:17 [error] 12345#0: *1077 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.77.27, server: api.example.com
+2026-11-14 14:39:18 [crit] 12345#0: *1078 no live upstreams while connecting to upstream, client: 10.0.78.34, server: api.example.com
+2026-11-14 14:39:19 [crit] 12345#0: *1079 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.79.41, server: api.example.com
+2026-11-14 14:40:20 [warn] 12345#0: *1080 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.80.48, server: api.example.com
+2026-11-14 14:40:21 [crit] 12345#0: *1081 upstream prematurely closed connection while reading response header, client: 10.0.81.55, server: api.example.com
+2026-11-14 14:41:22 [crit] 12345#0: *1082 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.82.62, server: api.example.com
+2026-11-14 14:41:23 [crit] 12345#0: *1083 no live upstreams while connecting to upstream, client: 10.0.83.69, server: api.example.com
+2026-11-14 14:42:24 [error] 12345#0: *1084 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.84.76, server: api.example.com
+2026-11-14 14:42:25 [warn] 12345#0: *1085 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.85.83, server: api.example.com
+2026-11-14 14:43:26 [crit] 12345#0: *1086 upstream prematurely closed connection while reading response header, client: 10.0.86.90, server: api.example.com
+2026-11-14 14:43:27 [crit] 12345#0: *1087 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.87.97, server: api.example.com
+2026-11-14 14:44:28 [crit] 12345#0: *1088 no live upstreams while connecting to upstream, client: 10.0.88.104, server: api.example.com
+2026-11-14 14:44:29 [crit] 12345#0: *1089 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.89.111, server: api.example.com
+2026-11-14 14:45:30 [warn] 12345#0: *1090 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.90.118, server: api.example.com
+2026-11-14 14:45:31 [error] 12345#0: *1091 upstream prematurely closed connection while reading response header, client: 10.0.91.125, server: api.example.com
+2026-11-14 14:46:32 [crit] 12345#0: *1092 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.92.132, server: api.example.com
+2026-11-14 14:46:33 [crit] 12345#0: *1093 no live upstreams while connecting to upstream, client: 10.0.93.139, server: api.example.com
+2026-11-14 14:47:34 [crit] 12345#0: *1094 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.94.146, server: api.example.com
+2026-11-14 14:47:35 [warn] 12345#0: *1095 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.95.153, server: api.example.com
+2026-11-14 14:48:36 [crit] 12345#0: *1096 upstream prematurely closed connection while reading response header, client: 10.0.96.160, server: api.example.com
+2026-11-14 14:48:37 [crit] 12345#0: *1097 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.97.167, server: api.example.com
+2026-11-14 14:49:38 [error] 12345#0: *1098 no live upstreams while connecting to upstream, client: 10.0.98.174, server: api.example.com
+2026-11-14 14:49:39 [crit] 12345#0: *1099 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.99.181, server: api.example.com
+2026-11-14 14:50:40 [warn] 12345#0: *1100 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.100.188, server: api.example.com
+2026-11-14 14:50:41 [crit] 12345#0: *1101 upstream prematurely closed connection while reading response header, client: 10.0.101.195, server: api.example.com
+2026-11-14 14:51:42 [crit] 12345#0: *1102 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.102.202, server: api.example.com
+2026-11-14 14:51:43 [crit] 12345#0: *1103 no live upstreams while connecting to upstream, client: 10.0.103.209, server: api.example.com
+2026-11-14 14:52:44 [crit] 12345#0: *1104 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.104.216, server: api.example.com
+2026-11-14 14:52:45 [error] 12345#0: *1105 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.105.223, server: api.example.com
+2026-11-14 14:53:46 [crit] 12345#0: *1106 upstream prematurely closed connection while reading response header, client: 10.0.106.230, server: api.example.com
+2026-11-14 14:53:47 [crit] 12345#0: *1107 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.107.237, server: api.example.com
+2026-11-14 14:54:48 [crit] 12345#0: *1108 no live upstreams while connecting to upstream, client: 10.0.108.244, server: api.example.com
+2026-11-14 14:54:49 [crit] 12345#0: *1109 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.109.251, server: api.example.com
+2026-11-14 14:55:50 [warn] 12345#0: *1110 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.110.2, server: api.example.com
+2026-11-14 14:55:51 [crit] 12345#0: *1111 upstream prematurely closed connection while reading response header, client: 10.0.111.9, server: api.example.com
+2026-11-14 14:56:52 [error] 12345#0: *1112 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.112.16, server: api.example.com
+2026-11-14 14:56:53 [crit] 12345#0: *1113 no live upstreams while connecting to upstream, client: 10.0.113.23, server: api.example.com
+2026-11-14 14:57:54 [crit] 12345#0: *1114 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.114.30, server: api.example.com
+2026-11-14 14:57:55 [warn] 12345#0: *1115 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.115.37, server: api.example.com
+2026-11-14 14:58:56 [crit] 12345#0: *1116 upstream prematurely closed connection while reading response header, client: 10.0.116.44, server: api.example.com
+2026-11-14 14:58:57 [crit] 12345#0: *1117 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.117.51, server: api.example.com
+2026-11-14 14:59:58 [crit] 12345#0: *1118 no live upstreams while connecting to upstream, client: 10.0.118.58, server: api.example.com
+2026-11-14 14:59:59 [error] 12345#0: *1119 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.119.65, server: api.example.com
+2026-11-14 15:00:00 [warn] 12345#0: *1120 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.120.72, server: api.example.com
+2026-11-14 15:00:01 [crit] 12345#0: *1121 upstream prematurely closed connection while reading response header, client: 10.0.121.79, server: api.example.com
+2026-11-14 15:01:02 [crit] 12345#0: *1122 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.122.86, server: api.example.com
+2026-11-14 15:01:03 [crit] 12345#0: *1123 no live upstreams while connecting to upstream, client: 10.0.123.93, server: api.example.com
+2026-11-14 15:02:04 [crit] 12345#0: *1124 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.124.100, server: api.example.com
+2026-11-14 15:02:05 [warn] 12345#0: *1125 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.125.107, server: api.example.com
+2026-11-14 15:03:06 [error] 12345#0: *1126 upstream prematurely closed connection while reading response header, client: 10.0.126.114, server: api.example.com
+2026-11-14 15:03:07 [crit] 12345#0: *1127 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.127.121, server: api.example.com
+2026-11-14 15:04:08 [crit] 12345#0: *1128 no live upstreams while connecting to upstream, client: 10.0.128.128, server: api.example.com
+2026-11-14 15:04:09 [crit] 12345#0: *1129 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.129.135, server: api.example.com
+2026-11-14 15:05:10 [warn] 12345#0: *1130 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.130.142, server: api.example.com
+2026-11-14 15:05:11 [crit] 12345#0: *1131 upstream prematurely closed connection while reading response header, client: 10.0.131.149, server: api.example.com
+2026-11-14 15:06:12 [crit] 12345#0: *1132 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.132.156, server: api.example.com
+2026-11-14 15:06:13 [error] 12345#0: *1133 no live upstreams while connecting to upstream, client: 10.0.133.163, server: api.example.com
+2026-11-14 15:07:14 [crit] 12345#0: *1134 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.134.170, server: api.example.com
+2026-11-14 15:07:15 [warn] 12345#0: *1135 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.135.177, server: api.example.com
+2026-11-14 15:08:16 [crit] 12345#0: *1136 upstream prematurely closed connection while reading response header, client: 10.0.136.184, server: api.example.com
+2026-11-14 15:08:17 [crit] 12345#0: *1137 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.137.191, server: api.example.com
+2026-11-14 15:09:18 [crit] 12345#0: *1138 no live upstreams while connecting to upstream, client: 10.0.138.198, server: api.example.com
+2026-11-14 15:09:19 [crit] 12345#0: *1139 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.139.205, server: api.example.com
+2026-11-14 15:10:20 [error] 12345#0: *1140 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.140.212, server: api.example.com
+2026-11-14 15:10:21 [crit] 12345#0: *1141 upstream prematurely closed connection while reading response header, client: 10.0.141.219, server: api.example.com
+2026-11-14 15:11:22 [crit] 12345#0: *1142 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.142.226, server: api.example.com
+2026-11-14 15:11:23 [crit] 12345#0: *1143 no live upstreams while connecting to upstream, client: 10.0.143.233, server: api.example.com
+2026-11-14 15:12:24 [crit] 12345#0: *1144 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.144.240, server: api.example.com
+2026-11-14 15:12:25 [warn] 12345#0: *1145 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.145.247, server: api.example.com
+2026-11-14 15:13:26 [crit] 12345#0: *1146 upstream prematurely closed connection while reading response header, client: 10.0.146.254, server: api.example.com
+2026-11-14 15:13:27 [error] 12345#0: *1147 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.147.5, server: api.example.com
+2026-11-14 15:14:28 [crit] 12345#0: *1148 no live upstreams while connecting to upstream, client: 10.0.148.12, server: api.example.com
+2026-11-14 15:14:29 [crit] 12345#0: *1149 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.149.19, server: api.example.com
+2026-11-14 15:15:30 [warn] 12345#0: *1150 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.150.26, server: api.example.com
+2026-11-14 15:15:31 [crit] 12345#0: *1151 upstream prematurely closed connection while reading response header, client: 10.0.151.33, server: api.example.com
+2026-11-14 15:16:32 [crit] 12345#0: *1152 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.152.40, server: api.example.com
+2026-11-14 15:16:33 [crit] 12345#0: *1153 no live upstreams while connecting to upstream, client: 10.0.153.47, server: api.example.com
+2026-11-14 15:17:34 [error] 12345#0: *1154 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.154.54, server: api.example.com
+2026-11-14 15:17:35 [warn] 12345#0: *1155 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.155.61, server: api.example.com
+2026-11-14 15:18:36 [crit] 12345#0: *1156 upstream prematurely closed connection while reading response header, client: 10.0.156.68, server: api.example.com
+2026-11-14 15:18:37 [crit] 12345#0: *1157 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.157.75, server: api.example.com
+2026-11-14 15:19:38 [crit] 12345#0: *1158 no live upstreams while connecting to upstream, client: 10.0.158.82, server: api.example.com
+2026-11-14 15:19:39 [crit] 12345#0: *1159 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.159.89, server: api.example.com
+2026-11-14 15:20:40 [warn] 12345#0: *1160 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.160.96, server: api.example.com
+2026-11-14 15:20:41 [error] 12345#0: *1161 upstream prematurely closed connection while reading response header, client: 10.0.161.103, server: api.example.com
+2026-11-14 15:21:42 [crit] 12345#0: *1162 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.162.110, server: api.example.com
+2026-11-14 15:21:43 [crit] 12345#0: *1163 no live upstreams while connecting to upstream, client: 10.0.163.117, server: api.example.com
+2026-11-14 15:22:44 [crit] 12345#0: *1164 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.164.124, server: api.example.com
+2026-11-14 15:22:45 [warn] 12345#0: *1165 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.165.131, server: api.example.com
+2026-11-14 15:23:46 [crit] 12345#0: *1166 upstream prematurely closed connection while reading response header, client: 10.0.166.138, server: api.example.com
+2026-11-14 15:23:47 [crit] 12345#0: *1167 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.167.145, server: api.example.com
+2026-11-14 15:24:48 [error] 12345#0: *1168 no live upstreams while connecting to upstream, client: 10.0.168.152, server: api.example.com
+2026-11-14 15:24:49 [crit] 12345#0: *1169 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.169.159, server: api.example.com
+2026-11-14 15:25:50 [warn] 12345#0: *1170 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.170.166, server: api.example.com
+2026-11-14 15:25:51 [crit] 12345#0: *1171 upstream prematurely closed connection while reading response header, client: 10.0.171.173, server: api.example.com
+2026-11-14 15:26:52 [crit] 12345#0: *1172 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.172.180, server: api.example.com
+2026-11-14 15:26:53 [crit] 12345#0: *1173 no live upstreams while connecting to upstream, client: 10.0.173.187, server: api.example.com
+2026-11-14 15:27:54 [crit] 12345#0: *1174 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.174.194, server: api.example.com
+2026-11-14 15:27:55 [error] 12345#0: *1175 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.175.201, server: api.example.com
+2026-11-14 15:28:56 [crit] 12345#0: *1176 upstream prematurely closed connection while reading response header, client: 10.0.176.208, server: api.example.com
+2026-11-14 15:28:57 [crit] 12345#0: *1177 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.177.215, server: api.example.com
+2026-11-14 15:29:58 [crit] 12345#0: *1178 no live upstreams while connecting to upstream, client: 10.0.178.222, server: api.example.com
+2026-11-14 15:29:59 [crit] 12345#0: *1179 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.179.229, server: api.example.com
+2026-11-14 15:30:00 [warn] 12345#0: *1180 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.180.236, server: api.example.com
+2026-11-14 15:30:01 [crit] 12345#0: *1181 upstream prematurely closed connection while reading response header, client: 10.0.181.243, server: api.example.com
+2026-11-14 15:31:02 [error] 12345#0: *1182 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.182.250, server: api.example.com
+2026-11-14 15:31:03 [crit] 12345#0: *1183 no live upstreams while connecting to upstream, client: 10.0.183.1, server: api.example.com
+2026-11-14 15:32:04 [crit] 12345#0: *1184 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.184.8, server: api.example.com
+2026-11-14 15:32:05 [warn] 12345#0: *1185 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.185.15, server: api.example.com
+2026-11-14 15:33:06 [crit] 12345#0: *1186 upstream prematurely closed connection while reading response header, client: 10.0.186.22, server: api.example.com
+2026-11-14 15:33:07 [crit] 12345#0: *1187 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.187.29, server: api.example.com
+2026-11-14 15:34:08 [crit] 12345#0: *1188 no live upstreams while connecting to upstream, client: 10.0.188.36, server: api.example.com
+2026-11-14 15:34:09 [error] 12345#0: *1189 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.189.43, server: api.example.com
+2026-11-14 15:35:10 [warn] 12345#0: *1190 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.190.50, server: api.example.com
+2026-11-14 15:35:11 [crit] 12345#0: *1191 upstream prematurely closed connection while reading response header, client: 10.0.191.57, server: api.example.com
+2026-11-14 15:36:12 [crit] 12345#0: *1192 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.192.64, server: api.example.com
+2026-11-14 15:36:13 [crit] 12345#0: *1193 no live upstreams while connecting to upstream, client: 10.0.193.71, server: api.example.com
+2026-11-14 15:37:14 [crit] 12345#0: *1194 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.194.78, server: api.example.com
+2026-11-14 15:37:15 [warn] 12345#0: *1195 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.195.85, server: api.example.com
+2026-11-14 15:38:16 [error] 12345#0: *1196 upstream prematurely closed connection while reading response header, client: 10.0.196.92, server: api.example.com
+2026-11-14 15:38:17 [crit] 12345#0: *1197 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.197.99, server: api.example.com
+2026-11-14 15:39:18 [crit] 12345#0: *1198 no live upstreams while connecting to upstream, client: 10.0.198.106, server: api.example.com
+2026-11-14 15:39:19 [crit] 12345#0: *1199 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.199.113, server: api.example.com
+2026-11-14 15:40:20 [warn] 12345#0: *1200 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.200.120, server: api.example.com
+2026-11-14 15:40:21 [crit] 12345#0: *1201 upstream prematurely closed connection while reading response header, client: 10.0.201.127, server: api.example.com
+2026-11-14 15:41:22 [crit] 12345#0: *1202 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.202.134, server: api.example.com
+2026-11-14 15:41:23 [error] 12345#0: *1203 no live upstreams while connecting to upstream, client: 10.0.203.141, server: api.example.com
+2026-11-14 15:42:24 [crit] 12345#0: *1204 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.204.148, server: api.example.com
+2026-11-14 15:42:25 [warn] 12345#0: *1205 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.205.155, server: api.example.com
+2026-11-14 15:43:26 [crit] 12345#0: *1206 upstream prematurely closed connection while reading response header, client: 10.0.206.162, server: api.example.com
+2026-11-14 15:43:27 [crit] 12345#0: *1207 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.207.169, server: api.example.com
+2026-11-14 15:44:28 [crit] 12345#0: *1208 no live upstreams while connecting to upstream, client: 10.0.208.176, server: api.example.com
+2026-11-14 15:44:29 [crit] 12345#0: *1209 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.209.183, server: api.example.com
+2026-11-14 15:45:30 [error] 12345#0: *1210 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.210.190, server: api.example.com
+2026-11-14 15:45:31 [crit] 12345#0: *1211 upstream prematurely closed connection while reading response header, client: 10.0.211.197, server: api.example.com
+2026-11-14 15:46:32 [crit] 12345#0: *1212 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.212.204, server: api.example.com
+2026-11-14 15:46:33 [crit] 12345#0: *1213 no live upstreams while connecting to upstream, client: 10.0.213.211, server: api.example.com
+2026-11-14 15:47:34 [crit] 12345#0: *1214 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.214.218, server: api.example.com
+2026-11-14 15:47:35 [warn] 12345#0: *1215 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.215.225, server: api.example.com
+2026-11-14 15:48:36 [crit] 12345#0: *1216 upstream prematurely closed connection while reading response header, client: 10.0.216.232, server: api.example.com
+2026-11-14 15:48:37 [error] 12345#0: *1217 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.217.239, server: api.example.com
+2026-11-14 15:49:38 [crit] 12345#0: *1218 no live upstreams while connecting to upstream, client: 10.0.218.246, server: api.example.com
+2026-11-14 15:49:39 [crit] 12345#0: *1219 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.219.253, server: api.example.com
+2026-11-14 15:50:40 [warn] 12345#0: *1220 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.220.4, server: api.example.com
+2026-11-14 15:50:41 [crit] 12345#0: *1221 upstream prematurely closed connection while reading response header, client: 10.0.221.11, server: api.example.com
+2026-11-14 15:51:42 [crit] 12345#0: *1222 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.222.18, server: api.example.com
+2026-11-14 15:51:43 [crit] 12345#0: *1223 no live upstreams while connecting to upstream, client: 10.0.223.25, server: api.example.com
+2026-11-14 15:52:44 [error] 12345#0: *1224 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.224.32, server: api.example.com
+2026-11-14 15:52:45 [warn] 12345#0: *1225 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.225.39, server: api.example.com
+2026-11-14 15:53:46 [crit] 12345#0: *1226 upstream prematurely closed connection while reading response header, client: 10.0.226.46, server: api.example.com
+2026-11-14 15:53:47 [crit] 12345#0: *1227 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.227.53, server: api.example.com
+2026-11-14 15:54:48 [crit] 12345#0: *1228 no live upstreams while connecting to upstream, client: 10.0.228.60, server: api.example.com
+2026-11-14 15:54:49 [crit] 12345#0: *1229 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.229.67, server: api.example.com
+2026-11-14 15:55:50 [warn] 12345#0: *1230 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.230.74, server: api.example.com
+2026-11-14 15:55:51 [error] 12345#0: *1231 upstream prematurely closed connection while reading response header, client: 10.0.231.81, server: api.example.com
+2026-11-14 15:56:52 [crit] 12345#0: *1232 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.232.88, server: api.example.com
+2026-11-14 15:56:53 [crit] 12345#0: *1233 no live upstreams while connecting to upstream, client: 10.0.233.95, server: api.example.com
+2026-11-14 15:57:54 [crit] 12345#0: *1234 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.234.102, server: api.example.com
+2026-11-14 15:57:55 [warn] 12345#0: *1235 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.235.109, server: api.example.com
+2026-11-14 15:58:56 [crit] 12345#0: *1236 upstream prematurely closed connection while reading response header, client: 10.0.236.116, server: api.example.com
+2026-11-14 15:58:57 [crit] 12345#0: *1237 recv() failed (104: Connection reset by peer) while reading response header, client: 10.0.237.123, server: api.example.com
+2026-11-14 15:59:58 [error] 12345#0: *1238 no live upstreams while connecting to upstream, client: 10.0.238.130, server: api.example.com
+2026-11-14 15:59:59 [crit] 12345#0: *1239 SSL_do_handshake() failed (SSL: error:14094410) while SSL handshaking, client: 10.0.239.137, server: api.example.com

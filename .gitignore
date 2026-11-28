@@ -21,6 +21,8 @@ Cargo.lock.bak
 # 日志与指标（每次都新写，无对比价值）
 logs/
 *.log
+# 例外：切分测试的输入语料，文件名带 .log 但不是日志
+!crates/dayu-chunk/tests/corpus/*.log
 
 # 本地真实配置含密钥，禁止入库（模板见 test/config/http.example.toml）
 test/config/http.toml
@@ -42,15 +44,8 @@ test/data/*
 # 一次运行 = 一个自包含目录。整目录可删，零损失。
 test/artifacts/
 
-# ---- 重构前的评测产物（test/memory-eval/）----
-# 只保留报告与配置快照，排除库、日志、向量缓存
-test/memory-eval/*/store/
-test/memory-eval/*/logs/
-test/memory-eval/*/cache/
-test/memory-eval/*/serve.log
-
-# ---- 重构前的历史产物（test/out/）----
-# 保留在磁盘供离线分析，但不入库
+# ---- 重构前的产物目录（已删除，规则保留防止误建）----
+test/memory-eval/
 test/out/
 
 # napi 构建产物
@@ -89,5 +84,12 @@ web/dist/.trunk-lock
 # 正式数据不放这里——`test/data/corpus/l1/` 是**正式测试资产**，必须入库。
 .tmp/
 
-# 场景测试的派生产物：29 MB × 5 档，随时可从源 jsonl 重新生成
-# （test/code/scenario/scenario-gen.cjs）
+# ---- 模型权重（从模型重新导出，不入库）----
+# 提取方法见 llama-multivec/docs/05-colbert投影层.md
+/weights/
+*.f16
+
+# ---- 临时构建日志 ----
+# `cargo build > _cmbuild.log 2>&1` 这类排查用的重定向输出
+_cmbuild.log
+_build.log
