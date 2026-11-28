@@ -56,5 +56,17 @@ pub const METRIC_REINFORCED_BALL_COUNT: &str = "reinforced_ball_count";
 /// 结算强化管道数量
 pub const METRIC_REINFORCED_PIPE_COUNT: &str = "reinforced_pipe_count";
 
+/// 流动到达的最大深度（跳数）
+///
+/// 与 `lit_ball_count` 对照：点亮很多球但深度只有 1，说明水只在起始球周围打转、
+/// 没沿管道扩散；深度很高但点亮很少，说明走了单条细长的联想链。
+pub const METRIC_FLOW_DEPTH_REACHED: &str = "flow_depth_reached";
+
+/// 新建管道的来源（标签 `source`：`new_ball` | `co_activation` | `offline`）
+///
+/// 如果 90% 来自 `new_ball`、共激活和离线补边几乎不触发，说明图结构在
+/// 「新建时一次性定型」、缺少后续演化——这是判断「记忆网络是否真的在长」
+/// 的唯一直接证据（`docs/01` 9.8）。
+pub const METRIC_PIPE_CREATION_BY_SOURCE: &str = "pipe_creation_by_source";
 /// 单轮 recall 耗时（毫秒）
 pub const METRIC_RECALL_ELAPSED_MS: &str = "recall_elapsed_ms";

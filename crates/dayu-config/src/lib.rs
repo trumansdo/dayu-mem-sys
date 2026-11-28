@@ -11,7 +11,7 @@
 pub mod audit;
 
 use arc_swap::ArcSwap;
-use dayu_domain::types::{Config, ConsolidationConfig, MergeConfig, SplitConfig};
+use dayu_domain::types::{Config, ConsolidationConfig, DecisionModelConfig, MergeConfig, SplitConfig};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,7 +61,10 @@ impl ConfigManager {
     /// 从 TOML 文件加载配置，失败时回退到默认值
     pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
         let content = std::fs::read_to_string(path)?;
-        let config: Config = toml::from_str(&content)?;
+        let mut config: Config = toml::from_str(&content)?;
+        // 词表是独立文件，解析主配置后再加载——`FragmentConfig` 里只存路径，
+        // 不把几百个词塞进 base.toml。
+        load_fragment_lexicon(&mut config)?;
         validate_config(&config)?;
         Ok(Self {
             inner: ArcSwap::from(Arc::new(config)),
@@ -173,6 +176,39 @@ fn write_config(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 // ============================================================
 
 /// 校验配置合法性
+/// 从 `[fragment] lexicon_path` 指向的 TOML 读词表，覆盖内联默认值。
+///
+/// # 为什么单独一个文件
+///
+/// 碎片判据的词表（`ack_words` / `bare_references`）会随场景增长
+/// （客服/技术/中医各一套）。塞进 `base.toml` 会把主配置变成一张大词表，
+/// 改一个词要在几百行里找位置。单独文件后，词表可以整体替换。
+///
+/// # 为什么用 TOML 而不是 JSON
+///
+/// 与主配置同一个解析器、同一套 `serde` 派生，不需要额外依赖，
+/// 出错时的错误信息也一致。
+///
+/// # 覆盖语义
+///
+/// **替换**而非追加：配了文件就以文件为准。想保留默认词就抄进去。
+/// 空数组视为「不覆盖」——避免用户只写了一个字段时另一个被清空。
+pub fn load_fragment_lexicon(config: &mut Config) -> Result<(), ConfigError> {
+    let Some(path) = config.fragment.lexicon_path.clone() else {
+        return Ok(());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        ConfigError::Validation(format!("读词表文件失败 {}：{e}", path.display()))
+    })?;
+    let lex: dayu_domain::types::FragmentLexicon = toml::from_str(&text)?;
+    if !lex.ack_words.is_empty() {
+        config.fragment.ack_words = Some(lex.ack_words);
+    }
+    if !lex.bare_references.is_empty() {
+        config.fragment.bare_references = Some(lex.bare_references);
+    }
+    Ok(())
+}
 pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
     if config.max_flow_depth == 0 {
         return Err(ConfigError::Validation("max_flow_depth 必须 > 0".into()));
@@ -239,6 +275,14 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
             "co_activation_initial 必须在 [0,1] 范围内，当前: {}",
             c.co_activation_initial
         )));
+    }
+    // 内容列表上限：`docs/01` 2.11 说「一个球代表一件事」。0 会让球连
+    // 第一条内容都存不下，必然是个 bug；上限不封顶——那是使用者的判断，
+    // 但超过 20 基本说明该靠分裂机制（`docs/01` 3.17）拆球而不是加大上限。
+    if c.content_list_max == 0 {
+        return Err(ConfigError::Validation(
+            "create.content_list_max 必须 ≥ 1（0 会让球连第一条内容都存不下）".into(),
+        ));
     }
     // 条目 16 的联合约束：`size_init_min` 的保底必须在「第一次被注水」时仍成立，
     // 而不是只在创建瞬间成立。取 7 天作为「创建到首次被注水」的预期间隔。
@@ -372,6 +416,51 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigError> {
     validate_merge(&config.merge)?;
     validate_split(&config.split)?;
     validate_consolidation(&config.consolidation)?;
+    validate_decision_model(&config.decision_model)?;
+    Ok(())
+}
+
+/// 决策小模型（Jev-Style）校验
+///
+/// 这些参数只在 `judge_backend = "decision_model"` 时才真正生效，
+/// 但校验不区分后端——错误的配置应该在任何时候都被拒绝，
+/// 而不是等用户切到该后端才炸。
+fn validate_decision_model(c: &DecisionModelConfig) -> Result<(), ConfigError> {
+    if c.temperature <= 0.0 {
+        return Err(ConfigError::Validation(format!(
+            "decision_model.temperature 必须 > 0（0 会让 softmax 除零），当前: {}",
+            c.temperature
+        )));
+    }
+    // 至少两个选项：「都不属于」+ 一个已有球，否则无法比较
+    if c.max_options < 2 {
+        return Err(ConfigError::Validation(format!(
+            "decision_model.max_options 必须 >= 2（「都不属于」+ 至少一个候选），当前: {}",
+            c.max_options
+        )));
+    }
+    if c.max_state_chars == 0 {
+        return Err(ConfigError::Validation(
+            "decision_model.max_state_chars 必须 >= 1（0 会让状态段恒为空）".into(),
+        ));
+    }
+    if c.decode_timeout_ms == 0 {
+        return Err(ConfigError::Validation(
+            "decision_model.decode_timeout_ms 必须 >= 1".into(),
+        ));
+    }
+    if c.none_option_label.trim().is_empty() {
+        return Err(ConfigError::Validation(
+            "decision_model.none_option_label 不能为空串——它必须能作为一个选项被模型读到".into(),
+        ));
+    }
+    // 三个 slot token 必须互不相同，否则 yes/no 同 id 会让分数恒为 0
+    if c.token_yes == c.token_no {
+        return Err(ConfigError::Validation(format!(
+            "decision_model.token_yes 与 token_no 不能相同（当前都是 {}）——否则 yes/no 分数恒为 0",
+            c.token_yes
+        )));
+    }
     Ok(())
 }
 
@@ -432,7 +521,7 @@ fn validate_split(s: &SplitConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// 球合并配置校验（`docs/13-球合并机制.md` §4、§5）
+/// 球合并配置校验（`docs/32-球合并机制.md` §4、§5）
 fn validate_merge(m: &MergeConfig) -> Result<(), ConfigError> {
     // 0.8 是硬下限：实测语义反转（喜欢/不喜欢）余弦 0.828，
     // 阈值低于它必然把否定句合并掉，这类错误静默且不可逆。
@@ -527,7 +616,7 @@ impression_threshold = 0.3
         assert!(validate_config(&config).is_ok());
     }
 
-    // ---------- 球合并配置（docs/13 §4、§5）----------
+    // ---------- 球合并配置（docs/32 §4、§5）----------
 
     #[test]
     fn merge_defaults_match_design() {
@@ -880,6 +969,74 @@ max_profiles_per_round = 4
         assert!(validate_config(&config).is_err());
     }
 
+    // ---------------------------------------------------------- 决策小模型
+
+    /// 默认配置必须通过校验
+    ///
+    /// 这条是回归锁：改 `DecisionModelConfig::default()` 时如果漏了
+    /// 某个字段导致违反自己的校验，这里会立刻抓到。
+    #[test]
+    fn validate_accepts_default_decision_model() {
+        let config = Config::default();
+        assert!(validate_config(&config).is_ok());
+    }
+
+    /// 温度为 0 会让 softmax 除零
+    #[test]
+    fn validate_rejects_zero_decision_temperature() {
+        let mut config = Config::default();
+        config.decision_model.temperature = 0.0;
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// 负温度同理：softmax 的 T 必须为正
+    #[test]
+    fn validate_rejects_negative_decision_temperature() {
+        let mut config = Config::default();
+        config.decision_model.temperature = -1.0;
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// 少于两个选项就无法比较（「都不属于」+ 至少一个候选）
+    #[test]
+    fn validate_rejects_decision_max_options_below_two() {
+        let mut config = Config::default();
+        config.decision_model.max_options = 1;
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// yes/no 同 id 会让分数恒为 0
+    #[test]
+    fn validate_rejects_decision_same_yes_no_token() {
+        let mut config = Config::default();
+        config.decision_model.token_no = config.decision_model.token_yes;
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// 空的状态上限会让渲染段恒为空
+    #[test]
+    fn validate_rejects_decision_zero_state_chars() {
+        let mut config = Config::default();
+        config.decision_model.max_state_chars = 0;
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// 「都不属于」标签不能为空——它要作为一个选项被模型读到
+    #[test]
+    fn validate_rejects_decision_empty_none_label() {
+        let mut config = Config::default();
+        config.decision_model.none_option_label = "   ".into();
+        assert!(validate_config(&config).is_err());
+    }
+
+    /// 超时为 0 会让解码直接放弃
+    #[test]
+    fn validate_rejects_decision_zero_timeout() {
+        let mut config = Config::default();
+        config.decision_model.decode_timeout_ms = 0;
+        assert!(validate_config(&config).is_err());
+    }
+
     #[test]
     fn config_manager_update() {
         let mgr = ConfigManager::with_default();
@@ -889,5 +1046,65 @@ max_profiles_per_round = 4
         };
         mgr.update(new_config).unwrap();
         assert_eq!(mgr.snapshot().max_flow_depth, 7);
+    }
+
+    // ---------------------------------------------------------- 碎片词表
+
+    /// `lexicon_path` 指向的文件会替换内联默认值。
+    #[test]
+    fn fragment_lexicon_file_overrides_inline() {
+        let dir = std::env::temp_dir().join(format!("dayu_lex_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lex.toml");
+        std::fs::write(&path, "ack_words = [\"收到收到\"]
+bare_references = [\"刚才说的\"]
+").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.fragment.lexicon_path = Some(path.clone());
+        load_fragment_lexicon(&mut cfg).expect("加载词表失败");
+
+        assert_eq!(cfg.fragment.ack_words.as_deref(), Some(&["收到收到".to_string()][..]));
+        assert_eq!(cfg.fragment.bare_references.as_deref(), Some(&["刚才说的".to_string()][..]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 词表文件里只写了一个字段时，另一个字段不该被清空。
+    #[test]
+    fn fragment_lexicon_partial_file_keeps_other_side() {
+        let dir = std::env::temp_dir().join(format!("dayu_lex2_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lex.toml");
+        std::fs::write(&path, "ack_words = [\"嗯嗯\"]
+").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.fragment.bare_references = Some(vec!["内联".to_string()]);
+        cfg.fragment.lexicon_path = Some(path.clone());
+        load_fragment_lexicon(&mut cfg).expect("加载词表失败");
+
+        assert_eq!(cfg.fragment.ack_words.as_deref(), Some(&["嗯嗯".to_string()][..]));
+        // 文件没写 bare_references → 内联值保留
+        assert_eq!(cfg.fragment.bare_references.as_deref(), Some(&["内联".to_string()][..]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 没配 `lexicon_path` 时不动任何字段。
+    #[test]
+    fn fragment_lexicon_absent_is_noop() {
+        let mut cfg = Config::default();
+        load_fragment_lexicon(&mut cfg).expect("noop 不该失败");
+        assert!(cfg.fragment.ack_words.is_none());
+        assert!(cfg.fragment.bare_references.is_none());
+    }
+
+    /// 文件不存在时报错，不静默用默认值。
+    #[test]
+    fn fragment_lexicon_missing_file_errors() {
+        let mut cfg = Config::default();
+        cfg.fragment.lexicon_path = Some(std::path::PathBuf::from("/nonexistent/lex.toml"));
+        assert!(load_fragment_lexicon(&mut cfg).is_err());
     }
 }
