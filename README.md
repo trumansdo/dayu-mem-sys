@@ -65,8 +65,10 @@ dayu-observability← dayu-domain
     ↑
 dayu-core         ← 聚合以上全部 + dayu-testkit(dev)
     ↑
-dayu-napi         ← dayu-core
+dayu-chunk        ← dayu-domain（切分在归档编排层调用）
+dayu-lexical      ← dayu-domain（BM25 + jieba）
 dayu-cli          ← dayu-core
+dayu-serve        ← dayu-core + dayu-chunk + dayu-lexical
 ```
 
 ## 数据流
@@ -127,8 +129,9 @@ dayu-mem-sys/
 │   │   └── src/
 │   │       ├── mock.rs    # MockMetricsRecorder
 │   │       └── lib.rs
-│   ├── dayu-core/         # 统一入口：DayuCore + 维度校验 + 端到端
-│   ├── dayu-napi/         # napi-rs 绑定：Node.js 原生模块
+│   ├── dayu-core/         # 统一入口：建球/合并/纠正/编排 + 维度校验
+│   ├── dayu-chunk/        # 文本切分：五层切分 + 碎片判据 + 文体检测
+│   ├── dayu-lexical/      # 词面索引：BM25 + jieba + 词典版本
 │   ├── dayu-cli/          # CLI 工具：命令行交互
 │   ├── dayu-serve/        # HTTP 服务 + 单文件嵌入前端（build.rs 自动构建）
 │   └── dayu-testkit/      # 测试夹具：共享测试工具
@@ -151,11 +154,11 @@ dayu-mem-sys/
 │   ├── 01-概念确认条目表.md
 │   ├── 02-概念确认条目说明.md
 │   ├── 03-大禹水利记忆系统-设计说明文档.md
-│   ├── 04-技术方案.md
-│   ├── 05-依赖与技术选型.md
-│   ├── 06-实施规划文档.md
-│   ├── 07-测试方案原则.md
-│   └── 08-设计图uml图集.md
+│   ├── 04-技术方案.md      # 选型 + 标准 + 按运行时序的技术说明
+│   ├── 05-实施规划文档.md
+│   ├── 06-测试方案原则.md
+│   ├── 07-设计图uml图集.md
+│   └── …                  # 08–19 见 docs/ 目录
 ├── PROGRESS.md            # 实施进度追踪
 ├── Cargo.toml             # workspace 根配置
 └── README.md
@@ -173,21 +176,240 @@ dayu-mem-sys/
 | **注入 (Inject)** | 记忆呈现 | 将点亮的水球注入 AI 上下文 |
 | **损失 (Loss)** | 记忆衰减 | 管道双重角色：阻力 + 损耗 |
 
+## 开发环境
+
+| 项 | 值 |
+|:--|:--|
+| `CARGO_HOME` | `D:\dev_program\rust\.cargo` |
+| `CARGO_TARGET_DIR` | `D:\lt` —— **必须**。默认 target 路径超 Windows `MAX_PATH`，`c1xx` 会直接失败 |
+| 构建入口 | **`./build.sh <task>`**（转发 `build.ps1`）。**不要用 bash 直调 `cargo`** —— `CARGO_TARGET_DIR` 由脚本设置，直调会掉进默认路径 |
+| 任务列表 | `check` / `check-ws` / `test` / `test-ws` / `clippy` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` / `serve-gguf` |
+| C++ 工具链（仅 GGUF 需要） | VS 2022 Build Tools，路径 `D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`，必须用 `vcvars64.bat -vcvars_ver=14.40` |
+| 内存（仅 GGUF 编译） | 提交余量 ≥ 5 GB。低于 5 GB 会 `C1060`，不是编译器堆上限问题 |
+
+### 模型与数据
+
+| 项 | 路径 |
+|:--|:--|
+| 嵌入模型（bge-m3） | `E:\data\.lmstudio\gpustack\bge-m3-GGUF\bge-m3-FP16.gguf` |
+| Reranker | `E:\data\.lmstudio\ggml-org\Qwen3-Reranker-0.6B-Q8_0-GGUF\qwen3-reranker-0.6b-q8_0.gguf` |
+| 决策模型（Jev） | `E:\dev_data\huggingface_models\chaoliangUNSW\Jev-Style-0.8B-Decision-v3-GGUF` |
+| LoCoMo 基准数据 | `D:\code_space\other\locomo\data\locomo10.json` |
+
+### 网络
+
+GitHub 代理：`https://gh-proxy.org/https://github.com/...`。
+
+- `ghproxy.net` 返回 403，不可用
+- `api.github.com` 可直连，但仓库改名时返回 `Moved Permanently`
+
 ## 快速开始
 
+嵌入后端有三种，**按上手成本从低到高**排列。选一种即可，不必全装。
+
+### 方式一：HTTP（零 C++ 编译，推荐先试）
+
+嵌入走外部 HTTP 服务，`cargo build` 不需要任何 C++ 工具链。
+
 ```bash
-# 编译
-cargo build --workspace
+# 1. 起一个 OpenAI 兼容的嵌入服务（LM Studio / Ollama / SiliconFlow 均可）
+#    LM Studio：下载 bge-m3，打开 Local Server（默认 http://127.0.0.1:1234/v1）
 
-# 测试
-cargo test --workspace
+# 2. 编译（这是 dayu-serve 的默认 feature，无需额外参数）
+cargo build -p dayu-serve --release
 
-# 运行 CLI
-cargo run -p dayu-cli -- --config config.toml
+# 3. 配置端点
+#    config.toml 里 [embedding.http] 的 base_url / model 指向上面的服务
 
-# 下载嵌入模型（首次）
-.\scripts\download_embedding_model.ps1
+# 4. 启动
+./target/release/dayu-serve.exe --store-dir ./data
 ```
+
+**耗时**：首次编译约 3–5 分钟（纯 Rust，无 C++）。
+
+### 方式二：ONNX（下载运行时，无需编译器）
+
+进程内推理，`ort` crate 在构建时自动下载 onnxruntime。
+
+```bash
+cargo build -p dayu-serve --release --no-default-features --features onnx
+```
+
+需要准备 ONNX 格式的模型文件（`model.onnx` + `tokenizer.json`），在 `config.toml` 的 `[embedding.onnx]` 里指向。
+
+**耗时**：首次编译约 4–6 分钟（含 onnxruntime 下载）。
+
+### 方式三：GGUF（进程内，需 C++ 工具链）
+
+`llama-cpp-2` 会 vendored 编译 llama.cpp（约 130 个 C++ 文件）。**这是三种方式里唯一需要 C++ 编译器的。**
+
+#### 前置：Visual Studio Build Tools
+
+Windows 上**只能用 MSVC**。
+
+1. 下载 [Build Tools for Visual Studio 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022)
+2. 勾选 **「使用 C++ 的桌面开发」**
+3. 在「单个组件」里**额外勾选「C++ Clang tools for Windows」**（提供 `libclang.dll`，`bindgen` 需要）
+4. 体积约 **2–4 GB**
+
+确认三个文件存在：
+
+```
+C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat
+C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.40.*\bin\Hostx64\x64\cl.exe
+C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\libclang.dll
+```
+
+#### 编译
+
+**必须在 `cmd` 或 PowerShell 里。git-bash / cygwin / MSYS2 会失败。**
+
+```bat
+@echo off
+chcp 65001 >nul
+
+call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.40
+
+set CMAKE_UNITY_BUILD=OFF
+set CMAKE_BUILD_PARALLEL_LEVEL=4
+
+cargo build -p dayu-serve --release --no-default-features --features gguf
+```
+
+**耗时**：配置正确时约 **1.5 分钟**；配置错误会反复失败（见下）。
+
+#### 三个设置项，缺一失败
+
+| 设置 | 不加的后果 |
+|:--|:--|
+| `-vcvars_ver=14.40` | `vcvars64.bat` 默认选 14.32.31326 → `src/llama-arch.cpp` 报 `C1060: 编译器的堆空间不足` |
+| `CMAKE_UNITY_BUILD=OFF` | llama.cpp 默认把几十个 `.cpp` 合成一个 `unity_N_cxx.cxx` → 单编译单元过大 → `C1060` |
+| `CMAKE_BUILD_PARALLEL_LEVEL=4` | 默认取逻辑核数（如 20）→ 并发 `cl.exe` 打爆提交内存 → `MSB6003` / `OutOfMemoryException` |
+
+#### 内存是硬约束
+
+`cl.exe` 单进程峰值约 **300 MB**，但并发和 MSBuild 会推高提交内存。
+
+```powershell
+$os = Get-CimInstance Win32_OperatingSystem
+"提交可用: {0:N1} GB / 上限: {1:N1} GB" -f ($os.FreeVirtualMemory/1MB), ($os.TotalVirtualMemorySize/1MB)
+```
+
+低于 5 GB 就加大页面文件（比关程序可靠）。
+
+#### 加大提交内存（Windows）
+
+`CommitLimit = 物理内存 + 页面文件`。默认页面文件往往只有几 GB，提交上限被卡住。
+
+**第一步：解除「页文件必须在系统盘」限制**
+
+```powershell
+$key = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management"
+# 这个值为 1 时，启动时只认系统盘，其它盘的配置被静默忽略
+New-ItemProperty -Path $key -Name "PagefileOnOsVolume" -PropertyType DWord -Value 0 -Force
+New-ItemProperty -Path $key -Name "TemporaryPageFile" -PropertyType DWord -Value 0 -Force
+```
+
+**第二步：配置页面文件**
+
+```powershell
+Set-ItemProperty -Path $key -Name "PagingFiles" `
+                 -Value @("C:\pagefile.sys 2048 2048","E:\pagefile.sys 32768 32768") -Type MultiString
+```
+
+`C:` 保留 2 GB 作崩溃转储锚点，大页文件放独立 SSD。**重启生效**。
+
+**第三步（可选）：立即创建，不重启**
+
+```powershell
+wmic pagefileset where name="E:\\pagefile.sys" delete
+wmic pagefileset create name="E:\\pagefile.sys",InitialSize=32768,MaximumSize=32768
+```
+
+> 直接改注册表 `PagingFiles` 不会立即创建文件。WMI 的 `Delete`/`Create` 才会。
+
+**验证**：
+
+```powershell
+Get-CimInstance Win32_PageFileUsage | Select Name, AllocatedBaseSize
+$os = Get-CimInstance Win32_OperatingSystem
+"提交上限: {0:N1} GB" -f ($os.TotalVirtualMemorySize/1MB)
+```
+
+#### CUDA 加速
+
+```bash
+# 前提：已装 CUDA Toolkit，且 nvcc 在 PATH
+set CMAKE_UNITY_BUILD=OFF
+set CMAKE_BUILD_PARALLEL_LEVEL=4
+cargo build -p dayu-serve --release --no-default-features --features gguf-cuda
+```
+
+`gguf-cuda` 用 `llama-cpp-2/cuda-no-vmm`——**VMM 模式在 Windows 上会顶到提交上限**，必须关掉。
+
+实测 RTX 3070：**13000+ tok/s**，CPU 只有 150 tok/s。
+
+### 三方式对比
+
+| 方式 | 需 C++ 编译器 | 需下载模型 | 首次编译 | 适合 |
+|:--|:--|:--|:--|:--|
+| HTTP | ❌ | LM Studio 拉模型 | 3–5 min | **先跑通**、无 GPU、多机共享 |
+| ONNX | ❌ | `.onnx` + `tokenizer.json` | 4–6 min | 单机、不想起外部进程 |
+| GGUF | ✅ MSVC + cmake | `.gguf` | 1.5 min（配置正确） | 要 CUDA、要单文件部署 |
+
+### 其它常用任务
+
+```bash
+./build.sh test-ws      # 全工作区测试（701 个，走 test-support，不编译 llama.cpp）
+./build.sh clippy       # 静态检查
+./build.sh example      # 跑 gguf_demo —— 注意：这个会编译 llama.cpp
+./scripts/download_embedding_model.ps1   # 下载 bge-m3
+```
+
+`build.ps1` 里 `check` / `test` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` 八个任务**都强制 `--features gguf`**，所以都会触发 C++ 编译。只想跑测试的话用 `test-ws`。
+
+> `build.sh` 会设 `CARGO_TARGET_DIR`。**不要用 bash 直调 `cargo`**，否则掉进默认 `target/` 并撞 Windows 路径上限。
+
+## 常见问题（嵌入后端）
+
+### `C1060: 编译器的堆空间不足`
+
+**先查内存余量**，不要先怀疑编译器堆上限。`cl.exe` 峰值只有 300 MB 就报这个错，说明是**虚拟地址预留失败**。
+
+```powershell
+(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB
+```
+
+低于 5 GB 就关程序或加页面文件。
+
+### `C1356: 无法找到 mspdbcore.dll`
+
+不要改 VS 安装目录下的 `Microsoft.VCToolsVersion.*.props`。正确做法是用 `-vcvars_ver=14.40` 参数，让 `PATH` 和 `VCToolsVersion` 一起切。
+
+### `clang++.exe: No such file or directory`
+
+在 git-bash / cygwin 里直接跑 `cargo build` 会导致。改用 `cmd` 或 PowerShell。
+
+### `CMAKE_GENERATOR_TOOLSET does not match the toolset used previously`
+
+`llama-cpp-sys-2` 的 `build.rs` 硬编码了 `-Thost=x64`。不要从外部设 `CMAKE_GENERATOR_TOOLSET`。删掉缓存重来：
+
+```bash
+rm -rf "$CARGO_TARGET_DIR"/release/build/llama-cpp-sys-2-*
+```
+
+### Windows 上为什么不能用 MinGW / cygwin / MSYS2
+
+| 原因 | 说明 |
+|:--|:--|
+| `bindgen` 需要 `libclang.dll` | MinGW 不自带。补的话要下 1 GB 的 LLVM Windows release |
+| CUDA 的 `nvcc` 只认 MSVC | 要保留 CUDA 就必须用 `cl.exe` 作 host compiler |
+| cygwin 的 POSIX 路径层 | cmake 处理 `D:/a/b` 这类 Windows 路径会出错 |
+| 全局 `rustflags` 污染 | 若 `~/.cargo/config.toml` 有 `-C linker=rust-lld.exe`，在 bash 里会让 cmake 探测到 `clang++.exe` |
+
+### 为什么不能直接用 llama.cpp 的预编译 DLL
+
+llama.cpp 官方 release 只提供 **exe + dll**，没有 `.lib` 导入库、没有头文件、没有 CMake config。`llama-cpp-sys-2` 的设计是**编译 vendored 源码**，没有「链接外部二进制」的模式。
 
 ## 可视化前端
 
@@ -227,17 +449,22 @@ crates/dayu-serve/build.rs
 
 ## 测试覆盖
 
-**113 个测试全部通过**，覆盖全部 9 个 crate：
+**701 个测试**，覆盖全部 13 个 crate（`grep -rh '#\[test\]\|#\[tokio::test\]'` 统计）：
 
 | Crate | 测试数 | 覆盖内容 |
-|:--|:--|:--|
-| dayu-config | 12 | TOML 解析、热更新、校验 |
-| dayu-core | 13 | 统一入口、维度校验、端到端 |
-| dayu-domain | 11 | newtype、Config、错误 |
-| dayu-embedding | 7 | Mock + Fixed 后端 |
-| dayu-flow | 22 | 流动引擎、结算引擎、损失模型 |
-| dayu-judge | 13 | Mock + ONNX 判别 |
-| dayu-napi | 2 | Node.js 绑定 |
-| dayu-observability | 18 | 指标记录、诊断规则 |
-| dayu-storage | 10 | Memory + Trivium 存储 |
-| dayu-testkit | 5 | 共享测试夹具 |
+|:--|--:|:--|
+| dayu-chunk | 140 | 五层切分、碎片判据、文体检测、语料校验 |
+| dayu-core | 106 | 建球、合并、纠正、编排、端到端 |
+| dayu-flow | 103 | 流动引擎、结算引擎、损失模型、注入排序 |
+| dayu-serve | 75 | HTTP 端点、API 契约、词面隔离 |
+| dayu-domain | 58 | newtype、Config、错误、实体不变量 |
+| dayu-storage | 52 | StorageBackend 契约、TriviumDB 映射、编码 |
+| dayu-config | 51 | TOML 解析、五源合并、热更新、校验、审计 |
+| dayu-embedding | 39 | 四后端（ort / gguf / http / test）、降级 |
+| dayu-lexical | 34 | BM25、jieba、词典版本、持久化 |
+| dayu-judge | 22 | 三后端（rule / embedding / decision_model） |
+| dayu-observability | 12 | 指标记录、诊断规则 |
+| dayu-cli | 6 | 子命令、配置加载 |
+| dayu-testkit | 3 | 共享测试夹具 |
+
+**默认 `./build.sh test` 必须秒级**：`dayu-flow` 的 dev-deps 不含 TriviumDB / ONNX，真实依赖只在 `--features` 或集成测试里。详见 `docs/14-测试体系.md`。
