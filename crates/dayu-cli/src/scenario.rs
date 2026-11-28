@@ -63,6 +63,8 @@ pub struct ScenarioOptions {
     pub out: PathBuf,
     pub config: PathBuf,
     pub store: PathBuf,
+    /// 库已存在时是否删掉重建
+    pub rebuild: bool,
 }
 
 pub fn run(opts: ScenarioOptions) -> Result<()> {
@@ -123,11 +125,24 @@ async fn run_async(opts: ScenarioOptions) -> Result<()> {
         .to_str()
         .ok_or_else(|| anyhow!("非法存储路径"))?;
 
-    // 场景每次都要干净的库，否则上一轮的球会污染下一轮
+    // 场景库是「一次运行的状态快照」，不跨运行复用。
+    //
+    // 默认行为：库不存在就新建；已存在就报错——而不是静默删除。
+    // 删错一次就是丢掉整次实验的全部中间状态（3 年库要 30 分钟重建）。
     if opts.store.exists() {
-        std::fs::remove_file(&opts.store).with_context(|| {
-            format!("清理旧库失败：{}", opts.store.display())
-        })?;
+        if opts.rebuild {
+            std::fs::remove_file(&opts.store).with_context(|| {
+                format!("清理旧库失败：{}", opts.store.display())
+            })?;
+            eprintln!("[scenario] --rebuild：已删除旧库");
+        } else {
+            anyhow::bail!(
+                "库已存在：{}\n\
+                 场景库是单次运行的产物，不复用。\n\
+                 要重建就加 --rebuild，要保留就换一个 --store 路径。",
+                opts.store.display()
+            );
+        }
     }
 
     let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
@@ -356,6 +371,10 @@ async fn run_async(opts: ScenarioOptions) -> Result<()> {
             "scenario": name,
             "span_days": span_days,
             "turn_count": turns.len(),
+            // 库是本次运行的产物，不是缓存——记下它在哪，方便事后查证。
+            // `db_bytes` 为 0 通常意味着 TriviumDB 还在内存里没落盘。
+            "db_path": opts.store.display().to_string(),
+            "db_bytes": store_bytes(&opts.store),
             "archived_turns": archived_turns,
             "archived_bytes": archived_bytes,
             "archive_errors": archive_errors,
@@ -398,14 +417,39 @@ async fn run_async(opts: ScenarioOptions) -> Result<()> {
 }
 
 /// 供 main.rs 调用的便捷入口
-pub fn run_from_paths(input: PathBuf, out: PathBuf, config: PathBuf, store: PathBuf) -> Result<()> {
+pub fn run_from_paths(
+    input: PathBuf,
+    out: PathBuf,
+    config: PathBuf,
+    store: PathBuf,
+    rebuild: bool,
+) -> Result<()> {
     run(ScenarioOptions {
         input,
         out,
         config,
         store,
+        rebuild,
     })
 }
 
 #[allow(dead_code)]
 fn _assert_path(_: &Path) {}
+
+/// 库文件总字节数（TriviumDB 是多分片，按前缀统计）
+fn store_bytes(store: &Path) -> u64 {
+    let Some(dir) = store.parent() else {
+        return 0;
+    };
+    let Some(prefix) = store.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return 0;
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}

@@ -132,6 +132,12 @@ enum Commands {
         /// 结果输出路径
         #[arg(long)]
         out: PathBuf,
+        /// 库已存在时删掉重建
+        ///
+        /// 默认行为：库不存在就新建；已存在则**报错退出**，而不是静默删除。
+        /// 场景库是「一次运行的状态快照」，误删就是丢掉整次实验的中间产物。
+        #[arg(long)]
+        rebuild: bool,
     },
     /// 重建向量：用当前模型重算维度不匹配的球的 embedding
     ///
@@ -385,8 +391,18 @@ fn main() -> anyhow::Result<()> {
             println!("说明：管道粗细衰减在读取时现算（Pipe::effective_thickness），无需离线任务；");
             println!("      管道归档请用 `dayu archive`（条目 43：久未走通 + 已细到几乎不存在）");
         }
-        Commands::Scenario { input, out } => {
-            scenario::run_from_paths(input, out, cli.config.clone(), cli.store.clone())?;
+        Commands::Scenario {
+            input,
+            out,
+            rebuild,
+        } => {
+            scenario::run_from_paths(
+                input,
+                out,
+                cli.config.clone(),
+                cli.store.clone(),
+                rebuild,
+            )?;
         }
         Commands::Diagnose { format } => {
             let config = dayu_config::ConfigManager::from_file_or_default(&cli.config)?

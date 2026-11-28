@@ -61,6 +61,8 @@ struct Cell {
     hits: u64,
     hit_rate: f64,
     avg_ms: f64,
+    /// 库文件大小（MB）——产物的一部分，记下来才知道「这个规模的库长什么样」
+    db_mb: f64,
     sweeps: String,
 }
 
@@ -112,10 +114,17 @@ pub async fn run(args: &[String]) -> Result<bool> {
     for combo in &combos {
         for sc in &scenarios {
             let tag = format!("{sc}__{}", combo.name);
+            // 每个组合一个子目录：库、结果、配置放一起。
+            //
+            // 库是**本次运行的产物**，不是可复用缓存——场景模拟的是时空连续
+            // 交互，库的状态就是「模拟到某一刻」的快照。所以不删，也不跨运行
+            // 复用，跟本次运行的其他产物放在一起。
+            let cell_dir = run.dir.join(&tag);
+            std::fs::create_dir_all(&cell_dir)?;
             if do_run {
-                run_one(sc, combo, &tag, &cfg_dir)?;
+                run_one(sc, combo, &tag, &cfg_dir, &cell_dir)?;
             }
-            match summarize(&tag, &combo.name, sc) {
+            match summarize(&combo.name, sc, &cell_dir) {
                 Some(c) => cells.push(c),
                 None => eprintln!("⚠️ 缺结果：{tag}（加 --run 先跑）"),
             }
@@ -155,6 +164,10 @@ pub async fn run(args: &[String]) -> Result<bool> {
             "combos": combos.len(),
             "cells": cells.len(),
             "ran": do_run,
+            // 每格一个子目录，里面是 db.tdb + result.json + config.toml。
+            // 库是本次运行的产物（场景模拟时空连续交互，库状态就是快照），
+            // 不跨运行复用，也不删。
+            "layout": "<run>/<场景>__<配置>/{db.tdb,result.json,config.toml}",
         }),
         &c,
     )?;
@@ -259,8 +272,10 @@ fn fmt_num(v: f64) -> String {
 // 执行
 // ============================================================
 
-/// 跑一档：生成临时配置 → 清库 → 调 `dayu-cli scenario` → 清库
-fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path) -> Result<()> {
+/// 跑一档：生成临时配置 → 调 `dayu-cli scenario`
+///
+/// 库落在 `cell_dir/db.tdb`，跑完**不删**——它是本次运行的产物。
+fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path, cell_dir: &Path) -> Result<()> {
     let input = paths::scenario_dir().join(format!("{scenario}.json"));
     anyhow::ensure!(
         input.exists(),
@@ -271,9 +286,12 @@ fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path) -> Result<(
 
     let cfg_path = write_combo_config(combo, cfg_dir, tag)?;
 
-    let out = paths::artifacts_dir().join(format!("{tag}.json"));
-    let store = paths::artifacts_dir().join(format!("{tag}.tdb"));
-    clear_store(&store)?;
+    // 每格目录里也放一份配置：单独打开一个格子的目录就能知道
+    // 「这份库是用什么参数建的」，不用回上一层翻 configs/。
+    std::fs::copy(&cfg_path, cell_dir.join("config.toml"))?;
+
+    let out = cell_dir.join("result.json");
+    let store = cell_dir.join("db.tdb");
 
     eprintln!("\n=== {tag} ===");
     let t0 = std::time::Instant::now();
@@ -281,14 +299,17 @@ fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path) -> Result<(
     let status = Command::new(&bin)
         .args([
             "--config",
-            &cfg_path.to_string_lossy(),
+            &win_path(&cfg_path),
             "--store",
-            &store.to_string_lossy(),
+            &win_path(&store),
             "scenario",
             "--input",
-            &input.to_string_lossy(),
+            &win_path(&input),
             "--out",
-            &out.to_string_lossy(),
+            &win_path(&out),
+            // 子目录每次都是新建的，但同名重跑（比如上一轮失败）时
+            // 库可能已存在——那时必须显式重建，否则 CLI 会拒绝。
+            "--rebuild",
         ])
         .env("RUST_LOG", "warn")
         // 子进程是独立进程，不会继承父进程里 `ensure_ort_dylib` 设的变量。
@@ -298,9 +319,43 @@ fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path) -> Result<(
         .status()
         .with_context(|| format!("启动 {} 失败（先 ./build.sh build）", bin.display()))?;
     anyhow::ensure!(status.success(), "dayu-cli scenario 退出码 {status}");
-    eprintln!("=== {tag} 完成，{}s ===", t0.elapsed().as_secs());
+    eprintln!(
+        "=== {tag} 完成，{}s，库 {} MB ===",
+        t0.elapsed().as_secs(),
+        store_bytes(&store) / 1024 / 1024
+    );
 
-    clear_store(&store)
+    Ok(())
+}
+
+/// cygwin 路径 → Windows 路径
+///
+/// `/cygdrive/d/foo` → `D:\foo`。不转的话 Windows 程序会把它当相对路径，
+/// 库静默落到 exe 同级目录，而调用方去 `cell_dir` 找——找不到还以为没生成。
+fn win_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("/cygdrive/") {
+        let mut it = rest.chars();
+        if let Some(drive) = it.next() {
+            let tail = it.as_str().trim_start_matches('/').replace('/', "\\");
+            return format!("{}:\\{tail}", drive.to_ascii_uppercase());
+        }
+    }
+    s.replace('/', "\\")
+}
+
+/// 库文件总字节数（TriviumDB 多分片，按前缀统计）
+fn store_bytes(store: &Path) -> u64 {
+    let Some(dir) = store.parent() else { return 0 };
+    let Some(prefix) = store.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return 0;
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum()
 }
 
 /// 加载 profile 配置 → 应用参数覆盖 → 写临时 toml
@@ -365,6 +420,10 @@ fn list_profiles() -> String {
 }
 
 /// 删掉 `store` 及其所有分片（TriviumDB 是多文件，前缀匹配才能清干净）
+///
+/// 只在 `--rebuild` 语义下用（由 `dayu-cli scenario --rebuild` 自己处理），
+/// 这里保留是因为历史调用点还在——新代码不应该再调它。
+#[allow(dead_code)]
 fn clear_store(store: &Path) -> Result<()> {
     let dir = store.parent().context("store 无父目录")?;
     let prefix = store.file_name().context("store 无文件名")?.to_string_lossy().to_string();
@@ -384,8 +443,8 @@ fn clear_store(store: &Path) -> Result<()> {
 // 汇总
 // ============================================================
 
-fn summarize(tag: &str, combo: &str, scenario: &str) -> Option<Cell> {
-    let path = paths::artifacts_dir().join(format!("{tag}.json"));
+fn summarize(combo: &str, scenario: &str, cell_dir: &Path) -> Option<Cell> {
+    let path = cell_dir.join("result.json");
     if !path.exists() {
         return None;
     }
@@ -420,6 +479,9 @@ fn summarize(tag: &str, combo: &str, scenario: &str) -> Option<Cell> {
         hits: m["hit_count"].as_u64().unwrap_or(0),
         hit_rate: m["hit_rate"].as_f64().unwrap_or(0.0),
         avg_ms: m["avg_recall_ms"].as_f64().unwrap_or(0.0),
+        // 库大小直接量磁盘，不信 result.json 里的旧值——
+        // 那个值是在 CLI 进程里算的，多分片可能还没全写完。
+        db_mb: store_bytes(&cell_dir.join("db.tdb")) as f64 / 1024.0 / 1024.0,
         sweeps,
     })
 }
@@ -460,17 +522,18 @@ fn render(cells: &[Cell], scenarios: &[String], combos: &[Combo]) -> String {
     // ---------- 表 2：明细 ----------
     s.push_str("\n## 明细\n\n");
     s.push_str(
-        "| 配置 | 场景 | 跨度(天) | 归档 | 归档(MB) | 错误 | 查询 | 命中 | 平均recall(ms) | sweep(归档/唤醒) |\n",
+        "| 配置 | 场景 | 跨度(天) | 归档 | 归档(MB) | 库(MB) | 错误 | 查询 | 命中 | 平均recall(ms) | sweep(归档/唤醒) |\n",
     );
-    s.push_str("|:--|:--|--:|--:|--:|--:|--:|--:|--:|:--|\n");
+    s.push_str("|:--|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|\n");
     for c in cells {
         s.push_str(&format!(
-            "| `{}` | {} | {} | {} | {:.1} | {} | {} | {} | {:.0} | {} |\n",
+            "| `{}` | {} | {} | {} | {:.1} | {:.1} | {} | {} | {} | {:.0} | {} |\n",
             c.combo,
             c.scenario,
             c.span_days,
             c.archived,
             c.archived_mb,
+            c.db_mb,
             c.errors,
             c.queries,
             c.hits,
