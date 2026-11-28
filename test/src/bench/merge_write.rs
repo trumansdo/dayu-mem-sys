@@ -42,8 +42,8 @@ pub async fn run(args: &[String]) -> Result<bool> {
         &profile,
         run.clone(),
         |cfg| {
-            cfg.offline_enabled = false;
-            cfg.write_threshold = threshold;
+            cfg.merge.offline_enabled = false;
+            cfg.merge.write_threshold = threshold;
         },
         false,
     )
