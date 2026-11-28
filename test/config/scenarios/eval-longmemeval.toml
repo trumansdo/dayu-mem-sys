@@ -1,12 +1,13 @@
 [meta]
 name = "eval-longmemeval"
 kind = "eval"
-desc = "公开基准 LongMemEval：oracle 分片 50 题"
-script = "eval/run-eval.cjs"
+desc = "公开基准 LongMemEval：需先准备 test/data/datasets/longmemeval.json"
+script = "src/eval/run_eval.rs"
 
+# 前置同 eval-locomo。
 [run]
 profile = "lms"
-args = ["--dataset", "longmemeval", "--split", "oracle", "--sample", "50", "--seed", "0", "--config", "lms"]
+args = ["--dataset", "longmemeval", "--limit", "2000"]
 
 [assert]
 exit_code = 0

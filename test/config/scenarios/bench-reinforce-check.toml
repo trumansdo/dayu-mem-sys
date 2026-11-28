@@ -1,8 +1,8 @@
 [meta]
-name = "bench-reinforce"
+name = "bench-reinforce-check"
 kind = "bench"
 desc = "强化机制检验：反复回忆同一主题，看球强度是否上升"
-script = "bench/reinforce-check.cjs"
+script = "src/bench/reinforce_check.rs"
 
 [run]
 profile = "onnx"

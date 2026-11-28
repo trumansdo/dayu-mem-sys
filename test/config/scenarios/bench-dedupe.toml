@@ -2,7 +2,7 @@
 name = "bench-dedupe"
 kind = "bench"
 desc = "起始球去重阈值校准"
-script = "bench/dedupe-threshold.cjs"
+script = "src/bench/dedupe_threshold.rs"
 
 [run]
 profile = "onnx"

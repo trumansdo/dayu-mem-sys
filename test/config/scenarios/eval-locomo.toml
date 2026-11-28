@@ -1,12 +1,15 @@
 [meta]
 name = "eval-locomo"
 kind = "eval"
-desc = "公开基准 LoCoMo：分层抽样 100 题"
-script = "eval/run-eval.cjs"
+desc = "公开基准 LoCoMo：需先准备 test/data/datasets/locomo.json"
+script = "src/eval/run_eval.rs"
 
+# 前置：把 LoCoMo 原始数据转成 test/data/datasets/locomo.json（schema 见
+# src/dataset.rs 的 Dataset）。原始数据不在仓库里——它是第三方数据集，
+# 体积和许可都不适合入库。
 [run]
 profile = "lms"
-args = ["--dataset", "locomo", "--sample", "100", "--stratified", "--config", "lms"]
+args = ["--dataset", "locomo", "--limit", "2000"]
 
 [assert]
 exit_code = 0

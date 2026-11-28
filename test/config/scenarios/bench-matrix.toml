@@ -2,7 +2,7 @@
 name = "bench-matrix"
 kind = "bench"
 desc = "多后端 × 多配置矩阵：onnx / lms / http 横向对比"
-script = "bench/matrix.cjs"
+script = "src/bench/matrix.rs"
 
 [run]
 profile = "onnx"

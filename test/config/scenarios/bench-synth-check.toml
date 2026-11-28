@@ -2,7 +2,7 @@
 name = "bench-synth-check"
 kind = "bench"
 desc = "合成语料一致性检查"
-script = "bench/synth-check.cjs"
+script = "src/bench/synth_check.rs"
 
 [run]
 profile = "onnx"

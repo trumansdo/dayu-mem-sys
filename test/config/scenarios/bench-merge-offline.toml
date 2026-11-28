@@ -2,7 +2,7 @@
 name = "bench-merge-offline"
 kind = "bench"
 desc = "离线合并评估：不改库，只算合并候选与收益"
-script = "bench/merge-offline.cjs"
+script = "src/bench/merge_offline.rs"
 
 [run]
 profile = "onnx"

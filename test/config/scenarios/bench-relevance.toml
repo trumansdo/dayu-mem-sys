@@ -2,7 +2,7 @@
 name = "bench-relevance"
 kind = "bench"
 desc = "语义相关率：5000 球 × 预算 10 × top 5"
-script = "bench/relevance.cjs"
+script = "src/bench/relevance.rs"
 
 [run]
 profile = "onnx"

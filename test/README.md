@@ -87,14 +87,19 @@ test/
 ## 怎么跑
 
 ```bash
-node test/code/cli.cjs list                 # 列出所有场景
-node test/code/cli.cjs run smoke-probe      # 跑一个
-node test/code/cli.cjs run bench-scale      # 跑基准
-node test/code/cli.cjs compare smoke-probe  # 对比历史运行
-node test/code/cli.cjs info eval-locomo     # 看场景声明
+cargo xt list                     # 列出所有场景
+cargo xt smoke probe             # 跑一个冒烟
+cargo xt bench scale             # 跑基准
+cargo xt compare smoke-probe     # 对比历史运行
+cargo xt info eval-locomo        # 看场景声明
 ```
 
-**场景名就是命令**。以前每个场景对应一个脚本加一串参数，想不起参数就得翻源码；现在参数在 `config/scenarios/<名字>.toml` 里，可读、可 diff、可复制。
+**场景名就是命令**。参数在 `config/scenarios/<名字>.toml` 里，可读、可 diff、可复制。
+
+`cargo xt` 是 `.cargo/config.toml` 里的别名（`run -q -p dayu-test --`）。
+但**链接必须走 `./build.sh`**：全局 cargo 配置强制 `rust-lld`，而 `zstd-sys`
+的 C 代码需要 MSVC 的 `link.exe` 才能找到 UCRT 静态库符号。所以实际命令是
+`./build.sh test-run smoke probe`。
 
 ## 场景声明
 
@@ -155,10 +160,14 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 | 1 单元 | `crates/*/src/**/*.rs` 的 `mod tests` | `cargo test` | 单个函数/分支，可访问私有 | 214 |
 | 2 单模块契约 | `crates/*/tests/contract.rs` | `cargo test` | 只能用 `pub` API，断对外承诺 | 23 |
 | 3 聚合用例 | `crates/dayu-core/tests/{e2e/,http_e2e.rs}` | `cargo test --features onnx` | 跨 crate 串起来的一条完整链路 | 12 |
-| 4 冒烟 / 基准 | `test/code/smoke/`、`test/code/bench/` | `node test/code/cli.cjs run …` | 真实 napi + 真实嵌入 | 3 + 13 |
-| 5 评测 / 场景 | `test/code/eval/`、`test/code/scenario/` | 同上 | 公开数据集 / 真实对话历史 | 2 + 1 |
+| 4 冒烟 / 基准 | `test/src/smoke/`、`test/src/bench/` | `./build.sh test-run …` | 真实嵌入 + 真实库 | 3 + 13 |
+| 5 评测 / 场景 | `test/src/eval/`、`test/src/scenario/` | 同上 | 公开数据集 / 真实对话历史 | 2 + 1 |
 
-**1-3 在 Rust crate 里，4-5 在 `test/` 里**。这不是疏漏：前两层需要访问私有或跨 crate 的类型，必须和代码同仓同编译器；后两层是黑盒——通过 napi 或 HTTP 从外面看系统，用 JS 写才能测真实部署形态。
+**1-3 在 crate 里，4-5 在 `test/` 里**。`test/` 现在也是 Rust（`dayu-test` crate），
+所以全部测试都在同一个编译器下：类型错在编译期暴露，而不是运行时。
+
+早先 4-5 层是 cjs，因为它只能通过 napi 从进程外驱动核心。napi 绑定移除后，
+那层间接不再必要——`test/` 直接 `use dayu_core`，不再需要跨进程适配层。
 
 ### 为什么 1 和 2 要分开
 
@@ -202,17 +211,20 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 
 **4. 配置分层 + 逻辑抽公共**
 
-改语料只改 `code/tools/corpus.cjs`，改展开/建图只改 `code/lib/corpus.cjs`，改数据集格式只改 `code/tools/gen-dataset.cjs`，改缓存格式只改 `code/lib/cache.cjs`。`smoke/`、`bench/` 里的脚本只写自己关心的事——它们通过 `code/lib/dataset.cjs` 取数据。
+改语料只改 `src/corpus_data.rs`，改展开/建图只改 `src/corpus.rs`，改数据集格式只改
+`src/dataset.rs`，改缓存格式只改 `src/cache.rs`。`smoke/`、`bench/` 里的场景只写
+自己关心的事——它们通过 `src/dataset.rs` 取数据。
 
 **5. 数据从落地文件读，不现算**
 
-`data/datasets/main.json` 是 `gen-dataset.cjs` 从人工语料生成的落地数据集（10 万条记忆 + 30 条查询，10.9 MB）。脚本读它、取前缀，而不是每次自己 `expandCorpus`：
+`data/datasets/main.json` 是 `gen-dataset` 从人工语料生成的落地数据集（10 万条记忆 + 30 条查询，10.9 MB）。场景读它、取前缀，而不是每次自己展开语料：
 
 ```bash
-node test/code/tools/gen-dataset.cjs main 100000    # 生成（改语料后必须重跑）
+./build.sh test-run tools gen-dataset main 100000    # 生成（改语料后必须重跑）
 ```
 
-数据集头部记着 `sourceHash`——`corpus.cjs` + `lib/corpus.cjs` + `gen-dataset.cjs` 三个文件的**文件名与内容**的 sha1（不含目录路径，否则移动 `code/` 就会让全部缓存失效）。加载时比对，不一致直接报错：
+数据集头部记着 `sourceHash`——`corpus_data.rs` + `corpus.rs` + `gen_dataset.rs`
+三个文件的 sha1。加载时比对，不一致直接报错。
 
 ```
 数据集已过期：
@@ -236,12 +248,9 @@ onnx-pizza-embed-zh-small-v1-512-main-374a412c.jsonl
 
 为什么不是一个大 JSON：旧实现每批（`chunk=64`）都把整个对象 `JSON.stringify` 重写一遍，7554 条要写 ~28 GB，10 万条要 ~3.9 TB。现在是 append-only，只写新增的那批；中途失败也只丢最后一批。
 
-旧格式迁移：
-
-```bash
-node test/code/tools/migrate-cache.cjs           # 预览
-node test/code/tools/migrate-cache.cjs --write   # 执行
-```
+旧格式迁移：**已无迁移对象**。`test/data/cache/` 里只剩 `.jsonl` 新格式和一个
+`.migrated-*` 备份，旧的 `<profile>.json` 全部转完。所以 `migrate-cache` 这个工具
+连同它的 cjs 实现一起删了——留着只会让下一个人以为还有东西要迁。
 
 **磁盘缓存只在测试工具里，核心路径不许有**。`crates/**` 每次都必须真的调嵌入模型。CI 有一条 `No Disk Cache In Core` 守着：`crates/**/*.rs` 出现 `CACHE_DIR` / `cache_path` / `cachePath` / `test/data/cache` 就红。
 

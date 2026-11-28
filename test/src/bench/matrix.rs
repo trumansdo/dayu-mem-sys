@@ -194,6 +194,9 @@ async fn worker(profile: &str, cfg_name: &str, out: &str) -> Result<bool> {
     let mut injected_total = 0usize;
     let mut recall_sum = 0.0;
     let mut recall_n = 0usize;
+    // 注入球的余弦分布：矩阵的「准确率」只看阈值划分，
+    // 这里补上连续分布——阈值调高时准确率上去了，可能只是注入数变少。
+    let mut injected_cos: Vec<f64> = Vec::new();
 
     for (qi, q) in queries.iter().enumerate() {
         let out = h
@@ -216,6 +219,7 @@ async fn worker(profile: &str, cfg_name: &str, out: &str) -> Result<bool> {
             .iter()
             .map(|v| cos(&q_vecs[qi], v).unwrap_or(f64::NEG_INFINITY))
             .collect();
+        injected_cos.extend(injected.iter().map(|i| sims[*i]));
 
         for t in thresholds {
             let relevant: Vec<usize> = (0..sims.len()).filter(|i| sims[*i] > t).collect();
@@ -261,6 +265,16 @@ async fn worker(profile: &str, cfg_name: &str, out: &str) -> Result<bool> {
         "recall": if recall_n == 0 { None } else { Some(recall_sum / recall_n as f64) },
         "avgInjected": injected_total as f64 / queries.len() as f64,
         "byThreshold": by_threshold,
+        "cosStats": {
+            "mean": crate::stats::mean(&injected_cos),
+            "p10": crate::stats::percentile(&injected_cos, 0.1),
+            "p50": crate::stats::percentile(&injected_cos, 0.5),
+            "p90": crate::stats::percentile(&injected_cos, 0.9),
+            "strongRate": if injected_cos.is_empty() { None } else {
+                Some(injected_cos.iter().filter(|c| **c >= 0.6).count() as f64
+                    / injected_cos.len() as f64)
+            },
+        },
         "balls": stats.active_balls,
     });
     paths::write_json(std::path::Path::new(out), &payload)?;

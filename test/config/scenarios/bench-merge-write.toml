@@ -2,7 +2,7 @@
 name = "bench-merge-write"
 kind = "bench"
 desc = "合并落库：真正执行合并，报告球数变化与管道重连"
-script = "bench/merge-write.cjs"
+script = "src/bench/merge_write.rs"
 
 [run]
 profile = "onnx"

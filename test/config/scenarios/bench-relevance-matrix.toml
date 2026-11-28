@@ -1,12 +1,12 @@
 [meta]
 name = "bench-relevance-matrix"
 kind = "bench"
-desc = "相关率矩阵：注入量 × 预算"
-script = "bench/relevance-matrix.cjs"
+desc = "注入准确率矩阵：N 个嵌入模型 × 5 组配置（含注入球余弦分布）"
+script = "src/bench/matrix.rs"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--inject", "5000"]
+profile = "none"
+args = []
 
 [assert]
 exit_code = 0
