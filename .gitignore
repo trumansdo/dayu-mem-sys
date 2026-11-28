@@ -1,4 +1,8 @@
 /target
+# `D:\lt` 曾是 CARGO_TARGET_DIR。某些工具会把它的最后一段当相对路径，
+# 在仓库根下重建一个 `lt/` 空壳（只有 fingerprint，没有产物）。
+# 已改回 target/，这里加防护。
+/lt
 **/*.rs.bk
 Cargo.lock.bak
 
