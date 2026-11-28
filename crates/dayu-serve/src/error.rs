@@ -43,6 +43,12 @@ impl ServeError {
 
 impl IntoResponse for ServeError {
     fn into_response(self) -> Response {
+        // 500 必须落日志：客户端（mceval / 浏览器）只看到状态码，
+        // 而内部错误的具体原因（存储、编码、invariant）全在这里。
+        // 4xx 不打：那是调用方的错，日志会被刷屏。
+        if self.status().is_server_error() {
+            tracing::error!(status = %self.status(), error = %self, "请求失败");
+        }
         (self.status(), self.to_string()).into_response()
     }
 }

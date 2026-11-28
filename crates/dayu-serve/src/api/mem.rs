@@ -16,7 +16,7 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use dayu_chunk::tier::TierConfig;
-use dayu_chunk::{ChunkConfig, ChunkOutcome, chunk_text};
+use dayu_chunk::{ChunkConfig, ChunkOutcome, chunk_text, chunk_text_batch};
 use dayu_core::NewBall;
 use dayu_core::correction::CorrectionOp;
 use dayu_domain::error::{CoreError, FlowError};
@@ -217,10 +217,51 @@ struct CorrectResp {
 /// 为什么用 `chunk_text` 而不是手动 `split_sentences` + `build_segments`：
 /// 前者带 tier 分档、信息密度过滤、超大档 索引球，后者只是其中一步。
 /// 代价是绕过 `embed_cache`——但段嵌入每轮只算一次、不重复，缓存收益为零。
-async fn try_chunk(reg: &Registry, text: &str) -> ServeResult<Option<ChunkOutcome>> {
-    let outcome = chunk_text(text, reg.backend().as_ref(), &ChunkConfig::default(), &TierConfig::default(), "turn")
-        .await
-        .map_err(|e| ServeError::internal(format!("切分失败：{e}")))?;
+/// 切分一轮对话
+///
+/// 返回 `None` 表示「不需要切分」：调用方把整条文本当一段处理。
+/// 返回 `Some` 时，`segments` 里的嵌入**已经算好**，调用方直接复用，
+/// 不要再调 `embed_cached`。
+///
+/// # 为什么 `segments.len() == 1` 也返回 `Some`
+///
+/// 早期实现在这里返回 `None`，让调用方重新 `embed_cached(&t.content)`。
+/// 但 `chunk_text` 内部已经把每个句子编码过了，`segments[0].embedding`
+/// 就是段嵌入（Boundary 策略下是句嵌入的归一化均值）——扔掉它再算一遍
+/// 是纯浪费。实测 500 轮里约 17% 的时间花在这上面。
+/// 切分决策：调用方拿到的三种结果。
+enum ChunkDecision {
+    /// 碎片 / 零信息：**不建球**。
+    ///
+    /// 早期这里返回 `None` 让调用方整条建球，注释写的是「对话碎片不该丢」。
+    /// 但 `chunk_text` 内部已经把碎片判掉了（`Skipped::Fragment`），两处意图
+    /// 冲突——结果是「好」「继续」「第2条」都进了图，污染起始球选择。
+    /// 现在统一：判了碎片就不建。
+    Skip {
+        reason: dayu_chunk::Skipped,
+        /// 原始文本，供日志与可观测性使用（不建球，但要知道丢了什么）
+        text_chars: usize,
+    },
+    /// 整条建球。
+    ///
+    /// `Some(outcome)` 时复用切分算好的单段嵌入——`chunk_text` 内部已经
+    /// 编码过每个句子，扔掉再算一遍是纯浪费（实测 500 轮里约 17% 的时间）。
+    Whole(Option<ChunkOutcome>),
+    /// 按段建球。
+    Segmented(ChunkOutcome),
+}
+
+/// 切分一轮对话
+async fn try_chunk(reg: &Registry, text: &str) -> ServeResult<ChunkDecision> {
+    let outcome = chunk_text(
+        text,
+        reg.backend().as_ref(),
+        &ChunkConfig::default(),
+        &TierConfig::default(),
+        "turn",
+    )
+    .await
+    .map_err(|e| ServeError::internal(format!("切分失败：{e}")))?;
 
     // 超大档 会产出索引球 + 冷存储，`create_turn_balls_batch` 没有对应落点。
     // 对话归档不会到 超大档（> 32K 字符），真到了也先按段写，索引球留给离线巩固。
@@ -228,10 +269,21 @@ async fn try_chunk(reg: &Registry, text: &str) -> ServeResult<Option<ChunkOutcom
         tracing::warn!("归档文本达到 超大档，索引球未写入（当前仅支持段级落库）");
     }
 
-    if outcome.skipped.is_some() || outcome.segments.len() <= 1 {
-        return Ok(None);
+    if let Some(reason) = outcome.skipped {
+        let text_chars = text.chars().count();
+        tracing::debug!(?reason, text_chars, "判为碎片，不建球");
+        return Ok(ChunkDecision::Skip { reason, text_chars });
     }
-    Ok(Some(outcome))
+
+    match outcome.segments.len() {
+        0 => Ok(ChunkDecision::Skip {
+            reason: dayu_chunk::Skipped::Empty,
+            text_chars: text.chars().count(),
+        }),
+        // 单段：把切分算好的嵌入交给调用方复用
+        1 => Ok(ChunkDecision::Whole(Some(outcome))),
+        _ => Ok(ChunkDecision::Segmented(outcome)),
+    }
 }
 
 #[tracing::instrument(
@@ -269,19 +321,37 @@ async fn archive(
     }
 
     let (ids, action) = match try_chunk(&reg, &t.content).await? {
-        None => {
-            let vec = reg
-                .embed_cached(&t.content)
-                .await
-                .map_err(ServeError::internal)?;
-            let id = st
-                .core
-                .create_ball_with_source(&st.storage, &t.content, &vec, TurnId(source.encode()))
-                .await
-                .map_err(ServeError::internal)?;
-            (vec![id], "created")
+        ChunkDecision::Skip { reason, text_chars } => {
+            // 碎片不建球：返回空 ids，调用方据此知道「这一轮什么都没记」
+            tracing::info!(?reason, text_chars, "碎片，未建球");
+            (Vec::new(), "skipped")
         }
-        Some(outcome) => {
+        ChunkDecision::Whole(single) => match single {
+            // 单段：复用切分算好的嵌入，不再 encode 一次
+            Some(outcome) => {
+                let seg = &outcome.segments[0];
+                let id = st
+                    .core
+                    .create_ball_with_source(&st.storage, &seg.text, &seg.embedding, TurnId(source.encode()))
+                    .await
+                    .map_err(ServeError::internal)?;
+                (vec![id], "created")
+            }
+            // 未切分（低密度档被跳过但仍有内容等）：整条 encode 后建球
+            None => {
+                let vec = reg
+                    .embed_cached(&t.content)
+                    .await
+                    .map_err(ServeError::internal)?;
+                let id = st
+                    .core
+                    .create_ball_with_source(&st.storage, &t.content, &vec, TurnId(source.encode()))
+                    .await
+                    .map_err(ServeError::internal)?;
+                (vec![id], "created")
+            }
+        },
+        ChunkDecision::Segmented(outcome) => {
             // 同轮多段共享 chain_key，`create_turn_balls_batch` 把它们串成一条链。
             // 加 role 是为了让「用户问」和「助手答」各自成链，而不是混成一条。
             let chain = format!("{}:{}:{}", t.session_id, t.turn_idx, t.role);
@@ -305,7 +375,16 @@ async fn archive(
         }
     };
 
-    let first = ids[0];
+    // 碎片不建球时 `ids` 为空——没有球就没有「链首/链尾」，直接返回。
+    // `memory_id` 用空串：旧客户端拿到空串等于「本轮什么都没记」，
+    // 比给一个假 ID 安全（假 ID 会被当成真球去 recall）。
+    let Some(&first) = ids.first() else {
+        return Ok(Json(ArchiveResp {
+            memory_id: String::new(),
+            memory_ids: Vec::new(),
+            action,
+        }));
+    };
     let last = *ids.last().unwrap_or(&first);
 
     // 同一会话内相邻回合连管道：这是「水能扩散」的前提。
@@ -388,17 +467,51 @@ async fn archive_batch(
         .await
         .map_err(ServeError::internal)?;
 
-    // 先嵌入（带缓存），再一次性建球建边。
+    // 先批量切分（`docs/37` §六：把 N 次嵌入往返压到 1 次），再一次性建球建边。
     //
-    // 切分后「一轮」可能变成多个球，所以这里展平成「段列表」，
-    // 同时记下每一轮最后一个段在 ids 里的下标——`set_last_ball` 要的是链尾。
+    // 旧路径逐条 `try_chunk`，每条一次 `embed_batch`。归档 500 轮时
+    // 就是 500 次 HTTP 往返，占总耗时 75% 以上。
+    let texts: Vec<&str> = req
+        .turns
+        .iter()
+        .map(|t| t.content.as_str())
+        .collect();
+    let t_chunk = std::time::Instant::now();
+    let batch = chunk_text_batch(
+        &texts,
+        reg.backend().as_ref(),
+        &ChunkConfig::default(),
+        &TierConfig::default(),
+        "turn",
+    )
+    .await
+    .map_err(|e| ServeError::internal(format!("批量切分失败：{e}")))?;
+    let chunk_ms = t_chunk.elapsed().as_millis();
+
     let mut sources: Vec<String> = Vec::new();
     let mut contents: Vec<String> = Vec::new();
     let mut vectors: Vec<Arc<Vec<f32>>> = Vec::new();
     let mut chain_keys: Vec<Option<String>> = Vec::new();
     let mut turn_last: Vec<(String, usize)> = Vec::with_capacity(req.turns.len());
 
-    for t in &req.turns {
+    // 碎片 / 零信息：**不建球**。
+    //
+    // 早期这里给 `skipped` 的回合整条建球，注释写的是「对话碎片不该丢
+    // ——它们在链上提供上下文」。但 `chunk_text` 内部已经把碎片判掉了，
+    // 两处意图冲突，实际结果是「好」「继续」「第2条」全进了图，
+    // 污染起始球选择（`docs/33` 第十四节）。
+    //
+    // 链不会因此断：`turn_last` 按 session 记「上一个**非碎片**回合的最后一球」，
+    // 碎片轮直接跳过，下一轮接的是碎片之前的那一球。
+    let skipped_turns: usize = batch
+        .iter()
+        .filter(|o| o.skipped.is_some() || o.segments.is_empty())
+        .count();
+    if skipped_turns > 0 {
+        tracing::info!(skipped_turns, total = req.turns.len(), "部分回合判为碎片，未建球");
+    }
+
+    for (t, outcome) in req.turns.iter().zip(batch) {
         let src = SourceTurn {
             session_id: t.session_id.clone(),
             turn_idx: t.turn_idx,
@@ -407,24 +520,28 @@ async fn archive_batch(
         }
         .encode();
 
-        match try_chunk(&reg, &t.content).await? {
-            None => {
-                let v = reg
-                    .embed_cached(&t.content)
-                    .await
-                    .map_err(ServeError::internal)?;
-                sources.push(src);
-                contents.push(t.content.clone());
-                vectors.push(v);
+        // 碎片 / 零信息：跳过，不建球，也不更新 `turn_last`（链跨过它继续）。
+        if outcome.skipped.is_some() || outcome.segments.is_empty() {
+            continue;
+        }
+
+        if outcome.index_ball.is_some() {
+            tracing::warn!("归档文本达到 超大档，索引球未写入（当前仅支持段级落库）");
+        }
+
+        // 单段时内容用原文：`chunk_text` 会 trim 句子边界，
+        // 写回去会让内容和用户输入不一致（影响后续去重与回源）。
+        if outcome.segments.len() == 1 {
+            sources.push(src);
+            contents.push(t.content.clone());
+            vectors.push(Arc::new(outcome.segments[0].embedding.clone()));
+            chain_keys.push(Some(t.session_id.clone()));
+        } else {
+            for seg in &outcome.segments {
+                sources.push(src.clone());
+                contents.push(seg.text.clone());
+                vectors.push(Arc::new(seg.embedding.clone()));
                 chain_keys.push(Some(t.session_id.clone()));
-            }
-            Some(outcome) => {
-                for seg in &outcome.segments {
-                    sources.push(src.clone());
-                    contents.push(seg.text.clone());
-                    vectors.push(Arc::new(seg.embedding.clone()));
-                    chain_keys.push(Some(t.session_id.clone()));
-                }
             }
         }
         turn_last.push((t.session_id.clone(), contents.len() - 1));
@@ -444,11 +561,19 @@ async fn archive_batch(
         })
         .collect();
 
+    let t_create = std::time::Instant::now();
     let ids = st
         .core
         .create_turn_balls_batch(&st.storage, &items, reg.link_weight())
         .await
         .map_err(ServeError::internal)?;
+    tracing::info!(
+        turns = req.turns.len(),
+        segments = contents.len(),
+        chunk_ms,
+        create_ms = t_create.elapsed().as_millis(),
+        "archive_batch 分段耗时"
+    );
 
     // 保持与单条 archive 的链式语义一致：记下每个会话的最后一球
     if reg.link_weight().is_some() {

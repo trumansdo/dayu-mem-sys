@@ -100,7 +100,7 @@ async fn admin_reset_returns_ok() {
 async fn admin_stats_reports_counts() {
     let router = make_router();
     let turns: Vec<Value> = (0..3)
-        .map(|i| turn("s1", i, &format!("第 {i} 条")))
+        .map(|i| turn("s1", i, &format!("第 {i} 条：缓存穿透用布隆过滤器挡住不存在的 key")))
         .collect();
     call(router.clone(), "POST", "/mem/archive_batch", Some(json!({ "turns": turns }))).await;
 
@@ -285,7 +285,7 @@ async fn search_returns_memories_with_diagnostics() {
 async fn search_honours_top_k() {
     let router = make_router();
     let turns: Vec<Value> = (0..8)
-        .map(|i| turn("s1", i, &format!("第 {i} 条对话内容")))
+        .map(|i| turn("s1", i, &format!("第 {i} 条对话内容：用户询问了缓存穿透的解决办法")))
         .collect();
     call(router.clone(), "POST", "/mem/archive_batch", Some(json!({ "turns": turns }))).await;
 
@@ -557,7 +557,7 @@ async fn correct_rejects_malformed_target() {
 async fn graph_snapshot_returns_nodes_and_edges() {
     let router = make_router();
     let turns: Vec<Value> = (0..5)
-        .map(|i| turn("s1", i, &format!("第 {i} 条")))
+        .map(|i| turn("s1", i, &format!("第 {i} 条：缓存穿透用布隆过滤器挡住不存在的 key")))
         .collect();
     call(router.clone(), "POST", "/mem/archive_batch", Some(json!({ "turns": turns }))).await;
 
@@ -607,7 +607,7 @@ async fn graph_snapshot_is_stable_across_calls() {
         "POST",
         "/mem/archive_batch",
         Some(json!({
-            "turns": (0..6).map(|i| turn("s1", i, &format!("第 {i} 条"))).collect::<Vec<_>>()
+            "turns": (0..6).map(|i| turn("s1", i, &format!("第 {i} 条：缓存穿透用布隆过滤器挡住不存在的 key"))).collect::<Vec<_>>()
         })),
     )
     .await;
@@ -625,7 +625,7 @@ async fn graph_snapshot_honours_limit() {
         "POST",
         "/mem/archive_batch",
         Some(json!({
-            "turns": (0..10).map(|i| turn("s1", i, &format!("第 {i} 条"))).collect::<Vec<_>>()
+            "turns": (0..10).map(|i| turn("s1", i, &format!("第 {i} 条：缓存穿透用布隆过滤器挡住不存在的 key"))).collect::<Vec<_>>()
         })),
     )
     .await;

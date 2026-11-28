@@ -28,6 +28,12 @@ use dayu_storage::TriviumStorage;
 pub struct ProfileState {
     pub core: DayuCore,
     pub storage: TriviumStorage,
+    /// 词面索引库（每个 profile 一个）
+    ///
+    /// 放在这里而不是 `Registry`：词面索引天然是「这个 profile 的记忆」
+    /// 的一部分，共享会让 A 的球出现在 B 的检索结果里。生命周期跟着
+    /// profile 走，同时保证库句柄不提前释放。
+    pub lexical: Option<Arc<std::sync::RwLock<dayu_lexical::LexicalStore>>>,
     /// 每个 session 最后写入的球：用于把同一会话的相邻回合连成管道
     last_ball: Mutex<HashMap<String, BallId>>,
     /// 图布局缓存。`graph_version` 变则失效重算。
@@ -93,6 +99,14 @@ pub const DEFAULT_PROFILE: &str = "human";
 pub struct Registry {
     config: Arc<Config>,
     backend: Arc<dyn EmbeddingBackend>,
+    /// 多向量后端（`docs/35` §5）；`None` = 通道关闭
+    multivec: Option<Arc<dyn dayu_domain::traits::MultiVectorBackend>>,
+    /// BM25 词面索引参数（`docs/35` §3.5）；`None` = 通道关闭
+    ///
+    /// 只存参数不存索引：索引是每个 profile 一个，在 `state()` 里
+    /// 按需打开。共享一份索引会让多 profile 互相污染，而索引全放
+    /// 内存又随球数线性增长（10 万球 × 40 词 ≈ 2 万词节点）。
+    lexical: Option<dayu_lexical::Bm25Params>,
     store_dir: PathBuf,
     dim: usize,
     /// `None` = 不连管道（纯余弦 Top-N 对照组）
@@ -130,6 +144,27 @@ impl Registry {
         store_dir: PathBuf,
         link_weight: Option<f64>,
     ) -> anyhow::Result<Self> {
+        Self::with_channels(config, backend, None, None, store_dir, link_weight)
+    }
+
+    /// 带增强通道的构造（`docs/35`）
+    ///
+    /// `multivec` / `lexical` 为 `None` 时两条通道关闭，行为与 `new` 完全一致。
+    ///
+    /// # 为什么只有 multivec 在 `Registry` 层注入
+    ///
+    /// 多向量模型是全局唯一的（加载一次几十 MB 显存），且无状态——
+    /// 同一份模型服务所有 profile 不会串味。词面索引相反：它是有状态的
+    /// 倒排表，共享会让 profile A 的球出现在 profile B 的检索结果里，
+    /// 所以只把 BM25 参数放这里，索引本体在 `state()` 里按 profile 打开。
+    pub fn with_channels(
+        config: Arc<Config>,
+        backend: Arc<dyn EmbeddingBackend>,
+        multivec: Option<Arc<dyn dayu_domain::traits::MultiVectorBackend>>,
+        lexical: Option<dayu_lexical::Bm25Params>,
+        store_dir: PathBuf,
+        link_weight: Option<f64>,
+    ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&store_dir)?;
         // 条目 9.7：配置变更审计。serve 是长驻进程，配置只在启动时读一次，
         // 所以「这次启动的配置」与「上次启动的配置」比对就是完整的变更历史。
@@ -159,6 +194,8 @@ impl Registry {
         Ok(Self {
             config,
             backend,
+            multivec,
+            lexical,
             store_dir,
             dim,
             link_weight,
@@ -263,6 +300,16 @@ impl Registry {
     }
 
     /// 取（必要时创建）profile 的状态
+    ///
+    /// # 为什么是「读锁 → 构建 → 写锁」而不是「写锁贯穿」
+    ///
+    /// 构建过程包含 `.await`（`rebuild_lexical_index`），而
+    /// `std::sync::RwLockWriteGuard` 不是 `Send`——持锁跨 `.await`
+    /// 会让整个 future 不是 `Send`，`tokio::spawn` 直接编译不过。
+    ///
+    /// 拆成两段短锁 + 中间无锁构建，代价是可能重复构建一次（并发开
+    /// 同一 profile），但第二段写锁里的 double-check 会丢弃重复的那个。
+    /// 重复构建的代价是白读一次库，比「所有 handler 都不能 spawn」轻得多。
     pub async fn state(&self, profile: &str) -> anyhow::Result<Arc<ProfileState>> {
         if let Some(st) = self
             .profiles
@@ -274,34 +321,76 @@ impl Registry {
             return Ok(st);
         }
 
-        // 双检：并发创建同一 profile 时只有一个真正 open
-        let mut guard = self
-            .profiles
-            .write()
-            .map_err(|_| anyhow::anyhow!("profile 写锁被污染"))?;
-        if let Some(st) = guard.get(profile).cloned() {
-            return Ok(st);
-        }
-
         let path = self.db_path(profile);
         let path_str = path
             .to_str()
-            .ok_or_else(|| anyhow::anyhow!("store 路径非 UTF-8: {}", path.display()))?;
+            .ok_or_else(|| anyhow::anyhow!("store 路径非 UTF-8: {}", path.display()))?
+            .to_string();
 
-        // 走统一入口：维度取后端实际值 + 校验嵌入模型指纹
-        let storage = dayu_core::store::open_store(path_str, &self.config, self.backend.as_ref())
+        // 无锁构建（含 await）
+        let storage = dayu_core::store::open_store(&path_str, &self.config, self.backend.as_ref())
             .map_err(|e| anyhow::anyhow!("打开 profile 库失败（{profile}）：{e}"))?;
-        let core = DayuCore::new(Arc::clone(&self.config), Arc::clone(&self.backend))
+        let mut core = DayuCore::new(Arc::clone(&self.config), Arc::clone(&self.backend))
             .map_err(|e| anyhow::anyhow!("构造 DayuCore 失败（{profile}）：{e}"))?
             .with_clock(Arc::clone(&self.clock));
+        let mut lexical: Option<Arc<std::sync::RwLock<dayu_lexical::LexicalStore>>> = None;
+        if let Some(mv) = self.multivec.as_ref() {
+            core = core.with_multivec(Arc::clone(mv));
+        }
+        if let Some(params) = self.lexical {
+            // 每个 profile 一个词面库：路径跟着 profile 走，删库 = 删记忆
+            let lex_path = self.store_dir.join(format!("{profile}_dayu_lex.tdb"));
+            match dayu_lexical::LexicalStore::open(&lex_path, params) {
+                Ok(store) => {
+                    let store = Arc::new(std::sync::RwLock::new(store));
+                    core = core.with_lexical(Arc::clone(&store));
+                    lexical = Some(store);
+
+                    // 首次建库（或库被删）时补建一次。
+                    //
+                    // 平时不重建：库已经落了盘，重启后直接能用，这正是
+                    // 把索引从内存搬出来的目的。只有「主库有球、词面库为空」
+                    // 这个组合才说明索引缺失，需要补。
+                    let empty = core
+                        .lexical_doc_count()
+                        .map(|n| n == 0)
+                        .unwrap_or(false);
+                    if empty {
+                        if let Err(e) = core.rebuild_lexical_index(&storage).await {
+                            tracing::warn!(
+                                error = %e, profile,
+                                "词面库为空且补建失败，该 profile 的词面通道不可用"
+                            );
+                        } else {
+                            tracing::info!(profile, "词面库首次建库完成");
+                        }
+                    }
+                }
+                // 打不开就把词面通道对这个 profile 关掉，不影响余弦主路
+                Err(e) => tracing::warn!(
+                    error = %e, profile,
+                    "词面库打开失败，该 profile 的词面通道关闭"
+                ),
+            }
+        }
 
         let st = Arc::new(ProfileState {
             core,
             storage,
+            lexical,
             last_ball: Mutex::new(HashMap::new()),
             layout: arc_swap::ArcSwapOption::empty(),
             layout_version: std::sync::atomic::AtomicU64::new(u64::MAX),
         });
+
+        // 双检：并发创建同一 profile 时只保留先入表的那个
+        let mut guard = self
+            .profiles
+            .write()
+            .map_err(|_| anyhow::anyhow!("profile 写锁被污染"))?;
+        if let Some(existing) = guard.get(profile).cloned() {
+            return Ok(existing);
+        }
         guard.insert(profile.to_string(), Arc::clone(&st));
         Ok(st)
     }
@@ -347,6 +436,80 @@ impl Registry {
             cache.insert(text.to_string(), Arc::clone(&vec));
         }
         Ok(vec)
+    }
+
+    /// 批量嵌入（带缓存）
+    ///
+    /// 与 [`Self::embed_cached`] 的区别：缓存未命中的部分**一次**编码，
+    /// 而不是逐条 `embed`。
+    ///
+    /// # 为什么需要
+    ///
+    /// `GgufEmbeddingBackend::embed` 每条都新建一次 `LlamaContext`
+    /// （分配 KV cache），实测单条 0.32s。`archive_batch` 里被切分跳过
+    /// 的 turn（碎片、过渡语）会落到单条路径，400 条就是 128 秒。
+    ///
+    /// 顺序与输入一致；重复文本只编一次（缓存会命中）。
+    pub async fn embed_batch_cached(&self, texts: &[&str]) -> anyhow::Result<Vec<Arc<Vec<f32>>>> {
+        let mut out: Vec<Option<Arc<Vec<f32>>>> = vec![None; texts.len()];
+        let mut misses: Vec<(usize, &str)> = Vec::new();
+
+        {
+            let cache = self
+                .embed_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("嵌入缓存锁被污染"))?;
+            for (i, t) in texts.iter().enumerate() {
+                if let Some(v) = cache.get(*t) {
+                    out[i] = Some(Arc::clone(v));
+                } else {
+                    misses.push((i, *t));
+                }
+            }
+        }
+
+        if misses.is_empty() {
+            return Ok(out
+                .into_iter()
+                .map(|v| v.expect("全部命中缓存"))
+                .collect());
+        }
+
+        let owned: Vec<String> = misses
+            .iter()
+            .map(|(_, t)| (*t).to_string())
+            .collect();
+        let vecs = self
+            .backend
+            .embed_batch(&owned)
+            .await
+            .map_err(|e| anyhow::anyhow!("批量嵌入失败：{e}"))?;
+        if vecs.len() != misses.len() {
+            return Err(anyhow::anyhow!(
+                "批量嵌入返回 {} 个，期望 {}",
+                vecs.len(),
+                misses.len()
+            ));
+        }
+
+        {
+            let mut cache = self
+                .embed_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("嵌入缓存锁被污染"))?;
+            for ((i, t), v) in misses.into_iter().zip(vecs) {
+                let arc = Arc::new(v);
+                if cache.len() < EMBED_CACHE_MAX {
+                    cache.insert(t.to_string(), Arc::clone(&arc));
+                }
+                out[i] = Some(arc);
+            }
+        }
+
+        Ok(out
+            .into_iter()
+            .map(|v| v.expect("全部填充"))
+            .collect())
     }
 
     /// profile 的库文件路径
