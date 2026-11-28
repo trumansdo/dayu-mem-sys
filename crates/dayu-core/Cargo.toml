@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 dayu-domain = { path = "../dayu-domain" }
 dayu-flow = { path = "../dayu-flow" }
+dayu-lexical = { path = "../dayu-lexical" }
 dayu-judge = { path = "../dayu-judge" }
 dayu-storage = { path = "../dayu-storage" }
 dayu-embedding = { path = "../dayu-embedding" }
@@ -25,11 +26,17 @@ onnx = ["dayu-embedding/onnx"]
 http = ["dayu-embedding/http"]
 # 进程内 GGUF 后端（llama-cpp-2）。首次编译需 10–20 分钟。
 gguf = ["dayu-embedding/gguf"]
+gguf-cuda = ["gguf", "dayu-embedding/gguf-cuda"]
 # 确定性测试后端（仅测试用）
 test-support = ["dayu-embedding/test-support"]
 # 判别器后端单独开关：需要额外拉起一个 ONNX Environment（ort 每进程只允许一个），
 # 嵌入与判别各建一个会互斥，因此默认不并进 `onnx`。
 judge-onnx = ["onnx", "dayu-judge/onnx"]
+# Jev-Style 决策小模型后端（GGUF + llama.cpp）。
+# 与 `gguf` 分开：`gguf` 只加载嵌入/重排模型，本 feature 额外把
+# `dayu-judge` 的决策后端编进来。两者共用同一个进程级
+# `LlamaBackend`（`dayu-embedding::gguf` 持有）。
+judge-decision = ["gguf", "dayu-judge/decision-model"]
 
 [dev-dependencies]
 dayu-storage = { path = "../dayu-storage", features = ["test-support"] }
@@ -38,8 +45,12 @@ dayu-storage = { path = "../dayu-storage", features = ["test-support"] }
 dayu-embedding = { path = "../dayu-embedding", features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 dayu-testkit = { path = "../dayu-testkit" }
-# docs/07 第一层：物理不变量必须用属性测试，手写用例证明不了「任意输入」
+# docs/26 第一层：物理不变量必须用属性测试，手写用例证明不了「任意输入」
 proptest = "1.12.0"
+# 端到端语料评测（examples/corpus_eval.rs）要反序列化语料 json
+serde.workspace = true
+# 端到端评测要按真实写入路径先切分再建球（生产路径在 dayu-serve）
+dayu-chunk = { path = "../dayu-chunk" }
 tempfile = "3"
 
 [[example]]
@@ -47,5 +58,13 @@ name = "maxsim_eval"
 required-features = ["gguf"]
 
 [[example]]
+name = "locomo_starts"
+required-features = ["gguf"]
+
+[[example]]
 name = "scale_diag"
+required-features = ["gguf"]
+
+[[example]]
+name = "corpus_eval"
 required-features = ["gguf"]

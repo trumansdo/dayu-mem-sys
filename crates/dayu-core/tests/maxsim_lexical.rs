@@ -15,9 +15,9 @@ use dayu_domain::error::EmbeddingError;
 use dayu_domain::multivec::MultiVector;
 use dayu_domain::traits::{EmbeddingBackend, MultiVectorBackend, StorageBackend};
 use dayu_domain::types::*;
-use dayu_flow::lexical::Bm25Index;
+use dayu_lexical::LexicalStore;
 use dayu_storage::testing::{TestStore, temp_store};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 const DIM: usize = 64;
 
@@ -161,13 +161,14 @@ async fn lexical_channel_promotes_exact_term() {
     // 开启通道（复用同一 store，手动建索引）
     let mut cfg = base_config();
     cfg.lexical.enabled = true;
-    let index = Arc::new(RwLock::new(Bm25Index::new()));
+    let (mut store_lex, _dir) = LexicalStore::open_tempdir().expect("lex store");
+    for (id, text) in ids.iter().zip(TEXTS) {
+        store_lex.upsert_ball(*id, text).expect("index");
+    }
+    let index = Arc::new(std::sync::RwLock::new(store_lex));
     let core_on = DayuCore::new(Arc::new(cfg), Arc::clone(&emb))
         .expect("core on")
         .with_lexical(Arc::clone(&index));
-    for (id, text) in ids.iter().zip(TEXTS) {
-        index.write().unwrap().index(*id, text);
-    }
 
     let out_on = core_on
         .recall_with_text(&store, "HTTP 502")
@@ -206,13 +207,14 @@ async fn lexical_does_not_touch_unmatched_balls() {
     // 开启通道，索引全部球，但查询词一个都不命中
     let mut cfg = base_config();
     cfg.lexical.enabled = true;
-    let index = Arc::new(RwLock::new(Bm25Index::new()));
+    let (mut store_lex, _dir) = LexicalStore::open_tempdir().expect("lex store");
+    for (id, text) in ids.iter().zip(TEXTS) {
+        store_lex.upsert_ball(*id, text).expect("index");
+    }
+    let index = Arc::new(std::sync::RwLock::new(store_lex));
     let core_on = DayuCore::new(Arc::new(cfg), Arc::clone(&emb))
         .expect("core on")
         .with_lexical(Arc::clone(&index));
-    for (id, text) in ids.iter().zip(TEXTS) {
-        index.write().unwrap().index(*id, text);
-    }
 
     let out_on = core_on
         .recall_with_text(&store, "完全无关的查询词")
@@ -294,11 +296,11 @@ async fn channels_off_is_unchanged() {
 /// BM25 分数应随命中词的重要程度变化，而不是恒为常数
 #[tokio::test]
 async fn bm25_scores_are_discriminative() {
-    let mut idx = Bm25Index::new();
+    let (mut idx, _dir) = LexicalStore::open_tempdir().expect("lex store");
     for (i, t) in TEXTS.iter().enumerate() {
-        idx.index(BallId(i as u64), t);
+        idx.upsert_ball(BallId(i as u64), t).expect("index");
     }
-    let hits = idx.search("HTTP 502", 3, dayu_flow::lexical::Bm25Params::default());
+    let hits = idx.search("HTTP 502", 3).expect("search");
     assert_eq!(hits.len(), 1, "只有第一个球含该串");
     assert_eq!(hits[0].0, BallId(0));
     assert!(hits[0].1 > 0.0 && hits[0].1 < 1.0, "分数应归一化到 (0,1)");

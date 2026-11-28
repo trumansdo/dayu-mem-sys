@@ -16,7 +16,7 @@ use dayu_domain::multivec::{MultiVector, content_fingerprint};
 use dayu_domain::traits::*;
 use dayu_domain::types::*;
 use dayu_flow::engine::FlowEngine;
-use dayu_flow::lexical::Bm25Index;
+use dayu_lexical::LexicalStore;
 use dayu_flow::loss::{LossModel, PipeWeightLossModel};
 use dayu_flow::settle::SettleEngine;
 use dayu_judge::JudgeEngine;
@@ -136,7 +136,7 @@ fn build_ball(
             status: ContentStatus::Active,
             created_at: Some(now),
         }],
-        content_list_max: 100,
+        content_list_max: cfg.content_list_max,
         last_watered: now,
         // 条目 16：稳定性初始值要与 `size_init_min` 联合校验，
         // 否则「保底可扩散」在第一次注水前就已经失效
@@ -164,17 +164,23 @@ pub struct DayuCore {
     judge_engine: JudgeEngine,
     judge_backend: Option<Arc<dyn JudgeBackend>>,
     embedding_backend: Arc<dyn EmbeddingBackend>,
-    /// 多向量后端（`docs/16` §5.1）：`None` 时球不带多向量
+    /// 多向量后端（`docs/35` §5.1）：`None` 时球不带多向量
     ///
     /// 与 `flow_engine` 里那份是**同一个 `Arc`**：检索侧用它算 MaxSim，
     /// 写入侧用它编码球摘要。两处必须一致，否则「写入的向量」和
     /// 「检索时的向量」来自不同模型，MaxSim 没有意义。
     multivec_backend: Option<Arc<dyn MultiVectorBackend>>,
-    /// 词面索引（`docs/16` §3.5）：`None` 时不走 BM25
+    /// 词面索引（`docs/35` §3.5）：`None` 时不走 BM25
     ///
     /// 与 `flow_engine` 里那份是**同一个 `Arc`**：写入侧建球时 `index()`，
     /// 检索侧 `search()`。
-    lexical: Option<Arc<std::sync::RwLock<Bm25Index>>>,
+    lexical: Option<Arc<std::sync::RwLock<LexicalStore>>>,
+    /// 指标记录器（与 `flow_engine` / `settle_engine` 里那份是同一个 `Arc`）。
+    ///
+    /// `DayuCore` 自己也要记指标：管道创建来源（`pipe_creation_by_source`）
+    /// 发生在建球/连边路径上，不在流动或结算里。不存这一份就只能靠日志
+    /// 统计，而日志是分级开关的——指标必须是常态。
+    metrics: Option<Arc<dyn dayu_observability::MetricsRecorder>>,
 }
 
 /// 按 `config.embedding_backend` 加载嵌入后端
@@ -258,6 +264,38 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                 Err(CoreError::Config("config 选了 onnx 后端，但编译时未启用 onnx feature".into()))
             }
         }
+        "gguf" => {
+            #[cfg(feature = "gguf")]
+            {
+                if config.embedding_gguf_path.is_empty() {
+                    return Err(CoreError::Config("gguf 后端需要 embedding_gguf_path".into()));
+                }
+                let cfg = dayu_embedding::GgufConfig {
+                    model_path: std::path::PathBuf::from(&config.embedding_gguf_path),
+                    colbert_dir: if config.embedding_gguf_colbert_dir.is_empty() {
+                        None
+                    } else {
+                        Some(std::path::PathBuf::from(&config.embedding_gguf_colbert_dir))
+                    },
+                    n_threads: config.embedding_gguf_threads,
+                    n_ctx: 0,
+                    max_tokens: config.embedding_gguf_max_tokens,
+                    n_gpu_layers: config.embedding_gpu_layers,
+                };
+                let backend = dayu_embedding::GgufEmbeddingBackend::new(cfg)
+                    .map_err(|e| CoreError::Config(format!("GGUF 嵌入后端加载失败: {e}")))?;
+                tracing::info!(
+                    dim = backend.dimension(),
+                    path = %config.embedding_gguf_path,
+                    "GGUF embedding backend loaded"
+                );
+                Ok(Arc::new(backend) as Arc<dyn EmbeddingBackend>)
+            }
+            #[cfg(not(feature = "gguf"))]
+            {
+                Err(CoreError::Config("config 选了 gguf 后端，但编译时未启用 gguf feature".into()))
+            }
+        }
         "test" => {
             #[cfg(feature = "test-support")]
             {
@@ -271,7 +309,55 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                 Err(CoreError::Config("config 选了 test 后端，但编译时未启用 test-support feature".into()))
             }
         }
-        other => Err(CoreError::Config(format!("未知的 embedding_backend: `{other}`（可选 onnx / http / test）"))),
+        other => Err(CoreError::Config(format!("未知的 embedding_backend: `{other}`（可选 onnx / http / gguf / test）"))),
+    }
+}
+
+/// 按配置加载多向量后端（`docs/35` §5）
+///
+/// 只有 `embedding_backend = "gguf"` 能提供逐 token 向量——HTTP/ONNX
+/// 后端只返回池化后的整句向量。其他后端返回 `None`，调用方据此跳过
+/// `with_multivec`，多向量通道自动关闭。
+///
+/// # 为什么与 `load_embedding_backend` 分开
+///
+/// 两者要共享**同一个** `GgufInner`（模型只加载一次）。但 `DayuCore::new`
+/// 只收 `Arc<dyn EmbeddingBackend>`，拿不到具体的 `GgufEmbeddingBackend`，
+/// 所以共享只能在 `dayu-serve` 侧做：先建 dense，再 `dense.multi_vector()`
+/// 拿多向量。这里提供的是「独立加载」版本，供不需要共享的场景（测试、CLI）。
+pub fn load_multivec_backend(config: &Config) -> Result<Option<Arc<dyn MultiVectorBackend>>, CoreError> {
+    let kind = config
+        .embedding_backend
+        .trim()
+        .to_ascii_lowercase();
+    if kind != "gguf" || !config.multivec.enabled {
+        return Ok(None);
+    }
+    #[cfg(feature = "gguf")]
+    {
+        if config.embedding_gguf_path.is_empty() {
+            return Err(CoreError::Config("gguf 多向量需要 embedding_gguf_path".into()));
+        }
+        let cfg = dayu_embedding::GgufConfig {
+            model_path: std::path::PathBuf::from(&config.embedding_gguf_path),
+            colbert_dir: if config.embedding_gguf_colbert_dir.is_empty() {
+                None
+            } else {
+                Some(std::path::PathBuf::from(&config.embedding_gguf_colbert_dir))
+            },
+            n_threads: config.embedding_gguf_threads,
+            n_ctx: 0,
+            max_tokens: config.embedding_gguf_max_tokens,
+            n_gpu_layers: config.embedding_gpu_layers,
+        };
+        let backend = dayu_embedding::GgufMultiVectorBackend::new(cfg)
+            .map_err(|e| CoreError::Config(format!("GGUF 多向量后端加载失败: {e}")))?;
+        tracing::info!(token_dim = backend.token_dim(), "GGUF multi-vector backend loaded");
+        Ok(Some(Arc::new(backend) as Arc<dyn MultiVectorBackend>))
+    }
+    #[cfg(not(feature = "gguf"))]
+    {
+        Err(CoreError::Config("config 选了 gguf 多向量，但编译时未启用 gguf feature".into()))
     }
 }
 
@@ -297,17 +383,22 @@ impl DayuCore {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
         let clock: Arc<dyn dayu_domain::traits::Clock> = Arc::new(dayu_domain::traits::SystemClock);
         let loss_model: Arc<dyn LossModel> = Arc::new(PipeWeightLossModel);
-        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
+        let (flow_engine, settle_engine, metrics) =
+            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
-            judge_engine: JudgeEngine::new(),
+            judge_engine: JudgeEngine::with_thresholds(
+                config.judge_gray_zone_lower,
+                config.judge_belong_confidence_threshold,
+            ),
             judge_backend: None,
             embedding_backend,
             config,
             clock,
             multivec_backend: None,
             lexical: None,
+            metrics,
         })
     }
 
@@ -319,21 +410,26 @@ impl DayuCore {
     ) -> Result<Self, CoreError> {
         Self::check_embedding_dim(&config, embedding_backend.dimension())?;
         let clock: Arc<dyn dayu_domain::traits::Clock> = Arc::new(dayu_domain::traits::SystemClock);
-        let (flow_engine, settle_engine) = Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
+        let (flow_engine, settle_engine, metrics) =
+            Self::engines(Arc::clone(&config), loss_model, Arc::clone(&clock));
         Ok(Self {
             flow_engine,
             settle_engine,
-            judge_engine: JudgeEngine::new(),
+            judge_engine: JudgeEngine::with_thresholds(
+                config.judge_gray_zone_lower,
+                config.judge_belong_confidence_threshold,
+            ),
             judge_backend: None,
             embedding_backend,
             config,
             clock,
             multivec_backend: None,
             lexical: None,
+            metrics,
         })
     }
 
-    /// 注入多向量后端（`docs/16` §5.1）
+    /// 注入多向量后端（`docs/35` §5.1）
     ///
     /// 同时注入两处：
     /// - `self.multivec_backend`：写入侧用它编码球的 token 矩阵
@@ -348,13 +444,13 @@ impl DayuCore {
         self
     }
 
-    /// 注入词面索引（`docs/16` §3.5）
+    /// 注入词面索引（`docs/35` §3.5）
     ///
     /// 同时注入两处：`self.lexical`（写入侧建索引）和 `flow_engine`（检索侧重排）。
     /// 必须传同一个 `Arc`，否则写入和检索看到的是两份不同的索引。
     pub fn with_lexical(
         mut self,
-        index: Arc<std::sync::RwLock<Bm25Index>>,
+        index: Arc<std::sync::RwLock<LexicalStore>>,
     ) -> Self {
         self
             .flow_engine
@@ -368,15 +464,23 @@ impl DayuCore {
         config: Arc<Config>,
         loss_model: Arc<dyn LossModel>,
         clock: Arc<dyn dayu_domain::traits::Clock>,
-    ) -> (FlowEngine, SettleEngine) {
+    ) -> (
+        FlowEngine,
+        SettleEngine,
+        Option<Arc<dyn dayu_observability::MetricsRecorder>>,
+    ) {
         let flow = FlowEngine::with_loss_model(Arc::clone(&config), loss_model);
         let settle = SettleEngine::new(Arc::clone(&config)).with_clock(clock);
         if !config.metrics_enabled {
-            return (flow, settle);
+            return (flow, settle, None);
         }
         let recorder: Arc<dyn dayu_observability::MetricsRecorder> =
             Arc::new(dayu_observability::TracingMetricsRecorder);
-        (flow.with_metrics(Arc::clone(&recorder)), settle.with_metrics(recorder))
+        (
+            flow.with_metrics(Arc::clone(&recorder)),
+            settle.with_metrics(Arc::clone(&recorder)),
+            Some(recorder),
+        )
     }
 
     /// 注入时钟（测试 / 回放）
@@ -574,22 +678,35 @@ impl DayuCore {
         storage: &dyn StorageBackend,
         mut sub: SubGraph,
     ) -> Result<SubGraph, CoreError> {
+        // 只对「没有 Active 内容」的球回源——其余球的冷层用不上。
+        let need: Vec<BallId> = sub
+            .balls
+            .iter()
+            .filter(|b| {
+                !b.content_list
+                    .iter()
+                    .any(|c| c.status == ContentStatus::Active)
+            })
+            .map(|b| b.id)
+            .collect();
+        if need.is_empty() {
+            return Ok(sub);
+        }
+
+        // 批量读：一次加锁覆盖全部球，而不是每个球一次 `db.lock()`。
+        // TriviumDB 没有 `get_many`，所以省的是锁竞争不是 I/O——但子图
+        // 几十个球时，N 次进出全局临界区足以让并发的 archive 卡住。
+        let cold = storage
+            .load_cold_contents_batch(&need)
+            .await?;
+        let by_id: std::collections::HashMap<BallId, Vec<dayu_domain::types::Content>> =
+            cold.into_iter().collect();
         for ball in sub.balls.iter_mut() {
-            let has_active = ball
-                .content_list
-                .iter()
-                .any(|c| c.status == ContentStatus::Active);
-            if has_active {
+            let Some(contents) = by_id.get(&ball.id) else {
                 continue;
-            }
-            let cold = storage
-                .load_cold_contents(ball.id)
-                .await?;
-            if cold.is_empty() {
-                continue;
-            }
-            tracing::debug!(ball_id = ball.id.0, n = cold.len(), "冷层回源");
-            ball.content_list.extend(cold);
+            };
+            tracing::debug!(ball_id = ball.id.0, n = contents.len(), "冷层回源");
+            ball.content_list.extend(contents.iter().cloned());
         }
         Ok(sub)
     }
@@ -700,7 +817,33 @@ impl DayuCore {
             dayu_domain::types::BackendKind::Ort => {
                 Err(CoreError::Config("judge_backend = \"ort\" 需要开启 `judge-onnx` feature".into()))
             }
+            // 决策小模型（Jev-Style）：需要 `judge-decision` feature，
+            // 因为 `llama.cpp` 首次编译要 10–20 分钟，不应该成为默认依赖。
+            #[cfg(feature = "judge-decision")]
+            dayu_domain::types::BackendKind::DecisionModel => self.with_decision_model_judge(),
+            #[cfg(not(feature = "judge-decision"))]
+            dayu_domain::types::BackendKind::DecisionModel => Err(CoreError::Config(
+                "judge_backend = \"decision_model\" 需要开启 `judge-decision` feature".into(),
+            )),
         }
+    }
+
+    /// 加载 Jev-Style 决策模型后端
+    ///
+    /// 配置全部来自 `config.decision_model`（路径、线程数、温度、slot token id）。
+    /// 加载失败时返回错误而不是静默回退到 `Rule`：用户显式选了
+    /// `decision_model`，悄悄换成规则后端会让评测结果失去意义。
+    #[cfg(feature = "judge-decision")]
+    fn with_decision_model_judge(mut self) -> Result<Self, CoreError> {
+        let backend = dayu_judge::DecisionModelBackend::from_config(&self.config.decision_model)
+            .map_err(|e| CoreError::Config(format!("决策模型后端加载失败：{e}")))?;
+        tracing::info!(
+            backend = "decision_model",
+            path = %self.config.decision_model.model_path.display(),
+            "judge backend loaded"
+        );
+        self.judge_backend = Some(Arc::new(backend));
+        Ok(self)
     }
 
     /// 回忆：query → 流动 → 结算 → 注入块
@@ -740,20 +883,32 @@ impl DayuCore {
             tokens = tracing::field::Empty,
             blocked = tracing::field::Empty,
             elapsed_ms = tracing::field::Empty,
+            // 分段耗时：全部是 span 字段，不是独立日志行——
+            // 记 7 个字段和记 1 个的日志量相同（span 关闭时才输出一次）。
+            flow_ms = tracing::field::Empty,
+            subgraph_ms = tracing::field::Empty,
+            hydrate_ms = tracing::field::Empty,
+            settle_ms = tracing::field::Empty,
+            snapshot_ms = tracing::field::Empty,
+            max_depth = tracing::field::Empty,
+            cold_hydrated = tracing::field::Empty,
         );
         let recorder = span.clone();
         let qid_out = qid.clone();
         let started = std::time::Instant::now();
 
         let result: Result<RecallOutput, CoreError> = async move {
-            // `query_text` 同时喂给三条通道（docs/16）：
+            // `query_text` 同时喂给三条通道（docs/35）：
             // - 渲染措辞的「关于 X」（条目 77）
             // - MaxSim 重排（需要原文，token 级编码无法从池化向量还原）
             // - BM25 词面重排（需要原文分词）
+            let t_flow = std::time::Instant::now();
             let outcome = self
                 .flow_engine
                 .flow_with_query(storage, query_embedding, query_text)
                 .await?;
+            let flow_ms = t_flow.elapsed().as_millis() as u64;
+
             let start_ids: Vec<BallId> = outcome
                 .lit_balls
                 .iter()
@@ -766,16 +921,25 @@ impl DayuCore {
                 .iter()
                 .map(|l| l.ball_id)
                 .collect();
+
+            let t_sub = std::time::Instant::now();
             let sub = storage
                 .load_subgraph(&ball_ids, self.config.max_flow_depth)
                 .await?;
+            let subgraph_ms = t_sub.elapsed().as_millis() as u64;
+
+            let t_hyd = std::time::Instant::now();
             let sub = self
                 .hydrate_cold_contents(storage, sub)
                 .await?;
+            let hydrate_ms = t_hyd.elapsed().as_millis() as u64;
+
+            let t_settle = std::time::Instant::now();
             let settled = self
                 .settle_engine
                 .settle(storage, &outcome.lit_balls, &sub, &[query_embedding], &outcome.blocked_pipes, query_text)
                 .await?;
+            let settle_ms = t_settle.elapsed().as_millis() as u64;
 
             let stats = RecallStats {
                 start_count: start_ids.len(),
@@ -809,6 +973,7 @@ impl DayuCore {
                 .iter()
                 .flat_map(|b| b.ball_ids.iter().copied())
                 .collect();
+            let t_snap = std::time::Instant::now();
             if !injected.is_empty() {
                 let mut tx = storage
                     .begin_transaction()
@@ -821,6 +986,27 @@ impl DayuCore {
                 .await?;
                 tx.commit().await?;
             }
+            let snapshot_ms = t_snap.elapsed().as_millis() as u64;
+
+            // 分段耗时与流动形态：定位「慢在哪一步」「扩散了多深」。
+            // 全部写进 span 字段——日常模式下这些字段随 span 一次性输出，
+            // 不增加日志行数；诊断模式下它们就是排查的第一手数据。
+            recorder.record("flow_ms", flow_ms);
+            recorder.record("subgraph_ms", subgraph_ms);
+            recorder.record("hydrate_ms", hydrate_ms);
+            recorder.record("settle_ms", settle_ms);
+            recorder.record("snapshot_ms", snapshot_ms);
+            recorder.record(
+                "max_depth",
+                outcome.lit_balls.iter().map(|l| l.depth).max().unwrap_or(0),
+            );
+            recorder.record(
+                "cold_hydrated",
+                sub.balls
+                    .iter()
+                    .filter(|b| b.content_list.iter().any(|c| c.status == ContentStatus::Evicted))
+                    .count(),
+            );
 
             Ok(RecallOutput {
                 qid: qid_out,
@@ -847,7 +1033,7 @@ impl DayuCore {
         Ok(output.injection_blocks)
     }
 
-    /// 起始球选择的只读探针（`docs/19` 评测用）
+    /// 起始球选择的只读探针（`docs/37` 评测用）
     ///
     /// 返回重排后的候选序列，不做扩散和结算。
     /// 用来看「两条增强通道把谁排到了前面」。
@@ -1043,7 +1229,7 @@ impl DayuCore {
         embedding: &[f32],
         source: TurnId,
     ) -> Result<BallId, CoreError> {
-        // 写入端兜底（docs/13 §6）：内容与已有球高度相似时并进去，不新建
+        // 写入端兜底（docs/32 §6）：内容与已有球高度相似时并进去，不新建
         if self.config.merge.write_enabled
             && let Some(id) = self
                 .absorb_if_duplicate(storage, content, embedding, &source)
@@ -1064,7 +1250,7 @@ impl DayuCore {
             .new_ball_pipes(storage, embedding, id)
             .await?;
 
-        // 多向量（docs/16 §5.1）：与球同事务提交
+        // 多向量（docs/35 §5.1）：与球同事务提交
         //
         // 编码失败不阻断建球——多向量是「增强通道」，不是球的必要属性。
         // 失败时球照常写入，检索侧看到 `None` 会退化为纯余弦。
@@ -1102,7 +1288,7 @@ impl DayuCore {
         }
         tx.commit().await?;
 
-        // 词面索引（docs/16 §3.5）：提交后写，失败不影响球
+        // 词面索引（docs/35 §3.5）：提交后写，失败不影响球
         //
         // 顺序很重要：先提交存储再写索引。反过来的话，存储失败时索引里
         // 会留下一个指向不存在球的倒排项。
@@ -1111,7 +1297,47 @@ impl DayuCore {
         Ok(id)
     }
 
-    /// 写入词面索引（`docs/16` §3.5）
+    /// 批量编码多向量（`docs/35` §5.1）
+    ///
+    /// 与 [`Self::encode_multivector`] 的区别：一次调用编完一批，
+    /// 避免逐条 `await` 造成的 N 次 `spawn_blocking` + N 次 context 创建。
+    ///
+    /// 实测：512 条逐条编要 40+ 秒（每次 new_context 约 80ms），
+    /// 批量后降到 3–5 秒。
+    ///
+    /// 单条失败不连坐：整体编码失败时返回全 `None`（退化为纯余弦）。
+    async fn encode_multivector_batch(&self, texts: &[&str]) -> Vec<Option<MultiVector>> {
+        let none = || vec![None; texts.len()];
+        let Some(backend) = self.multivec_backend.as_ref() else {
+            return none();
+        };
+        if !self.config.multivec.enabled || texts.is_empty() {
+            return none();
+        }
+        let owned: Vec<String> = texts.iter().map(|s| (*s).to_string()).collect();
+        match backend.encode_tokens_batch(&owned).await {
+            Ok(mut mvs) => {
+                if mvs.len() != texts.len() {
+                    tracing::warn!(
+                        got = mvs.len(),
+                        want = texts.len(),
+                        "多向量批量编码返回数量不符，退化为纯余弦"
+                    );
+                    return none();
+                }
+                for (mv, t) in mvs.iter_mut().zip(texts) {
+                    mv.content_fingerprint = content_fingerprint(&[t]);
+                }
+                mvs.into_iter().map(Some).collect()
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, n = texts.len(), "批量多向量编码失败，退化为纯余弦");
+                none()
+            }
+        }
+    }
+
+    /// 写入词面索引（`docs/35` §3.5）
     ///
     /// 未注入索引或 `config.lexical.enabled == false` 时静默跳过：
     /// 词面通道是增强通道，缺了它球仍可用。
@@ -1123,12 +1349,16 @@ impl DayuCore {
             return;
         }
         match idx.write() {
-            Ok(mut g) => g.index(id, text),
-            Err(e) => tracing::warn!(error = %e, "BM25 索引写入锁中毒，跳过"),
+            Ok(mut g) => {
+                if let Err(e) = g.upsert_ball(id, text) {
+                    tracing::warn!(error = %e, ball = id.0, "词面索引写入失败，跳过");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "词面索引写锁中毒，跳过"),
         }
     }
 
-    /// 编码一段文本的多向量（`docs/16` §5.1）
+    /// 编码一段文本的多向量（`docs/35` §5.1）
     ///
     /// 三个前置条件全部不满足时返回 `None`：
     /// - 未注入多向量后端
@@ -1154,7 +1384,7 @@ impl DayuCore {
         }
     }
 
-    /// 从存储全量重建词面索引（`docs/16` §3.5）
+    /// 从存储全量重建词面索引（`docs/35` §3.5）
     ///
     /// BM25 索引在内存里，进程重启即失。不重建的话，词面通道在
     /// 重启后对旧球完全失效——只有新写入的球能被召回。
@@ -1168,6 +1398,16 @@ impl DayuCore {
     ///
     /// 读一遍全库球的 `content_list`。1 万球约 100–300 ms（纯内存操作）。
     /// 启动时调一次可接受；不要在请求路径上调。
+    /// 词面库当前已索引的球数；通道关闭时返回 `None`
+    ///
+    /// 供宿主判断「库是空的、需要补建」——重启时库非空就跳过重建，
+    /// 这才是把索引落盘的意义。
+    pub fn lexical_doc_count(&self) -> Option<usize> {
+        let idx = self.lexical.as_ref()?;
+        let guard = idx.read().ok()?;
+        guard.doc_count().ok()
+    }
+
     pub async fn rebuild_lexical_index(&self, storage: &dyn StorageBackend) -> Result<usize, CoreError> {
         let Some(idx) = self.lexical.as_ref() else {
             return Ok(0);
@@ -1175,23 +1415,28 @@ impl DayuCore {
         let balls = storage.list_balls(None).await?;
         let mut guard = idx
             .write()
-            .map_err(|e| CoreError::Config(format!("BM25 索引锁中毒：{e}")))?;
-        guard.clear();
-        let mut n = 0usize;
-        for ball in &balls {
-            let text: String = ball
-                .content_list
-                .iter()
-                .map(|c| c.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !text.is_empty() {
-                guard.index(ball.id, &text);
-                n += 1;
-            }
-        }
+            .map_err(|e| CoreError::Config(format!("词面索引锁中毒：{e}")))?;
+        guard
+            .clear()
+            .map_err(|e| CoreError::Config(format!("词面索引清空失败：{e}")))?;
+        let batch: Vec<(BallId, String)> = balls
+            .iter()
+            .filter_map(|ball| {
+                let text: String = ball
+                    .content_list
+                    .iter()
+                    .map(|c| c.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (!text.is_empty()).then_some((ball.id, text))
+            })
+            .collect();
+        let n = batch.len();
+        guard
+            .upsert_batch(&batch)
+            .map_err(|e| CoreError::Config(format!("词面索引重建失败：{e}")))?;
         drop(guard);
-        tracing::info!(indexed = n, total = balls.len(), "BM25 索引重建完成");
+        tracing::info!(indexed = n, total = balls.len(), "词面索引重建完成");
         Ok(n)
     }
 
@@ -1220,12 +1465,23 @@ impl DayuCore {
             Err(StorageError::DimensionMismatch { .. }) => return Ok(Vec::new()),
             Err(e) => return Err(e.into()),
         };
-        Ok(hits
+        let pipes: Vec<(BallId, f64)> = hits
             .into_iter()
             .filter(|(id, cos)| *id != self_id && f64::from(*cos) >= cfg.new_pipe_threshold)
             .take(cfg.new_pipe_top_k)
             .map(|(id, cos)| (id, f64::from(cos) * cfg.new_pipe_initial_factor))
-            .collect())
+            .collect();
+        // 管道创建来源：`new_ball` 是唯一默认开启的路径（共激活默认关闭、
+        // 离线补边走单独 CLI）。如果长期只有这一种来源，说明图在「新建时
+        // 一次性定型」、缺少后续演化（`docs/01` 9.8）。
+        if let Some(ref m) = self.metrics {
+            m.record_counter(
+                dayu_observability::METRIC_PIPE_CREATION_BY_SOURCE,
+                pipes.len() as u64,
+                &[("source", "new_ball")],
+            );
+        }
+        Ok(pipes)
     }
 
     /// 写入端兜底：查最近邻，命中则把内容并进已有球
@@ -1332,6 +1588,70 @@ impl DayuCore {
         Ok(Some(id))
     }
 
+    /// 把一段内容并进已有球（判别器判「归属这条」时宿主调这个）
+    ///
+    /// # 为什么需要这个公开入口
+    ///
+    /// 判别器返回 `belongs_to = Some(球 7)` 时，宿主要做的事是「把这句内容
+    /// 追加到球 7 的内容列表」，而不是「新建一个球」。但 `merge::absorb_content`
+    /// 在私有模块里，宿主拿不到——于是判别结果只能被丢弃，退化回
+    /// 「每次都新建」。这个方法是那条缺失的写入路径。
+    ///
+    /// 与 [`Self::absorb_if_duplicate`] 的区别：后者是「余弦高就自动并」的
+    /// 兜底，判据是余弦；这里是「调用方已经决定并到哪」，判据在外部（判别器）。
+    ///
+    /// 返回 `Ok(false)` 表示目标球不存在或不是 `Active`——不是错误，是
+    /// 「这条记忆已经不接受了」，调用方应该退回新建。
+    pub async fn absorb_into(
+        &self,
+        storage: &dyn StorageBackend,
+        ball_id: BallId,
+        content: &str,
+        embedding: &[f32],
+    ) -> Result<bool, CoreError> {
+        let Some(ball) = storage.get_ball(ball_id).await? else {
+            return Ok(false);
+        };
+        if ball.status != BallStatus::Active {
+            return Ok(false);
+        }
+
+        let item = Content {
+            id: ContentId(ball.content_list.len() as u64),
+            text: content.to_string(),
+            encoding: ContentEncoding::Raw,
+            source: TurnId(String::new()),
+            injected_count: 0,
+            status: ContentStatus::Active,
+            created_at: Some(self.clock.now()),
+        };
+        // 与 `absorb_if_duplicate` 用同一个强化量：已有球只加强化项，
+        // 不叠加 `size_init_min`（条目 16）。
+        let gain = self
+            .config
+            .create
+            .size_init_factor;
+        let absorbed = merge::absorb_content(
+            storage,
+            &ball,
+            item,
+            embedding,
+            gain,
+            self.config
+                .create
+                .embedding_blend_beta,
+            self.config
+                .ball_stability_decay_days,
+            self.clock.now(),
+        )
+        .await?;
+
+        if absorbed {
+            tracing::debug!(ball_id = ball_id.0, "判别归属：内容并进已有球");
+        }
+        Ok(absorbed)
+    }
+
     /// 批量建球 + 同会话相邻回合自动连管道（评测灌库）
     ///
     /// 与逐个调 `create_ball_with_source` + `link_balls` 语义等价，但整批只开一个事务。
@@ -1360,19 +1680,30 @@ impl DayuCore {
             );
         }
 
+        // 多向量批量编码（`docs/35` §5.1）
+        //
+        // 必须批量：`archive_batch` 一次传几百到上千条，逐条编会让
+        // 每次 `new_context` 的 80ms 开销乘以条数（512 条 ≈ 40s）。
+        let texts: Vec<&str> = items.iter().map(|i| i.content).collect();
+        let mvs = self.encode_multivector_batch(&texts).await;
+
         let now = self.clock.now();
         let mut tx = storage
             .begin_transaction()
             .await?;
         let mut last_in_chain: std::collections::HashMap<&str, BallId> = std::collections::HashMap::new();
 
-        for (item, id) in items
+        for (idx, (item, id)) in items
             .iter()
             .zip(ids.iter().copied())
+            .enumerate()
         {
             let ball =
                 build_ball(id, item.content, item.embedding, item.size, item.source.clone(), now, &self.config.create);
             tx.upsert_ball(&ball).await?;
+            if let Some(mv) = mvs[idx].as_ref() {
+                tx.upsert_multivector(id, mv).await?;
+            }
 
             let Some(weight) = link_weight else { continue };
             let Some(key) = item.chain_key.as_deref() else {
@@ -1404,6 +1735,12 @@ impl DayuCore {
         }
 
         tx.commit().await?;
+
+        // 词面索引：提交后写（理由同 `create_ball`）
+        for (item, id) in items.iter().zip(ids.iter()) {
+            self.index_lexical(*id, item.content);
+        }
+
         Ok(ids)
     }
 
@@ -1421,14 +1758,9 @@ impl DayuCore {
         }
         let now = self.clock.now();
 
-        // 多向量先全部编完（异步、可能失败），再开事务
-        //
-        // 放到事务里逐条 await 会让事务跨越多个 `.await` 点，
-        // 持锁时间被编码耗时拉长。先编后写把临界区压到只剩存储操作。
-        let mut mvs: Vec<Option<MultiVector>> = Vec::with_capacity(items.len());
-        for (content, _, _) in items {
-            mvs.push(self.encode_multivector(content).await);
-        }
+        // 多向量批量编码（同 `create_turn_balls_batch`）
+        let texts: Vec<&str> = items.iter().map(|(c, _, _)| c.as_str()).collect();
+        let mvs = self.encode_multivector_batch(&texts).await;
 
         let mut tx = storage
             .begin_transaction()
@@ -1466,15 +1798,12 @@ impl DayuCore {
         if a == b {
             return Err(CoreError::Config("不能把球连到它自己".into()));
         }
-        if storage
-            .get_ball(a)
-            .await?
-            .is_none()
-            || storage
-                .get_ball(b)
-                .await?
-                .is_none()
-        {
+        // 一次读两个，而不是两次 `get_ball`——`db.lock()` 是全局互斥，
+        // 两次加锁会让并发的 recall 多一次被阻塞的机会。
+        let found = storage
+            .get_balls(&[a, b])
+            .await?;
+        if found.len() != 2 {
             return Err(CoreError::Config(format!("球不存在: {a:?} / {b:?}")));
         }
         let id = storage
@@ -1680,7 +2009,7 @@ impl DayuCore {
         })
     }
 
-    /// 离线合并扫描：把历史遗留的近似副本合成一个球（`docs/13` §6）
+    /// 离线合并扫描：把历史遗留的近似副本合成一个球（`docs/32` §6）
     ///
     /// 与 `archive_sweep` 对称：都是离线任务，都由 CLI / 定时器驱动。
     /// 见 `merge::sweep` 的算法说明。
@@ -1864,7 +2193,7 @@ mod tests {
     /// 方向互不相同的测试向量：第 `idx` 个基向量（余弦 = 0）
     ///
     /// 不能用 `vec![0.1; 512]` 之类的常量向量——它们彼此余弦为 1.0，
-    /// 会被写入端兜底合并成同一个球（`docs/13` §6）。
+    /// 会被写入端兜底合并成同一个球（`docs/32` §6）。
     fn basis_embedding(idx: usize) -> Vec<f32> {
         let mut v = vec![0.0_f32; 512];
         v[idx % 512] = 1.0;

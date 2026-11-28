@@ -193,16 +193,29 @@ pub async fn reembed_all(
 
     // 冷层：按球搬。冷层是「被淘汰出 content_list 的旧内容」（条目 85），
     // 丢了就等于永久丢失原文——`docs/01` 条目 6.7 明确三层都保留、不删除。
+    //
+    // 分批提交：冷层是逐球读的，但写可以攒。旧实现每个有冷层的球开一个事务，
+    // 1 万球就是 1 万次 WAL fsync（实测单次 90ms → 15 分钟）。
+    let mut cold_batch: Vec<(BallId, Vec<Content>)> = Vec::with_capacity(BATCH_SIZE);
     for ball in &migrated {
-        let cold = old
-            .load_cold_contents(ball.id)
-            .await?;
+        let cold = old.load_cold_contents(ball.id).await?;
         if cold.is_empty() {
             continue;
         }
+        cold_batch.push((ball.id, cold));
+        if cold_batch.len() >= BATCH_SIZE {
+            let mut tx = new.begin_transaction().await?;
+            for (id, contents) in cold_batch.drain(..) {
+                tx.append_cold_contents(id, contents).await?;
+            }
+            tx.commit().await?;
+        }
+    }
+    if !cold_batch.is_empty() {
         let mut tx = new.begin_transaction().await?;
-        tx.append_cold_contents(ball.id, cold)
-            .await?;
+        for (id, contents) in cold_batch.drain(..) {
+            tx.append_cold_contents(id, contents).await?;
+        }
         tx.commit().await?;
     }
 
