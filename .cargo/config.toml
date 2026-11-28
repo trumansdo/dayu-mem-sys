@@ -1,64 +1,52 @@
-# 仓库级 cargo 配置
+# 项目级配置 — 已全部上提至全局 $CARGO_HOME/config.toml
+# 如需覆盖全局设置，在此添加
+
+# ==================== 本仓库的两处覆盖 ====================
 #
-# ## 一、为什么这里要写 [build] rustflags
+# 全局仍是 rust-lld.exe + target-cpu=native，其他项目不受影响。
+# 这里只覆盖 dayu-mem-sys 这一个仓库。
 #
-# `zstd-sys` 的 C 代码引用 UCRT 静态库符号（`_wassert` / `qsort_s`），它们
-# 只以静态库（`libucrt.lib`）形式存在，没有对应的 import library。Rust 在
-# x86_64-pc-windows-msvc 上默认用 `rust-lld`，会报：
+# ## 为什么必须覆盖 linker
+#
+# zstd-sys 的 C 代码引用 UCRT 静态库符号（_wassert / qsort_s），它们只有
+# 静态库 libucrt.lib，没有对应的 import library。rust-lld 报：
 #
 #   rust-lld: error: undefined symbol: __declspec(dllimport) _wassert
-#   NOTE: a relevant symbol '_wassert' is available in
-#         ...\libucrt.lib but cannot be used because it is not an import library.
+#   NOTE: a relevant symbol '_wassert' is available in ...\libucrt.lib
+#         but cannot be used because it is not an import library.
 #
-# MSVC 自带的 `link.exe` 能正确处理静态 UCRT。
+# link.exe 能正确处理静态 UCRT。
 #
-# ## 二、为什么不能只写 [target.*] linker
+# ## 覆盖机制（实测，不是推测）
 #
-# 全局 `D:\dev_program\rust\.cargo\config.toml` 里有：
+# Cargo 会把**所有层级**的 rustflags 拼成一条命令行，后面的覆盖前面的。
+# 实测 `cargo build -v` 里 rustc 收到的参数顺序：
 #
-#   [build]
-#   rustflags = ["-C", "target-cpu=native", "-C", "linker=rust-lld.exe"]
+#   1  -C linker=rust-lld.exe      ← 全局 [target.x86_64-pc-windows-msvc] linker
+#   2  -C target-cpu=native        ← 全局 [build] rustflags
+#   3  -C linker=rust-lld.exe      ← 全局 [build] rustflags
+#   4  -C target-cpu=x86-64-v3     ← 本文件 [build] rustflags
+#   5  -C linker=link.exe          ← 本文件 [build] rustflags
 #
-#   [target.x86_64-pc-windows-msvc]
-#   linker = "rust-lld.exe"
+# rustc 对重复的 -C 取最后一个，所以 4、5 生效。但「靠顺序」是脆弱的，
+# 所以下面同时写 [target.x86_64-pc-windows-msvc] linker，把覆盖显式化——
+# 那个 key 的仓库级优先于全局级，不依赖合并顺序。
 #
-# `rustflags` 里的 `-C linker=` 是命令行参数，优先级高于 `[target.*] linker`。
-# 所以仓库里只写 `[target.x86_64-pc-windows-msvc] linker = "link.exe"` 会被
-# 全局的 rustflags 压住，无效。
+# ## 为什么用 x86-64-v3 而不是 native
 #
-# Cargo 的配置按 **key** 合并：不同 key 从不同层级取（所以 `[build] jobs = 8`
-# 仍然来自全局），但**同一个 key 是整体替换**。因此在仓库里重写
-# `[build] rustflags` 会完全取代全局那个数组。
+# native 探测编译机特性，产物不可移植：在支持 AVX-512 的机器上编出的二进制
+# 拿到只支持 AVX2 的机器上会 SIGILL，不会降级。
 #
-# ## 三、为什么用 x86-64-v3 而不是 native
-#
-# `native` 让 rustc 探测**编译机**的 CPU 特性。这有两个问题：
-#
-# 1. **产物不可移植**。在支持 AVX-512 的机器上编出来的二进制，拿到只支持
-#    AVX2 的机器上会直接 SIGILL（非法指令），而不是降级运行。
-# 2. **编译机换了就全量重编**。`native` 展开成具体特性列表后参与
-#    fingerprint，换机器 / 换 rustc 版本都会触发全量重建。
-#
-# `x86-64-v3` 是 AMD/RedHat/SUSE 定义的**微架构级别**，要求固定的一组特性：
-# AVX、AVX2、BMI1、BMI2、F16C、FMA、LZCNT、MOVBE、OSXSAVE。
-# 2015 年后的 Intel（Haswell+）和 2017 年后的 AMD（Zen+）全部支持。
-#
-# 本机 i7-12700H（Alder Lake）满足 v3；AVX-512 在 12 代消费级上已被熔断，
-# 所以 v4 不能用。
-#
-# 若要在不支持 AVX2 的老机器上跑，改成 `x86-64-v2`（要求 SSE4.2/POPCNT），
-# 或干脆删掉这一行用默认的 `x86-64` 基线。
-#
-# ## 四、代价
-#
-# 切换 target-cpu 会让 cargo fingerprint 失效，触发一次全量重编。一次性成本。
-
-[alias]
-# `cargo xt <子命令>` → 测试系统入口
-xt = "run -q -p dayu-test --"
+# x86-64-v3 是固定特性集（AVX/AVX2/BMI1/BMI2/F16C/FMA/LZCNT/MOVBE/OSXSAVE），
+# 2015 年后 Intel（Haswell+）与 2017 年后 AMD（Zen+）全部支持。
+# 本机 i7-12700H（Alder Lake）满足 v3；AVX-512 在 12 代消费级已熔断，v4 不可用。
 
 [build]
 rustflags = [
     "-C", "target-cpu=x86-64-v3",
     "-C", "linker=link.exe",
 ]
+
+# 显式覆盖全局的 rust-lld。仓库级 key 优先于全局级，不依赖 rustflags 的合并顺序。
+[target.x86_64-pc-windows-msvc]
+linker = "link.exe"
