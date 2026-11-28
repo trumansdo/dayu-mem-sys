@@ -1,0 +1,49 @@
+{
+  "corpus_id": "sci-T6-001",
+  "domain": "science",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "研究超导临界温度，用原位X射线衍射测了一批样品。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "想做一道五花肉的菜，家里人都爱吃，但总做不好。关键一步是小火慢炖四十分钟，火候不能急，中途不要频繁翻动。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "拐点出现在中间区间，说明存在一个最优冷却速率。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "超导临界温度随冷却速率怎么变化？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "研究超导临界温度，用原位X射线衍射测了一批样品。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "想做一道五花肉的菜，家里人都爱吃，但总做不好。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "关键一步是小火慢炖四十分钟，火候不能急，中途不要频繁翻动。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "超导临界温度"
+  ]
+}

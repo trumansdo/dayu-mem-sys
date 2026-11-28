@@ -1,0 +1,49 @@
+{
+  "corpus_id": "law-T6-001",
+  "domain": "legal",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "承租方在合同里约定了保密义务，履行期限是一百八十日。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关于酶促反应初速度的机制，现在有两种解释。一种认为受掺杂浓度主导，另一种认为是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "这个条款对承租方偏不利，建议把保密义务改成双向对等。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "承租方的保密义务条款怎么约定的？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "承租方在合同里约定了保密义务，履行期限是一百八十日。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关于酶促反应初速度的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受掺杂浓度主导，另一种认为是界面效应。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "保密义务"
+  ]
+}

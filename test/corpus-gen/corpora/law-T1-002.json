@@ -1,0 +1,45 @@
+{
+  "corpus_id": "law-T1-002",
+  "domain": "legal",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "乙方未按保密义务履行，已经超过三十日。对方主张按合同总额的百分之十索赔，理由是经双方确认后。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "从证据看乙方的过错比较明显，但合同总额的百分之十的计算基数可以争。双方之前还有过一次合作，但那次的合同已经履行完毕。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "乙方逾期未履行保密义务，合同总额的百分之十的索赔能不能成立？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "乙方未按保密义务履行，已经超过三十日。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "双方之前还有过一次合作，但那次的合同已经履行完毕。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 2,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "保密义务"
+  ]
+}

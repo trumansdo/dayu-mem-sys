@@ -1,0 +1,54 @@
+{
+  "corpus_id": "med-T4-002",
+  "domain": "medical",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想了解当归这味药，《伤寒论》里是怎么说的。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "性味归经和常用配伍需要说清楚。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "患者体重减轻三公斤，伴右上腹隐痛，持续一个月。舌淡苔白，脉沉细，面色少华，四肢欠温。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "主要用于气阴两虚，常与另一味药同用增强疗效。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "当归在《伤寒论》里的用法和禁忌是什么？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想了解当归这味药，《伤寒论》里是怎么说的。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "患者体重减轻三公斤，伴右上腹隐痛，持续一个月。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "舌淡苔白，脉沉细，面色少华，四肢欠温。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "当归"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "corpus_id": "fin-T3-001",
+  "domain": "finance",
+  "test_group": "T3",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "打算把四成的仓位放在红利低波 ETF，持有十年。关注的指标是久期，历史上这个组合的久期大概在百分之十几。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "如果是十年的期限，这个比例可以接受，但需要每季度再平衡一次。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "券商App最近改版了。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "刚才说的那个红利低波 ETF，你还记得具体是什么情况吗？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "打算把四成的仓位放在红利低波 ETF，持有十年。",
+        "reason": "T3: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": []
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "红利低波 ETF"
+  ]
+}

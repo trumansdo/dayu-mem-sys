@@ -1,0 +1,54 @@
+{
+  "corpus_id": "eng-T4-001",
+  "domain": "engineering",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "风控引擎最近定时任务重复执行，只在实例重启后的前两分钟时出现。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "查了监控，GC 暂停时间在故障窗口内从 5 倍涨到 15 倍。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "要给库存服务加一个批量接口，现在调用方每次只能提交一条。压测数据：单条提交 8 次每秒，批量提交能到 15 次每秒。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "初步判断是限流器的配置和实际负载不匹配，建议先把阈值调低再观察。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "风控引擎在实例重启后的前两分钟时为什么会定时任务重复执行？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "风控引擎最近定时任务重复执行，只在实例重启后的前两分钟时出现。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "要给库存服务加一个批量接口，现在调用方每次只能提交一条。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "压测数据：单条提交 8 次每秒，批量提交能到 15 次每秒。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "定时任务重复执行"
+  ]
+}

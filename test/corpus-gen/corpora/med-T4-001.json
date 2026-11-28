@@ -1,0 +1,54 @@
+{
+  "corpus_id": "med-T4-001",
+  "domain": "medical",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "患者食欲下降，伴餐后腹胀，持续半年。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "舌淡苔白，脉沉细，面色少华，四肢欠温。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "想了解白术这味药，《金匮要略》里是怎么说的。性味归经和常用配伍需要说清楚。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "辨证属脾胃虚寒，《伤寒论》里有相近的条文。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "餐后腹胀持续半年，伴食欲下降，该怎么辨证？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "患者食欲下降，伴餐后腹胀，持续半年。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "想了解白术这味药，《金匮要略》里是怎么说的。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "性味归经和常用配伍需要说清楚。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "餐后腹胀"
+  ]
+}

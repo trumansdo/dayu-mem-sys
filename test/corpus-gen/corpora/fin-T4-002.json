@@ -1,0 +1,54 @@
+{
+  "corpus_id": "fin-T4-002",
+  "domain": "finance",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "一笔五年期的贷款，年化利率百分之五点一。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "等额本息和先息后本两种还款方式，总利息差了将近两成。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "打算把三成的仓位放在红利低波 ETF，持有三年。关注的指标是波动率，历史上这个组合的波动率大概在百分之十几。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "如果现金流稳定，等额本息更划算；如果前期回款慢，选先息后本。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "五年期、利率百分之五点一的贷款，两种还款方式怎么选？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "一笔五年期的贷款，年化利率百分之五点一。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "打算把三成的仓位放在红利低波 ETF，持有三年。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "关注的指标是波动率，历史上这个组合的波动率大概在百分之十几。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "百分之五点一"
+  ]
+}

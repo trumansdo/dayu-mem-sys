@@ -1,0 +1,49 @@
+{
+  "corpus_id": "dly-T6-002",
+  "domain": "daily",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想做一道干香菇的菜，家里人都爱吃，但总做不好。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "打算把三成的仓位放在沪深三百指数基金，持有十年。关注的指标是波动率，历史上这个组合的波动率大概在百分之十几。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "调味只要盐和一点点糖，其他都别放，否则盖住本味。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "干香菇怎么做才不腥不老？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想做一道干香菇的菜，家里人都爱吃，但总做不好。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "打算把三成的仓位放在沪深三百指数基金，持有十年。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "关注的指标是波动率，历史上这个组合的波动率大概在百分之十几。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "干香菇"
+  ]
+}

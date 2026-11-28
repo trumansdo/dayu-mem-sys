@@ -1,0 +1,49 @@
+{
+  "corpus_id": "fin-T6-001",
+  "domain": "finance",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "打算把三成的仓位放在红利低波 ETF，持有一年。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关于酶促反应初速度的机制，现在有两种解释。一种认为受pH 值主导，另一种认为是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "如果是一年的期限，这个比例可以接受，但需要每季度再平衡一次。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "红利低波 ETF占三成、持有一年，信用利差怎么控制？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "打算把三成的仓位放在红利低波 ETF，持有一年。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关于酶促反应初速度的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受pH 值主导，另一种认为是界面效应。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "红利低波 ETF"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "corpus_id": "eng-T2-002",
+  "domain": "engineering",
+  "test_group": "T2",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "要给支付网关加一个批量接口，现在调用方每次只能提交一条。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "ERROR order-svc: connection pool exhausted, active=64 idle=0 waiting=213, timeout after 3000ms, affected endpoint POST /api/v1/orders/batch\n2026-11-20T10:03:12.441Z INFO  order-svc Started OrderApplication in 8.214 seconds\n2026-11-20T10:03:14.002Z INFO  hikari pool-1 - Starting...\n2026-11-20T10:03:14.118Z INFO  hikari pool-1 - Added connection conn0\n2026-11-20T10:04:02.771Z WARN  hikari pool-1 - Connection is not available, request timed out\n2026-11-20T10:04:02.773Z WARN  hikari pool-1 - total=64, active=64, idle=0, waiting=213\n2026-11-20T10:04:05.880Z ERROR order-svc batch insert failed, rolled back 5000 rows\n2026-11-20T10:04:06.012Z INFO  retry scheduled, attempt 1 of 3, backoff 200ms\n2026-11-20T10:04:06.221Z WARN  hikari pool-1 - total=64, active=64, idle=0, waiting=213\n2026-11-20T10:04:08.430Z ERROR order-svc retry exhausted, propagating to caller\n2026-11-20T10:04:08.431Z INFO  metrics: qps=1180, p99=4210ms, error_rate=0.182\n2026-11-20T10:04:09.002Z INFO  health check: db=DOWN, cache=UP, mq=UP\n2026-11-20T10:05:00.114Z INFO  hikari pool-1 - total=64, active=12, idle=52, waiting=0\n2026-11-20T10:05:00.115Z INFO  order-svc recovered without intervention\n2026-11-20T10:05:31.887Z INFO  gc: young=41ms, old=812ms, heap=1.2G/2.0G"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "建议批量接口默认每批 5 条，超过就拆，并且重试策略按批次而不是按条计数。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "给支付网关的批量接口应该怎么设计？",
+    "expected_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "ERROR order-",
+        "reason": "T2: 具体细节，query 需要的那一句"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "建议批量接口默认每批 5 条，超过就拆，并且重试策略按批次而不是按条计数。",
+        "reason": "T2: 结论，query 要回答的内容"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "ERROR order-"
+  ]
+}

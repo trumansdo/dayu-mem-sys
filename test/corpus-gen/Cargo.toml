@@ -1,0 +1,22 @@
+[package]
+name = "corpus-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "大禹测试语料生成器：配方驱动的受控对话语料 + 四层校验"
+
+[lib]
+name = "corpus_gen"
+path = "src/lib.rs"
+
+[[bin]]
+name = "corpus-gen"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+ureq = { version = "3", features = ["json"] }

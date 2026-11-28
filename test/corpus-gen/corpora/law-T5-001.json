@@ -1,0 +1,49 @@
+{
+  "corpus_id": "law-T5-001",
+  "domain": "legal",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "供货方在合同里约定了违约责任，履行期限是三十日。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "逾期的话按固定五万元计算违约金，且交付完成后才生效。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「逾期的话按固定五万元计算违约金，且交付完成后才生」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "这个条款对供货方偏不利，建议把违约责任改成双向对等。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "供货方的违约责任条款怎么约定的？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "供货方在合同里约定了违约责任，履行期限是三十日。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "逾期的话按固定五万元计算违约金，且交付完成后才生效。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "违约责任"
+  ]
+}

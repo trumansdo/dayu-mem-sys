@@ -1,0 +1,45 @@
+{
+  "corpus_id": "fin-T1-001",
+  "domain": "finance",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "打算把三成的仓位放在红利低波 ETF，持有五年。关注的指标是信用利差，历史上这个组合的信用利差大概在百分之十几。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "如果是五年的期限，这个比例可以接受，但需要每季度再平衡一次。券商App最近改版了。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "红利低波 ETF占三成、持有五年，信用利差怎么控制？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "打算把三成的仓位放在红利低波 ETF，持有五年。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "券商App最近改版了。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 2,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "红利低波 ETF"
+  ]
+}

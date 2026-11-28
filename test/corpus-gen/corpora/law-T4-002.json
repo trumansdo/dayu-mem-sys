@@ -1,0 +1,54 @@
+{
+  "corpus_id": "law-T4-002",
+  "domain": "legal",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "乙方未按保密义务履行，已经超过六十日。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "对方主张按合同总额的百分之十索赔，理由是验收合格后。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "甲方在合同里约定了验收标准，履行期限是六十日。逾期的话按合同总额的百分之十计算违约金，且验收合格后才生效。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "从证据看乙方的过错比较明显，但合同总额的百分之十的计算基数可以争。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "乙方逾期未履行保密义务，合同总额的百分之十的索赔能不能成立？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "乙方未按保密义务履行，已经超过六十日。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "甲方在合同里约定了验收标准，履行期限是六十日。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "逾期的话按合同总额的百分之十计算违约金，且验收合格后才生效。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "保密义务"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "corpus_id": "fin-T1-002",
+  "domain": "finance",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "一笔三年期的贷款，年化利率百分之三点五。等额本息和先息后本两种还款方式，总利息差了将近两成。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "如果现金流稳定，等额本息更划算；如果前期回款慢，选先息后本。银行网点周末不营业。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "三年期、利率百分之三点五的贷款，两种还款方式怎么选？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "一笔三年期的贷款，年化利率百分之三点五。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "银行网点周末不营业。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 2,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "百分之三点五"
+  ]
+}

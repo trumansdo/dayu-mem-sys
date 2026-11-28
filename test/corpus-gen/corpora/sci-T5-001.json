@@ -1,0 +1,49 @@
+{
+  "corpus_id": "sci-T5-001",
+  "domain": "science",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "研究光催化降解速率，用恒电位极化曲线测了一批样品。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "把冷却速率从低到高扫了一遍，出现明显拐点。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「把冷却速率从低到高扫了一遍，出现明显拐点。」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "拐点出现在中间区间，说明存在一个最优冷却速率。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "光催化降解速率随冷却速率怎么变化？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "研究光催化降解速率，用恒电位极化曲线测了一批样品。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "把冷却速率从低到高扫了一遍，出现明显拐点。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "光催化降解速率"
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "corpus_id": "dly-T4-002",
+  "domain": "daily",
+  "test_group": "T4",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想做一道五花肉的菜，家里人都爱吃，但总做不好。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关键一步是最后收汁，火候不能急，中途不要频繁翻动。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "梅雨季想去青岛待几天，大概三四天的行程，不想赶。预算控制在人均 2 千以内，行程不要太赶。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "调味只要盐和一点点糖，其他都别放，否则盖住本味。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "五花肉怎么做才不腥不老？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想做一道五花肉的菜，家里人都爱吃，但总做不好。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 2,
+        "evidence": "梅雨季想去青岛待几天，大概三四天的行程，不想赶。",
+        "reason": "T4: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 2,
+        "evidence": "预算控制在人均 2 千以内，行程不要太赶。",
+        "reason": "T4: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "五花肉"
+  ]
+}

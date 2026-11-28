@@ -1,0 +1,49 @@
+{
+  "corpus_id": "eng-T6-001",
+  "domain": "engineering",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "库存服务最近缓存击穿导致雪崩，只在实例重启后的前两分钟时出现。修复有个硬要求：必须兼容旧版本客户端。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "关于磁畴壁钉扎的机制，现在有两种解释。一种认为受pH 值主导，另一种认为是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "初步判断是重试策略的配置和实际负载不匹配，建议先把阈值调低再观察。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "库存服务在实例重启后的前两分钟时为什么会缓存击穿导致雪崩？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "库存服务最近缓存击穿导致雪崩，只在实例重启后的前两分钟时出现。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "关于磁畴壁钉扎的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受pH 值主导，另一种认为是界面效应。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "缓存击穿导致雪崩"
+  ]
+}

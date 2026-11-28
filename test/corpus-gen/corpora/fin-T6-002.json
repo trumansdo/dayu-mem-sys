@@ -1,0 +1,49 @@
+{
+  "corpus_id": "fin-T6-002",
+  "domain": "finance",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "一笔三年期的贷款，年化利率百分之三点五。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "春节前想去杭州待几天，大概三四天的行程，不想赶。预算控制在人均 3 千以内，行程不要太赶。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "如果现金流稳定，等额本息更划算；如果前期回款慢，选先息后本。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "三年期、利率百分之三点五的贷款，两种还款方式怎么选？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "一笔三年期的贷款，年化利率百分之三点五。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "春节前想去杭州待几天，大概三四天的行程，不想赶。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "预算控制在人均 3 千以内，行程不要太赶。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "百分之三点五"
+  ]
+}

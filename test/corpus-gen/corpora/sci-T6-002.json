@@ -1,0 +1,49 @@
+{
+  "corpus_id": "sci-T6-002",
+  "domain": "science",
+  "test_group": "T6",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "关于酶促反应初速度的机制，现在有两种解释。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "打算把六成的仓位放在国债逆回购，持有一年。关注的指标是久期，历史上这个组合的久期大概在百分之十几。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "用恒电位极化曲线可以把两者分开，关键看提升了百分之十七。"
+    }
+  ],
+  "probe": {
+    "at_turn": 3,
+    "query": "酶促反应初速度的机制，两种解释怎么区分？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "关于酶促反应初速度的机制，现在有两种解释。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "打算把六成的仓位放在国债逆回购，持有一年。",
+        "reason": "T6: 背景信息，query 直接询问的对象"
+      },
+      {
+        "source_turn": 1,
+        "evidence": "关注的指标是久期，历史上这个组合的久期大概在百分之十几。",
+        "reason": "T6: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "酶促反应初速度"
+  ]
+}

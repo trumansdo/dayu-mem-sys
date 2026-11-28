@@ -1,0 +1,45 @@
+{
+  "corpus_id": "med-T1-001",
+  "domain": "medical",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "患者体重减轻三公斤，伴夜间干咳，持续半年。用药要注意：长期服用需监测肝功。舌淡苔白，脉沉细，面色少华，四肢欠温。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "辨证属少阳不和，《黄帝内经》里有相近的条文。患者提到最近换了新的枕头。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "夜间干咳持续半年，伴体重减轻三公斤，该怎么辨证？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "患者体重减轻三公斤，伴夜间干咳，持续半年。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "患者提到最近换了新的枕头。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 3,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "夜间干咳"
+  ]
+}

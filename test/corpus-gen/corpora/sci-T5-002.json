@@ -1,0 +1,49 @@
+{
+  "corpus_id": "sci-T5-002",
+  "domain": "science",
+  "test_group": "T5",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "关于磁畴壁钉扎的机制，现在有两种解释。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "一种认为受退火温度主导，另一种认为是界面效应。"
+    },
+    {
+      "turn_idx": 2,
+      "role": "user",
+      "content": "刚才说的「一种认为受退火温度主导，另一种认为是界面效应。」那条不算了，那个要求作废，按新的来。"
+    },
+    {
+      "turn_idx": 3,
+      "role": "user",
+      "content": "用恒电位极化曲线可以把两者分开，关键看提升了百分之十七。"
+    }
+  ],
+  "probe": {
+    "at_turn": 4,
+    "query": "磁畴壁钉扎的机制，两种解释怎么区分？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "关于磁畴壁钉扎的机制，现在有两种解释。",
+        "reason": "T5: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "一种认为受退火温度主导，另一种认为是界面效应。",
+        "reason": "T5: 具体细节，query 需要的那一句"
+      }
+    ]
+  },
+  "expected_chunks": [],
+  "key_words": [
+    "磁畴壁钉扎"
+  ]
+}

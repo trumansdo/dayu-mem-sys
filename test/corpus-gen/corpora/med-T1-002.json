@@ -1,0 +1,45 @@
+{
+  "corpus_id": "med-T1-002",
+  "domain": "medical",
+  "test_group": "T1",
+  "turns": [
+    {
+      "turn_idx": 0,
+      "role": "user",
+      "content": "想了解黄芪这味药，《金匮要略》里是怎么说的。使用禁忌是长期服用需监测肝功。性味归经和常用配伍需要说清楚。"
+    },
+    {
+      "turn_idx": 1,
+      "role": "user",
+      "content": "主要用于肝郁脾虚，常与另一味药同用增强疗效。药房上周刚进了一批新货。"
+    }
+  ],
+  "probe": {
+    "at_turn": 2,
+    "query": "黄芪在《金匮要略》里的用法和禁忌是什么？",
+    "expected_recall": [
+      {
+        "source_turn": 0,
+        "evidence": "想了解黄芪这味药，《金匮要略》里是怎么说的。",
+        "reason": "T1: 背景信息，query 直接询问的对象"
+      }
+    ],
+    "expected_not_recall": [
+      {
+        "source_turn": 1,
+        "evidence": "药房上周刚进了一批新货。",
+        "reason": "T1: 干扰项，与 query 无关"
+      }
+    ]
+  },
+  "expected_chunks": [
+    {
+      "source_turn": 0,
+      "should_split_into": 3,
+      "boundary_hint": "背景 / 约束 / 细节是三个独立语义单元"
+    }
+  ],
+  "key_words": [
+    "黄芪"
+  ]
+}
