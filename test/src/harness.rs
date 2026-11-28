@@ -38,14 +38,7 @@ impl Harness {
         overrides: impl FnOnce(&mut Config),
         reuse_db: bool,
     ) -> anyhow::Result<Self> {
-        // ort 的 load-dynamic 在首次建 Session 时读这个变量
-        if std::env::var_os("ORT_DYLIB_PATH").is_none() {
-            let dll = paths::repo_root().join("models/onnxruntime/lib/onnxruntime.dll");
-            if dll.exists() {
-                // SAFETY: 单线程初始化阶段，无并发读写环境变量
-                unsafe { std::env::set_var("ORT_DYLIB_PATH", dll) };
-            }
-        }
+        ensure_ort_dylib();
 
         let db_path = run.db_path();
         let log_dir = run.log_dir();
@@ -85,6 +78,7 @@ impl Harness {
 
     /// 长期库（跨运行存活）
     pub async fn init_longterm(overrides: impl FnOnce(&mut Config)) -> anyhow::Result<Self> {
+        ensure_ort_dylib();
         let db = paths::main_db();
         let run = RunDir {
             name: "longterm".to_string(),
@@ -295,5 +289,21 @@ mod tests {
         c.eq("d", 1, 2);
         assert!(!c.all_ok());
         assert_eq!(c.failed(), 1);
+    }
+}
+
+/// 让 ort 的 `load-dynamic` 找到仓库自带的 onnxruntime.dll
+///
+/// 不设这个变量时 ort 会去找系统 PATH 里的 `onnxruntime.dll`，很容易撞上
+/// 版本不符的旧副本（实测会报 `expected >= 1.31.x, but got 1.17.1` 并 panic）。
+/// 只在变量为空时设置，允许外部显式覆盖。
+fn ensure_ort_dylib() {
+    if std::env::var_os("ORT_DYLIB_PATH").is_some() {
+        return;
+    }
+    let dll = paths::repo_root().join("models/onnxruntime/lib/onnxruntime.dll");
+    if dll.exists() {
+        // SAFETY: 各场景在单线程初始化阶段调用，无并发读写环境变量
+        unsafe { std::env::set_var("ORT_DYLIB_PATH", dll) };
     }
 }

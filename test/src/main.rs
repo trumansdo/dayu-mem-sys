@@ -116,6 +116,8 @@ fn run_kind(expected: Kind, name: &str, args: &[String]) -> Result<()> {
     // 场景实现按名字分发
     let ok = match decl.meta.name.as_str() {
         "smoke-probe" => block_on(dayu_test::smoke::probe::run(args))?,
+        "smoke-merge" => block_on(dayu_test::smoke::merge_smoke::run(args))?,
+        "smoke-longterm" => block_on(dayu_test::smoke::smoke::run(args))?,
         other => anyhow::bail!(
             "场景 `{other}` 尚未迁移到 Rust 实现。\n\
              参考 test/REFACTOR-2026-11-28.md 的迁移计划。"
