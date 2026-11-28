@@ -1,6 +1,6 @@
 # dayu-dsh-plugin 装配说明
 
-把大禹记忆接到 dsh 上。设计见 `docs/15-dsh插件嵌入方案.md`。
+把大禹记忆接到 dsh 上。设计见 `docs/14-dsh插件嵌入方案.md`。
 
 **本文件里的每一步都在本机实测过**（dsh 0.1.5-rc.2 / Node 26.5.0 / Windows + cygwin）。
 
