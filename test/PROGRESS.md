@@ -17,7 +17,7 @@
 | 配置驱动后端选择 | ✅ | `embedding_backend = onnx / http / test` |
 | 连通性验证 | ✅ | `src/smoke/probe.rs`（6 条断言） |
 | 真实语料（15 领域 × 25 条） | ✅ | `verification/src/corpus_data.rs` |
-| 规模冒烟 50 / 500 / 5 000 / 50 000 / 100 000 | ✅ | `docs/09`、`test/runs/<运行目录>/result.json` |
+| 规模冒烟 50 / 500 / 5 000 / 50 000 / 100 000 | ✅ | `docs/09`、`test/artifacts/<运行目录>/result.json` |
 | 参数扫描（budget / start_top_n） | ✅ | `docs/09` §4 |
 | 相关率测量（召回 ∩ 相关 / 相关） | ✅ | `docs/09` §9 |
 | 起始球同义去重 | ✅ 已实现 | `Config.start_dedupe_threshold = 0.95` |
@@ -139,4 +139,4 @@ cp test/config/http.example.toml test/config/http.toml   # 填入 api key
 ```
 
 `test/` 下入库：源码（`verification/src/`）、配置（`config/`）、语料（`data/corpus/l1/`）、说明（`README.md`）。
-不入库：`test/runs/`（一次性产物）、`test/data/`（长期库与向量缓存）、`test/config/http.toml`（含密钥）。
+不入库：`test/artifacts/`（一次性产物）、`test/data/`（长期库与向量缓存）、`test/config/http.toml`（含密钥）。

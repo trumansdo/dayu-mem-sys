@@ -61,7 +61,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
         "{profile}-{balls}b-b{budget}-t{top}-r{relative}-i{inject}{}",
         if do_merge { "-merged" } else { "" }
     );
-    let run = paths::new_run("relevance", Some(&tag))?;
+    let run = paths::new_artifact("relevance", Some(&tag))?;
 
     // 放宽注入预算：让尽可能多的点亮球都渲染出来，测的是「召回」而不是「预算截断」
     let h = Harness::init(

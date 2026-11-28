@@ -39,7 +39,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let mems = ds.memories(n_mem)?.to_vec();
 
     let timer = Timer::start();
-    let run = paths::new_run("eval", Some(&format!("{profile}-{dataset_id}")))?;
+    let run = paths::new_artifact("eval", Some(&format!("{profile}-{dataset_id}")))?;
     let h = Harness::init(&profile, run.clone(), |_| {}, false).await?;
 
     let mem_texts: Vec<&str> = mems.iter().map(|m| m.text.as_str()).collect();

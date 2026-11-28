@@ -80,7 +80,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("bench-matrix")?;
     let timer = Timer::start();
-    let run = paths::new_run("matrix", None)?;
+    let run = paths::new_artifact("matrix", None)?;
     let results_dir = run.dir.join("cells");
     std::fs::create_dir_all(&results_dir)?;
 
@@ -144,7 +144,7 @@ async fn worker(profile: &str, cfg_name: &str, out: &str) -> Result<bool> {
     let mems = crate::synth::to_memories(&synth_mems);
     let edges = crate::synth::build_edges(&synth_mems);
 
-    let run = paths::new_run(
+    let run = paths::new_artifact(
         "matrix",
         Some(&format!("{profile}-{}", name.replace(|c: char| !c.is_alphanumeric(), ""))),
     )?;

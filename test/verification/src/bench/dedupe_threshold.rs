@@ -66,7 +66,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let profile = crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "http".to_string());
     let decl = ScenarioDecl::find("bench-dedupe")?;
     let timer = Timer::start();
-    let run = paths::new_run("dedupe-threshold", Some(&profile))?;
+    let run = paths::new_artifact("dedupe-threshold", Some(&profile))?;
 
     let h = Harness::init(&profile, run.clone(), |_| {}, false).await?;
 

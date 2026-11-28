@@ -4,8 +4,23 @@
 //!   test/verification/  可执行逻辑（分层：smoke / bench / eval / scenario / tools）
 //!   test/data/          数据资产（跨运行存活，可复用，删了要重算）
 //!   test/config/        配置（base + profiles + scenarios 声明）
-//!   test/runs/          运行产物（每次运行一个自包含目录，整目录可删）
+//!   test/artifacts/     运行产物（每次运行一个自包含目录，整目录可删）
 //!   test/logs/          跨运行的日志汇总（按天切分，只有长期库场景写这里）
+//!
+//! # 两种 logs 的边界
+//!
+//! 判据只有一条：**日志的寿命等于它记录的库的寿命**。
+//!
+//! | 库 | 日志 | 写它的入口 |
+//! |:--|:--|:--|
+//! | `artifacts/<run>/db/`（每次新建） | `artifacts/<run>/logs/` | `Harness::init` |
+//! | `data/longterm/main.tdb`（固定复用） | `test/logs/` | `Harness::init_longterm` |
+//!
+//! 前者的库随 run 一起删，日志也就没有独立存在的理由；后者的库跨 run 存活，
+//! 日志必须跟着累积才能看出趋势（球数是否单调、失败率是否漂移）。
+//!
+//! 这条约束由「只有 `init_longterm` 调 `paths::log_dir()`」保证，不是靠
+//! 开发者记得。新增场景一律用 `Harness::init`。
 //!
 //! 所有对外路径返回相对仓库根的 POSIX 路径，因为 `db_path` / `log_dir`
 //! 在配置文件里是相对仓库根写的。
@@ -45,8 +60,12 @@ pub fn data_dir() -> PathBuf {
 pub fn config_dir() -> PathBuf {
     test_dir().join("config")
 }
-pub fn runs_dir() -> PathBuf {
-    test_dir().join("runs")
+/// 运行产物根目录：`test/artifacts/`
+///
+/// 名字用 artifacts 而不是 runs：目录里装的是**产物**（配置快照、结果、
+/// 断言、库、日志），不是「运行」这个动作。CI 领域的 artifacts 就是这个含义。
+pub fn artifacts_dir() -> PathBuf {
+    test_dir().join("artifacts")
 }
 
 /// 数据分层
@@ -178,14 +197,18 @@ pub struct DatasetIdentity {
     pub source_hash: String,
 }
 
-/// 一次运行的产物目录
+/// 一次运行的产物目录：`artifacts/<时间戳>-<场景>[-<标签>]/`
+///
+/// 目录自包含——配置快照、结果、断言、库、日志都在里面，删掉即彻底干净。
+/// 这意味着 `log_dir()` 返回的日志与 `db_dir()` 返回的库同生共死，
+/// 不会留下孤儿文件。
 #[derive(Debug, Clone)]
-pub struct RunDir {
+pub struct ArtifactDir {
     pub name: String,
     pub dir: PathBuf,
 }
 
-impl RunDir {
+impl ArtifactDir {
     pub fn db_dir(&self) -> PathBuf {
         self.dir.join("db")
     }
@@ -206,33 +229,34 @@ impl RunDir {
     }
 }
 
-/// 新建一次运行的产物目录：`runs/<时间戳>-<脚本>[-<标签>]/`
+/// 新建一次运行的产物目录：`artifacts/<时间戳>-<场景>[-<标签>]/`
 ///
-/// 若设置了 `DAYU_RUN_DIR`（由 runner 注入），沿用它——runner 已经建好目录。
-pub fn new_run(script: &str, tag: Option<&str>) -> anyhow::Result<RunDir> {
+/// 只建根目录，不建 `db/` 与 `logs/`——它们由实际写入方按需创建：
+/// `Harness::init` 建两个（本次运行有独立库和日志），`init_longterm`
+/// 一个都不建（库和日志都在固定位置，这里只存 `meta.json`）。
+///
+/// 这样「产物目录里有什么」就精确对应「这次运行产出了什么」：
+/// longterm 的目录里只有一个 meta.json，不会被空的 db/ 误导。
+pub fn new_artifact(script: &str, tag: Option<&str>) -> anyhow::Result<ArtifactDir> {
     let name = match tag {
         Some(t) if !t.is_empty() => format!("{}-{}-{}", stamp(), script, t),
         _ => format!("{}-{}", stamp(), script),
     };
-    let dir = match std::env::var_os("DAYU_RUN_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => runs_dir().join(&name),
-    };
-    std::fs::create_dir_all(dir.join("db"))?;
-    std::fs::create_dir_all(dir.join("logs"))?;
-    Ok(RunDir { name, dir })
+    let dir = artifacts_dir().join(&name);
+    std::fs::create_dir_all(&dir)?;
+    Ok(ArtifactDir { name, dir })
 }
 
-/// 列出所有运行目录（新 → 旧），只保留有 `meta.json` 的
-pub fn list_runs() -> anyhow::Result<Vec<RunDir>> {
-    let root = runs_dir();
+/// 列出所有产物目录（新 → 旧），只保留有 `meta.json` 的
+pub fn list_artifacts() -> anyhow::Result<Vec<ArtifactDir>> {
+    let root = artifacts_dir();
     if !root.exists() {
         return Ok(Vec::new());
     }
-    let mut runs: Vec<RunDir> = std::fs::read_dir(&root)?
+    let mut runs: Vec<ArtifactDir> = std::fs::read_dir(&root)?
         .filter_map(Result::ok)
         .filter(|e| e.path().join("meta.json").is_file())
-        .map(|e| RunDir {
+        .map(|e| ArtifactDir {
             name: e.file_name().to_string_lossy().into_owned(),
             dir: e.path(),
         })

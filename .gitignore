@@ -38,9 +38,9 @@ test/data/*
 !test/data/longterm/
 !test/data/longterm/main.history.jsonl
 
-# ---- 运行产物（test/runs/）----
+# ---- 运行产物（test/artifacts/）----
 # 一次运行 = 一个自包含目录。整目录可删，零损失。
-test/runs/
+test/artifacts/
 
 # ---- 重构前的评测产物（test/memory-eval/）----
 # 只保留报告与配置快照，排除库、日志、向量缓存

@@ -95,6 +95,37 @@ test/
         └── logs/                stdout / stderr
 ```
 
+## 两种 logs 的边界
+
+`test/` 下有两个 logs，判据只有一条：**日志的寿命等于它记录的库的寿命**。
+
+| 位置 | 记录的库 | 寿命 | 谁写 |
+|:--|:--|:--|:--|
+| `artifacts/<时间戳>-<场景>/logs/` | `artifacts/<时间戳>-<场景>/db/` | 随 run 删 | `Harness::init` |
+| `test/logs/` | `data/longterm/main.tdb` | 跨 run 累积 | `Harness::init_longterm` |
+
+**为什么必须分开**：
+
+- 普通场景每次建新库，日志跟着 run 走——删掉一个 run 目录就彻底干净，
+  不会在别处留孤儿文件。
+- 长期库固定复用，日志必须累积才能看出趋势（球数是否单调增长、失败率
+  是否漂移）。如果每次覆盖，`smoke longterm` 就退化成一次性检查。
+
+**这条约束怎么保证**：只有 `Harness::init_longterm` 调 `paths::log_dir()`。
+新增场景一律用 `Harness::init`，天然写到 run 目录里。
+
+## 产物目录里有什么
+
+`new_artifact` 只建根目录，子目录由实际写入方按需创建：
+
+| 场景 | 目录内容 | 为什么 |
+|:--|:--|:--|
+| 普通场景 | `db/` + `logs/` + `meta.json` | 本次运行有独立库和日志 |
+| `smoke longterm` | 只有 `meta.json` | 库和日志都在固定位置 |
+
+这样「目录里有什么」精确对应「这次运行产出了什么」——longterm 的目录
+不会因为一个空的 `db/` 让人误以为它建了库。
+
 ## 怎么跑
 
 ```bash
@@ -202,7 +233,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 |:--|:--|:--|
 | 跨运行 | 有价值 | 无价值 |
 | 删除后果 | 丢长期数据 / 缓存重算（花钱） | 零损失 |
-| 清理 | 手动，`snapshots/` 保护 | `rm -rf test/runs` |
+| 清理 | 手动，`snapshots/` 保护 | `rm -rf test/artifacts` |
 | 产生者 | `smoke longterm`、`tools gen-dataset` | 所有场景 |
 
 **2. 一次运行 = 一个自包含目录**
@@ -299,7 +330,7 @@ cygwin 的 `ln -s` 生成的是带 `/cygdrive/...` 目标的链接，Rust（原�
 ## 清理
 
 ```bash
-rm -rf test/runs                     # 所有运行产物（唯一一条规则）
+rm -rf test/artifacts                     # 所有运行产物（唯一一条规则）
 rm -rf test/data/datasets            # 派生物，重跑生成器即可
 rm -rf test/data/cache               # 向量缓存，重算要花钱/算力
 ```

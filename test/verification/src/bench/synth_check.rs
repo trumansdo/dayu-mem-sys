@@ -38,7 +38,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("bench-synth-check")?;
     let timer = Timer::start();
-    let run = paths::new_run("synth-check", Some(&format!("{profile}-{balls}b")))?;
+    let run = paths::new_artifact("synth-check", Some(&format!("{profile}-{balls}b")))?;
     let h = Harness::init(&profile, run.clone(), |_| {}, false).await?;
 
     let mems = synth::generate(balls, 20_261_112, topic_limit);

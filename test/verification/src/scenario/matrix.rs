@@ -8,7 +8,7 @@
 //! cargo xt scenario matrix --scenarios pi-1-year --configs scenario.toml,no-merge.toml --run
 //! ```
 //!
-//! 不带 `--run` 时只汇总 `test/runs/` 里已有的 `<场景>__<配置>.json`。
+//! 不带 `--run` 时只汇总 `test/artifacts/` 里已有的 `<场景>__<配置>.json`。
 //!
 //! ## 为什么走子进程而不是进程内调用
 //!
@@ -52,7 +52,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("scenario-matrix")?;
     let timer = Timer::start();
-    let run = paths::new_run("scenario-matrix", None)?;
+    let run = paths::new_artifact("scenario-matrix", None)?;
 
     let mut rows = Vec::new();
     for cfg in &configs {
@@ -72,7 +72,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     print_table(&rows);
     let md = render_markdown(&rows);
-    let md_path = paths::runs_dir().join(format!(
+    let md_path = paths::artifacts_dir().join(format!(
         "matrix-{}.md",
         chrono::Local::now().format("%Y-%m-%d")
     ));
@@ -112,8 +112,8 @@ fn run_one(scenario: &str, config: &str, tag: &str) -> Result<()> {
     anyhow::ensure!(input.exists(), "场景不存在：{}", input.display());
     anyhow::ensure!(cfg_path.exists(), "配置不存在：{}", cfg_path.display());
 
-    let out = paths::runs_dir().join(format!("{tag}.json"));
-    let store = paths::runs_dir().join(format!("{tag}.tdb"));
+    let out = paths::artifacts_dir().join(format!("{tag}.json"));
+    let store = paths::artifacts_dir().join(format!("{tag}.tdb"));
     clear_store(&store)?;
 
     eprintln!("\n=== {tag} ===");
@@ -157,7 +157,7 @@ fn clear_store(store: &Path) -> Result<()> {
 }
 
 fn summarize(tag: &str) -> Option<Row> {
-    let path = paths::runs_dir().join(format!("{tag}.json"));
+    let path = paths::artifacts_dir().join(format!("{tag}.json"));
     if !path.exists() {
         return None;
     }

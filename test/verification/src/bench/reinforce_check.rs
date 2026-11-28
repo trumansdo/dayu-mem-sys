@@ -34,7 +34,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("bench-reinforce-check")?;
     let timer = Timer::start();
-    let run = paths::new_run("reinforce-check", Some(&profile))?;
+    let run = paths::new_artifact("reinforce-check", Some(&profile))?;
 
     let h = Harness::init(
         &profile,

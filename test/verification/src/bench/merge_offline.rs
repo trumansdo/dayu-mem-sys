@@ -39,7 +39,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
         "{profile}-{balls}b-t{threshold}{}",
         if dry_run { "-dry" } else { "" }
     );
-    let run = paths::new_run("merge-offline", Some(&tag))?;
+    let run = paths::new_artifact("merge-offline", Some(&tag))?;
 
     let h = Harness::init(
         &profile,

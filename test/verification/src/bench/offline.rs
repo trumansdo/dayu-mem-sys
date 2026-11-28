@@ -1,4 +1,4 @@
-//! 离线分析：只读 `test/runs/` 下的历史产物，不建库、不调引擎
+//! 离线分析：只读 `test/artifacts/` 下的历史产物，不建库、不调引擎
 //!
 //! 这些场景的共同点：**不需要重新跑引擎**，只是把已有 `meta.json` /
 //! `result.json` 聚合起来。所以它们不占 GPU、不耗嵌入配额，可以随时跑。
@@ -12,7 +12,7 @@ use anyhow::Result;
 
 use crate::config::Kind;
 use crate::harness::{write_meta, Checks, Timer};
-use crate::paths::{self, RunDir};
+use crate::paths::{self, ArtifactDir};
 
 /// 一次历史运行的元信息 + 结果，按需读取
 struct Run {
@@ -23,7 +23,7 @@ struct Run {
 }
 
 impl Run {
-    fn load(d: &RunDir) -> Self {
+    fn load(d: &ArtifactDir) -> Self {
         let meta: serde_json::Value = paths::read_json(&d.meta_path())
             .ok()
             .flatten()
@@ -45,7 +45,7 @@ impl Run {
 
 /// 读全部历史运行，按 `startedAt` 升序（目录名兜底），取最近 `last` 条
 fn load_recent(scenario: &str, last: usize) -> Result<Vec<Run>> {
-    let mut runs: Vec<Run> = paths::list_runs()?
+    let mut runs: Vec<Run> = paths::list_artifacts()?
         .iter()
         .map(Run::load)
         .filter(|r| r.dir_name.starts_with(scenario))
@@ -94,7 +94,7 @@ pub async fn compare(args: &[String]) -> Result<bool> {
     }
     println!();
 
-    let out = paths::new_run("compare", Some(&format!("{scenario}-{field}")))?;
+    let out = paths::new_artifact("compare", Some(&format!("{scenario}-{field}")))?;
     paths::write_json(&out.result_path(), &series)?;
     write_meta(
         &out,
@@ -167,7 +167,7 @@ pub async fn rate(args: &[String]) -> Result<bool> {
     }
     println!();
 
-    let out = paths::new_run("relevance-rate", None)?;
+    let out = paths::new_artifact("relevance-rate", None)?;
     paths::write_json(&out.result_path(), &rows)?;
     write_meta(
         &out,

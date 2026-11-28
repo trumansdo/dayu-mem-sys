@@ -79,14 +79,14 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let decl = ScenarioDecl::find("bench-sweep")?;
     let ds = Dataset::load(&dataset_id)?;
     let timer = Timer::start();
-    let run = paths::new_run("sweep", Some(&format!("{profile}-{balls}b")))?;
+    let run = paths::new_artifact("sweep", Some(&format!("{profile}-{balls}b")))?;
 
     // ---------- 1. 建基准库（只做一次） ----------
     let mems = ds.memories(balls)?.to_vec();
     let texts: Vec<&str> = mems.iter().map(|m| m.text.as_str()).collect();
     // 缓存键需要 dim，但 dim 在 init 之后才知道。先跑一个临时库拿 dim，
     // 立刻删掉——比猜一个值再重建缓存文件便宜得多。
-    let probe_run = paths::new_run("sweep-probe", Some(&profile))?;
+    let probe_run = paths::new_artifact("sweep-probe", Some(&profile))?;
     let probe = Harness::init(&profile, probe_run.clone(), |_| {}, false).await?;
     let dim = probe.dim;
     drop(probe);
@@ -120,7 +120,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let mut rows = Vec::new();
     for p in &selected {
         for (label, value) in [("low", p.low), ("high", p.high)] {
-            let cell_run = paths::new_run("sweep", Some(&format!("{profile}-{}b-{}-{label}", balls, p.name)))?;
+            let cell_run = paths::new_artifact("sweep", Some(&format!("{profile}-{}b-{}-{label}", balls, p.name)))?;
             copy_store(&base_db, &cell_run.db_path())?;
 
             let h = Harness::init(

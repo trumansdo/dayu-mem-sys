@@ -14,7 +14,7 @@ use dayu_domain::types::Config;
 use dayu_storage::TriviumStorage;
 
 use crate::config::Check;
-use crate::paths::{self, RunDir};
+use crate::paths::{self, ArtifactDir};
 
 /// 一次运行的完整上下文
 pub struct Harness {
@@ -22,7 +22,7 @@ pub struct Harness {
     pub backend: Arc<dyn EmbeddingBackend>,
     pub store: TriviumStorage,
     pub core: DayuCore,
-    pub run: RunDir,
+    pub run: ArtifactDir,
     pub dim: usize,
     pub store_path: String,
 }
@@ -35,7 +35,7 @@ impl Harness {
     /// - `reuse_db`：true = 不清空库（长期库、离线复算）
     pub async fn init(
         profile: &str,
-        run: RunDir,
+        run: ArtifactDir,
         overrides: impl FnOnce(&mut Config),
         reuse_db: bool,
     ) -> anyhow::Result<Self> {
@@ -43,6 +43,10 @@ impl Harness {
 
         let db_path = run.db_path();
         let log_dir = run.log_dir();
+        // 目录由这里建，不是 `new_artifact`——只有真的写库/写日志的场景才需要它们。
+        // `init_longterm` 走固定库和固定日志目录，不会走到这里。
+        std::fs::create_dir_all(db_path.parent().unwrap_or(&db_path))?;
+        std::fs::create_dir_all(&log_dir)?;
         if !reuse_db {
             paths::clear_db(&db_path)?;
         }
@@ -81,7 +85,7 @@ impl Harness {
     pub async fn init_longterm(overrides: impl FnOnce(&mut Config)) -> anyhow::Result<Self> {
         ensure_ort_dylib();
         let db = paths::main_db();
-        let run = RunDir {
+        let run = ArtifactDir {
             name: "longterm".to_string(),
             dir: paths::longterm_dir(),
         };
@@ -395,7 +399,7 @@ impl Timer {
 
 /// 把 `meta.json` 落盘。所有场景在结束前必须调用。
 pub fn write_meta(
-    run: &RunDir,
+    run: &ArtifactDir,
     scenario: &str,
     kind: crate::config::Kind,
     timer: &Timer,

@@ -11,7 +11,7 @@
 //! cargo xt bench scale --profile onnx --balls 5000 --tops 3,5,10
 //! ```
 //!
-//! 产物：`test/runs/<时间戳>-scale-<tag>/{meta.json, result.json, db/, logs/}`
+//! 产物：`test/artifacts/<时间戳>-scale-<tag>/{meta.json, result.json, db/, logs/}`
 
 use std::time::Instant;
 
@@ -131,7 +131,7 @@ fn list_arg_usize(args: &[String], key: &str) -> Option<Vec<usize>> {
 async fn run_one(profile: &str, ds: &Dataset, cell: &Cell, chunk: usize) -> Result<serde_json::Value> {
     let tag = format!("{profile}-{}b-b{}-t{}", cell.balls, cell.budget, cell.start_top_n);
     let timer = Timer::start();
-    let run = paths::new_run("scale", Some(&tag))?;
+    let run = paths::new_artifact("scale", Some(&tag))?;
 
     let t_init = Instant::now();
     let h = Harness::init(

@@ -11,14 +11,14 @@ use dayu_domain::types::*;
 // 测试目录
 // ============================================================
 
-/// 测试产物根目录：`<workspace>/test/runs/_testkit`
+/// 测试产物根目录：`<workspace>/test/artifacts/_testkit`
 ///
-/// 与 `test/runs/<时间戳>-<场景名>/` 同层，但用 `_testkit` 前缀区分——
+/// 与 `test/artifacts/<时间戳>-<场景名>/` 同层，但用 `_testkit` 前缀区分——
 /// 它是单元测试的散装产物，不是一次有场景声明的运行。
-/// `test/runs/` 已在 .gitignore 里，整个目录可删。
+/// `test/artifacts/` 已在 .gitignore 里，整个目录可删。
 pub fn test_root() -> std::path::PathBuf {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/runs/_testkit");
-    std::fs::create_dir_all(&root).expect("创建 test/runs/_testkit 目录失败");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/artifacts/_testkit");
+    std::fs::create_dir_all(&root).expect("创建 test/artifacts/_testkit 目录失败");
     root
 }
 

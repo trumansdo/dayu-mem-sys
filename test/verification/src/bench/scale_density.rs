@@ -41,7 +41,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("bench-scale-density")?;
     let timer = Timer::start();
-    let run = paths::new_run(
+    let run = paths::new_artifact(
         "scale-density",
         Some(&format!("{profile}-t{topics}")),
     )?;
@@ -62,7 +62,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
         let h = Harness::init(
             &profile,
-            paths::new_run("scale-density", Some(&format!("{profile}-n{n}")))?,
+            paths::new_artifact("scale-density", Some(&format!("{profile}-n{n}")))?,
             |cfg| {
                 cfg.total_water_budget = budget;
                 cfg.token_budget = 1_000_000;

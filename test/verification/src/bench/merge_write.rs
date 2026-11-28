@@ -36,7 +36,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let decl = ScenarioDecl::find("bench-merge-write")?;
     let ds = Dataset::load(&dataset_id)?;
     let timer = Timer::start();
-    let run = paths::new_run("merge-write", Some(&format!("{profile}-{balls}b-t{threshold}")))?;
+    let run = paths::new_artifact("merge-write", Some(&format!("{profile}-{balls}b-t{threshold}")))?;
 
     let h = Harness::init(
         &profile,

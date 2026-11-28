@@ -38,7 +38,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let mems = ds.memories(limit.min(ds.memories.len()))?.to_vec();
 
     let timer = Timer::start();
-    let run = paths::new_run(
+    let run = paths::new_artifact(
         "tune-eval",
         Some(&format!("{profile}-{dataset_id}-{param}")),
     )?;
@@ -46,7 +46,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     // 向量只算一次：参数扫描不改变嵌入，缓存键里也不含被扫的参数
     let probe = Harness::init(
         &profile,
-        paths::new_run("tune-eval-probe", Some(&profile))?,
+        paths::new_artifact("tune-eval-probe", Some(&profile))?,
         |_| {},
         false,
     )
@@ -69,7 +69,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let mut rows = Vec::new();
     for k in 0..steps {
         let v = from + (to - from) * k as f64 / (steps - 1) as f64;
-        let cell = paths::new_run("tune-eval-cell", Some(&format!("{k:02}")))?;
+        let cell = paths::new_artifact("tune-eval-cell", Some(&format!("{k:02}")))?;
         let h = Harness::init(
             &profile,
             cell,

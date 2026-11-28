@@ -22,7 +22,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let profile = super::probe::arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
     let decl = ScenarioDecl::find("smoke-merge")?;
     let timer = Timer::start();
-    let run = paths::new_run("smoke-merge", Some(&format!("{profile}-t{THRESHOLD}")))?;
+    let run = paths::new_artifact("smoke-merge", Some(&format!("{profile}-t{THRESHOLD}")))?;
 
     let h = Harness::init(
         &profile,

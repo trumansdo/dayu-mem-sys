@@ -73,7 +73,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
 
     let decl = ScenarioDecl::find("bench-tune")?;
     let timer = Timer::start();
-    let run = paths::new_run("tune", Some(&format!("{profile}-{balls}b-t{topics}")))?;
+    let run = paths::new_artifact("tune", Some(&format!("{profile}-{balls}b-t{topics}")))?;
 
     // 嵌入只算一次：所有档位共用同一份向量
     let h0 = Harness::init(&profile, run.clone(), |_| {}, false).await?;
@@ -99,7 +99,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
         // 每档独立库：配置影响写入（管道强度、去重），共用库会互相污染。
         // 用 Harness 而不是直接 Core::new：Harness 已经处理了 profile 加载、
         // 嵌入后端选择、store 建库这些步骤，重复一遍只会引入两套不一致的初始化。
-        let combo_run = paths::new_run("tune-combo", Some(&format!("{ci:03}")))?;
+        let combo_run = paths::new_artifact("tune-combo", Some(&format!("{ci:03}")))?;
         let h = Harness::init(
             &profile,
             combo_run.clone(),
