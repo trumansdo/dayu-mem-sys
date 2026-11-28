@@ -9,7 +9,7 @@
 //! - `DAYU_COLBERT_DIR`：ColBERT 权重目录（可选）
 
 use dayu_domain::traits::{EmbeddingBackend, MultiVectorBackend};
-use dayu_embedding::{GgufConfig, GgufEmbeddingBackend, GgufMultiVectorBackend};
+use dayu_embedding::{GgufConfig, GgufEmbeddingBackend};
 use std::path::PathBuf;
 
 fn cos(a: &[f32], b: &[f32]) -> f32 {

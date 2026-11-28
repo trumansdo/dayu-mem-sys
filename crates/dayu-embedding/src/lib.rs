@@ -27,6 +27,8 @@ pub mod colbert;
 
 #[cfg(feature = "gguf")]
 pub mod gguf;
+#[cfg(feature = "gguf")]
+pub mod rerank;
 
 #[cfg(feature = "onnx")]
 pub mod ort;
@@ -41,7 +43,9 @@ pub use http::HttpBackend;
 #[cfg(feature = "gguf")]
 pub use colbert::ColbertLinear;
 #[cfg(feature = "gguf")]
-pub use gguf::{GgufConfig, GgufEmbeddingBackend, GgufMultiVectorBackend};
+pub use gguf::{GgufConfig, GgufEmbeddingBackend, GgufLogitScorer, GgufMultiVectorBackend, SlotScoreRequest, SlotScores};
+#[cfg(feature = "gguf")]
+pub use rerank::{GgufRerankBackend, RerankConfig};
 
 #[cfg(feature = "test-support")]
 pub mod test;

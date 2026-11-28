@@ -24,6 +24,12 @@ default = []
 onnx = ["ort", "tokenizers", "ndarray"]
 http = ["dep:reqwest", "dep:serde", "dep:tokio"]
 gguf = ["dep:llama-cpp-2", "dep:half", "dep:tokio"]
+# CUDA 加速：把 ggml 的矩阵乘卸载到显卡。纯 CPU 时 bge-m3 只有约 150 tok/s，
+# 归档一场 480 轮的对话要 10 分钟以上；3070 上实测 13000+ tok/s。
+# 需要 CUDA Toolkit（nvcc），构建时间明显变长。
+# 用 `cuda-no-vmm`：VMM 模式会预留大段虚拟地址，Windows 上会顶到
+# 提交上限（pagefile），表现为 Rust 侧 `memory allocation of N bytes failed`。
+gguf-cuda = ["gguf", "llama-cpp-2/cuda-no-vmm"]
 test-support = []
 
 [dev-dependencies]
@@ -33,4 +39,16 @@ async-trait = "0.1"
 
 [[example]]
 name = "gguf_demo"
+required-features = ["gguf"]
+
+[[example]]
+name = "gguf_short_bench"
+required-features = ["gguf"]
+
+[[example]]
+name = "rerank_probe"
+required-features = ["gguf"]
+
+[[example]]
+name = "long_text_probe"
 required-features = ["gguf"]

@@ -18,7 +18,7 @@
 //!
 //! `LlamaContext` 持有 KV cache 和内部状态，**不是 `Send`**，不能跨线程复用。
 //! 每次编码新建一个 context 的开销（约 1–3 ms）远小于一次 decode。
-//! 复用 context 需要线程局部池，第一版不做（`docs/16` §5.2.4 的同类判断）。
+//! 复用 context 需要线程局部池，第一版不做（`docs/35` §5.2.4 的同类判断）。
 //!
 //! # ColBERT 投影
 //!
@@ -27,11 +27,11 @@
 //!
 //! | 配置 | `token_dim` | 说明 |
 //! |:--|--:|:--|
-//! | `colbert_dir` 有值 | 1024 | bge-m3 的 ColBERT 输出（`docs/16` §10 待定项） |
+//! | `colbert_dir` 有值 | 1024 | bge-m3 的 ColBERT 输出（`docs/35` §10 待定项） |
 //! | `colbert_dir` 为 `None` | `n_embd` | 直接用 hidden state（Qwen3 等无投影层的模型） |
 //!
 //! 两种模式都强制 L2 归一化，满足 `maxsim_norm` 的 `[0, 1]` 假设
-//! （`docs/16` §5.2.3 要点 7）。
+//! （`docs/35` §5.2.3 要点 7）。
 
 use crate::colbert::ColbertLinear;
 use async_trait::async_trait;
@@ -57,9 +57,18 @@ use std::sync::{Arc, OnceLock};
 ///
 /// 用 `OnceLock<Result<...>>` 而不是 `OnceLock<...>`：初始化失败也要
 /// 缓存失败原因，否则每次调用都重试一遍，错误信息会被刷屏。
-fn global_backend() -> Result<&'static LlamaBackend, EmbeddingError> {
+pub(crate) fn global_backend() -> Result<&'static LlamaBackend, EmbeddingError> {
     static CELL: OnceLock<Result<&'static LlamaBackend, String>> = OnceLock::new();
     let cell = CELL.get_or_init(|| {
+        // 关掉 llama.cpp 的 stderr 日志
+        //
+        // 默认每次 decode 都打印每个输入张量的形状（`llama_graph_n_input_tensors:`），
+        // 一次长文本编码能刷几千行——评测里 30 题写出了 272 MB 的 serve.log。
+        // 这个日志对调试模型加载有用，但加载完成后再刷就没意义了。
+        // 需要时用 `DAYU_GGUF_VERBOSE=1` 打开。
+        if std::env::var("DAYU_GGUF_VERBOSE").is_err() {
+            llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
+        }
         LlamaBackend::init()
             .map(|b| Box::leak(Box::new(b)) as &'static LlamaBackend)
             .map_err(|e| e.to_string())
@@ -77,6 +86,45 @@ fn global_backend() -> Result<&'static LlamaBackend, EmbeddingError> {
 /// 的位掩码，代价大于收益。
 const SPECIAL_TOKEN_MAX_ID: i32 = 3;
 
+/// 单批最多多少 token
+///
+/// llama.cpp 的 `n_ctx` 是硬上限，超过直接 decode 失败。
+/// 4096 是安全值：bge-m3 原生支持 8192，留一半余量给
+/// 「单条超长文本」和「特殊 token」。
+///
+/// 为什么需要分块：`archive_batch` 一次灌 500 轮，句子总数可达
+/// 2500 条。不分块的话 `n_ctx` 要开到 50000+，直接爆。
+/// 单次 `encode` 的 token 上限
+///
+/// 4096 会触发 `llama_encode` 返回 -2：`n_ubatch` 抬到 4096 后
+/// ggml 的内部缓冲按 `n_ubatch × n_embd` 分配，4096×1024×4B = 16 MB，
+/// 多序列时再乘，超出默认计算缓冲。
+///
+/// 1024 是 CPU 实测稳定值：单条 516 token 的文本仍在同一块内。
+/// CUDA 下计算缓冲按 `n_ubatch × n_embd × n_layer` 走显存，降到 512
+/// 才能和 16 条序列一起塞进 8 GB。
+const MAX_BATCH_TOKENS: usize = 512;
+
+/// `n_ubatch` 上限
+///
+/// 实测：1024 稳定，2048 会让 `llama_encode` 返回 -2（unknown）。
+/// llama.cpp 对 `n_ubatch × n_seq_max` 的总量有内部约束，
+/// 而 `n_seq_max` 随批次大小变化，所以 1024 是安全上界。
+const MAX_UBATCH: usize = 1024;
+
+/// 单批最多的序列数
+///
+/// 限制它的原因是 **KV cache 大小**：`n_ctx × n_layer × 2 × n_embd × 4B`。
+/// 若允许 1024 条短序列同批，`n_ctx` 需要 `1024 + 1024×8` ≈ 9K，
+/// KV cache 约 1.8 GB——远超模型本身。
+///
+/// 64 条 × 1024 token 上限时，`n_ctx ≈ 1600`，KV cache ≈ 300 MB，可接受。
+///
+/// CUDA 后端下 64 条同批会让计算缓冲超出 8 GB 显卡（`llama_encode` 返回
+/// -2 = `GGML_STATUS_ALLOC_FAILED`）。改用 16 条：单批 token 上限不变，
+/// 只是切得更细，CPU/GPU 的吞吐差异在 5% 以内（`gguf_short_bench` 实测）。
+const MAX_BATCH_SEQS: usize = 16;
+
 /// GGUF 后端配置
 #[derive(Debug, Clone)]
 pub struct GgufConfig {
@@ -92,10 +140,20 @@ pub struct GgufConfig {
     pub n_ctx: u32,
     /// 多向量的 token 上限（超出截断）
     ///
-    /// 为什么截断：`docs/16` §5.1 的存储预算按 32 token 算。
+    /// 为什么截断：`docs/35` §5.1 的存储预算按 32 token 算。
     /// 截断取**前 N 个**（不是随机采样）——前 N 个包含标题、首句、
     /// 主谓宾，是信息密度最高的部分。
     pub max_tokens: usize,
+    /// 卸载到 GPU 的层数
+    ///
+    /// `None` → 按编译特性自动：`gguf-cuda` 全部卸载（999），否则 0（纯 CPU）。
+    ///
+    /// 为什么小模型应全部卸载：bge-m3 是 24 层 / 1.1 GB，8 GB 显存装得下，
+    /// PCIe 传输成本高于混合计算的收益。实测 857 条短句：0 层 8.39 s、
+    /// 8 层 6.94 s、16 层 5.21 s、24 层 3.55 s、999 层 3.33 s（单调递减）。
+    ///
+    /// 留部分层在 CPU 只在显存装不下时才有意义（7B/13B 模型）。
+    pub n_gpu_layers: GpuLayers,
 }
 
 impl Default for GgufConfig {
@@ -106,6 +164,7 @@ impl Default for GgufConfig {
             n_threads: 0,
             n_ctx: 0,
             max_tokens: 32,
+            n_gpu_layers: GpuLayers::Auto,
         }
     }
 }
@@ -119,6 +178,19 @@ struct GgufInner {
     model: LlamaModel,
     colbert: Option<ColbertLinear>,
     config: GgufConfig,
+    /// 编码串行锁
+    ///
+    /// # 为什么必须串行
+    ///
+    /// llama.cpp 的 `encode` 是 CPU 密集的，且内部有自己的线程池。
+    /// 4 个 HTTP worker 并发调编码时，每个 context 都拉起 `n_threads` 个线程，
+    /// 总线程数 = 4 × n_threads，在 4 核机器上互相抢核。
+    ///
+    /// 实测：4 并发下单个 `archive_batch` 的 `chunk_ms` 从 12 秒涨到 75 秒。
+    ///
+    /// 串行化后总吞吐不变（CPU 是瓶颈），但每个请求的延迟可预测，
+    /// 且避免了 llama.cpp 在多 context 并发时的 `foreign exception` 崩溃。
+    encode_lock: std::sync::Mutex<()>,
 }
 
 // SAFETY: `LlamaModel` 加载后权重只读，`llama.cpp` 保证多线程并发
@@ -126,6 +198,50 @@ struct GgufInner {
 // `LlamaBackend` 是零大小的全局句柄，无内部可变状态。
 unsafe impl Send for GgufInner {}
 unsafe impl Sync for GgufInner {}
+
+/// 模型加载参数。
+///
+/// # `n_gpu_layers` 是**模型级**的，不是全局开关
+///
+/// 每个 `LlamaModel::load_from_file` 都要单独传一份。嵌入模型（bge-m3）与
+/// 重排模型（Qwen3-Reranker）是两个独立加载的模型，**必须分别调用本函数**——
+/// 只改一处不会让另一处也上 GPU。
+///
+/// 它只控制**权重**放哪；KV cache 的卸载由 `LlamaContextParams` 的
+/// `offload_kqv` 控制（默认 `true`）。
+///
+/// # 取值优先级
+///
+/// `DAYU_N_GPU_LAYERS` 环境变量 > 编译 feature 默认值：
+///
+/// | 编译 feature | 默认层数 | 含义 |
+/// |:--|--:|:--|
+/// | `gguf-cuda` | 999 | 尽可能多卸载，显存不够时 llama.cpp 自动减 |
+/// | `gguf` | 0 | 纯 CPU |
+///
+/// 设 `DAYU_N_GPU_LAYERS=0` 可在 cuda 构建上临时退回 CPU（对比用）。
+/// 构造 `LlamaModelParams`，按 `n_gpu_layers` 决定卸载层数
+///
+/// `GpuLayers::Auto` → 按编译特性：`gguf-cuda` 全部卸载，否则 0。
+///
+/// 为什么自动模式用 999 而不是 `u32::MAX`：llama.cpp 会把 999 夹到模型
+/// 实际层数，而 `u32::MAX` 在某些版本的层数循环里会溢出。
+///
+/// 为什么不是环境变量：三个用途（embedding / rerank / judge）要能独立配置，
+/// 环境变量是进程级的，无法区分。
+pub fn model_params(n_gpu_layers: GpuLayers) -> LlamaModelParams {
+    let n = match n_gpu_layers {
+        GpuLayers::Auto => {
+            if cfg!(feature = "gguf-cuda") {
+                999
+            } else {
+                0
+            }
+        }
+        GpuLayers::Count(n) => n,
+    };
+    LlamaModelParams::default().with_n_gpu_layers(n)
+}
 
 impl GgufInner {
     fn load(config: GgufConfig) -> Result<Self, EmbeddingError> {
@@ -135,7 +251,7 @@ impl GgufInner {
 
         let backend = global_backend()?;
 
-        let model = LlamaModel::load_from_file(backend, &config.model_path, &LlamaModelParams::default())
+        let model = LlamaModel::load_from_file(backend, &config.model_path, &model_params(config.n_gpu_layers))
             .map_err(|e| EmbeddingError::InferenceFailed(format!("加载 GGUF 失败：{e}")))?;
 
         let colbert = match &config.colbert_dir {
@@ -151,6 +267,7 @@ impl GgufInner {
             model,
             colbert,
             config,
+            encode_lock: std::sync::Mutex::new(()),
         })
     }
 
@@ -164,6 +281,26 @@ impl GgufInner {
             .collect()
     }
 
+    /// 分词（不加 BOS / EOS）
+    ///
+    /// 决策模型的渲染格式由多个片段拼接而成，每个片段都加 BOS
+    /// 会在序列中间插入 BOS token，slot 位置与语义全错。
+    fn tokenize_raw(&self, text: &str) -> Vec<i32> {
+        self.model
+            .vocab()
+            .tokenize(text.as_bytes(), false, false)
+            .iter()
+            .map(|t| t.0)
+            .collect()
+    }
+
+    /// 取编码锁（中毒时不阻断：锁只保护串行性，不保护数据）
+    fn lock_encode(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.encode_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// 按 `max_tokens` 截断
     fn truncate(&self, mut ids: Vec<i32>) -> Vec<i32> {
         if ids.len() > self.config.max_tokens {
@@ -173,37 +310,39 @@ impl GgufInner {
     }
 
     /// 构造 context 参数
+    ///
+    /// # `n_ctx` 必须留足余量
+    ///
+    /// llama.cpp 的约束是 `n_seq_max × 每序列上下文 ≤ n_ctx`。
+    /// 旧实现设 `n_ctx = batch_tokens + 64`，当 batch 装满（1024 token）
+    /// 且序列数多（32 条 × 32 token）时，每序列只剩 34 token，
+    /// 加上 BOS 就溢出——`llama_encode` 返回 -2（unknown）。
+    ///
+    /// 改成 `batch_tokens + n_seq × 8`：每条序列留 8 token 余量
+    /// （BOS + 分词边界误差），仍远小于总预算。
     fn ctx_params(&self, total_tokens: usize, n_seq: usize, pooling: LlamaPoolingType) -> LlamaContextParams {
         let n_ctx = if self.config.n_ctx > 0 {
             self.config.n_ctx
         } else {
-            // 留 64 token 余量给特殊 token 和 BOS
-            (total_tokens + 64) as u32
+            (total_tokens + n_seq * 8 + 64) as u32
         };
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(n_ctx))
             .with_n_seq_max(n_seq as u32)
-            .with_n_batch(total_tokens.max(1) as u32)
+            // `n_batch`/`n_ubatch` 必须容得下「最长的单块」：`chunk_indices`
+            // 会把超限的单条独占成一块，所以按 `MAX_UBATCH` 给足，
+            // 否则撞 `GGML_ASSERT(cparams.n_ubatch >= n_tokens)`。
+            .with_n_batch(MAX_UBATCH as u32)
+            // `n_ubatch` 默认 512，超过这个长度的输入会让 llama.cpp 在
+            // `GGML_ASSERT(cparams.n_ubatch >= n_tokens)` 处直接 abort。
+            // 必须显式抬到输入长度，但也不能超过 llama.cpp 的默认上限。
+            .with_n_ubatch(MAX_UBATCH as u32)
             .with_embeddings(true)
             .with_pooling_type(pooling);
         match self.config.n_threads {
             0 => params,
             n => params.with_n_threads(n),
         }
-    }
-
-    /// 把 token 序列塞进 batch（每个 seq 独立）
-    fn fill_batch(&self, batch: &mut LlamaBatch, tokenized: &[Vec<i32>]) -> Result<(), EmbeddingError> {
-        let mut pos = 0i32;
-        for (seq, ids) in tokenized.iter().enumerate() {
-            for &id in ids {
-                batch
-                    .add(LlamaToken(id), pos, &[seq as i32], true)
-                    .map_err(|e| EmbeddingError::InferenceFailed(format!("batch.add：{e}")))?;
-                pos += 1;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -246,9 +385,12 @@ impl EmbeddingBackend for GgufEmbeddingBackend {
         }
         let inner = Arc::clone(&self.inner);
         let owned: Vec<String> = texts.to_vec();
-        tokio::task::spawn_blocking(move || encode_single(&inner, &owned))
-            .await
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("spawn_blocking：{e}")))?
+        tokio::task::spawn_blocking(move || {
+            let _guard = inner.lock_encode();
+            encode_single(&inner, &owned)
+        })
+        .await
+        .map_err(|e| EmbeddingError::InferenceFailed(format!("spawn_blocking：{e}")))?
     }
 
     fn dimension(&self) -> usize {
@@ -256,36 +398,89 @@ impl EmbeddingBackend for GgufEmbeddingBackend {
     }
 }
 
-/// 同步批量编码（Cls pooling）
-fn encode_single(inner: &GgufInner, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
-    let tokenized: Vec<Vec<i32>> = texts.iter().map(|t| inner.tokenize(t)).collect();
-    let total: usize = tokenized.iter().map(Vec::len).sum();
-    if total == 0 {
-        return Err(EmbeddingError::TokenizationFailed("批量输入为空".into()));
+/// 按 `MAX_BATCH_TOKENS` 与 `MAX_BATCH_SEQS` 把索引切成若干块，保持原顺序
+///
+/// 返回每组的下标。单条就超限的独占一块，让它自己报错。
+fn chunk_indices(tokenized: &[Vec<i32>], limit: usize) -> Vec<Vec<usize>> {
+    let mut chunks: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut cur_tokens = 0usize;
+    for (i, ids) in tokenized.iter().enumerate() {
+        let full = cur_tokens + ids.len() > limit || cur.len() >= MAX_BATCH_SEQS;
+        if !cur.is_empty() && full {
+            chunks.push(std::mem::take(&mut cur));
+            cur_tokens = 0;
+        }
+        cur.push(i);
+        cur_tokens += ids.len();
     }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    chunks
+}
 
-    let params = inner.ctx_params(total, texts.len(), LlamaPoolingType::Cls);
+/// 同步批量编码（Cls pooling）
+///
+/// **一个 context 循环复用**：`new_context` 要分配 KV cache
+/// （`n_ctx × n_layer × 2 × n_embd × 4B`，约 300 MB），实测单次 80ms。
+/// 70 块 × 80ms = 5.6 秒的纯开销，占总耗时的大头。
+///
+/// 复用方式：每块 encode 前 `clear_kv_cache()`。
+fn encode_single(inner: &GgufInner, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 单条超长句必须截断：`chunk_indices` 会把超限的单条独占成一块，
+    // 而 `n_ubatch` 上限是 `MAX_UBATCH`，不截断就会撞上
+    // `GGML_ASSERT(cparams.n_ubatch >= n_tokens)`。
+    let tokenized: Vec<Vec<i32>> = texts
+        .iter()
+        .map(|t| {
+            let mut ids = inner.tokenize(t);
+            ids.truncate(MAX_UBATCH);
+            ids
+        })
+        .collect();
+    let mut out: Vec<Vec<f32>> = vec![Vec::new(); texts.len()];
+
+    let params = inner.ctx_params(MAX_BATCH_TOKENS, MAX_BATCH_SEQS, LlamaPoolingType::Cls);
     let mut ctx = inner
         .model
         .new_context(inner.backend, params)
         .map_err(|e| EmbeddingError::InferenceFailed(format!("new_context：{e}")))?;
 
-    let mut batch = LlamaBatch::new(total, texts.len() as i32);
-    inner.fill_batch(&mut batch, &tokenized)?;
-    // embedding-only 模式必须用 encode()：decode() 会静默降级
-    // （llama.cpp 打印 "cannot decode batches with this context"）
-    // 并返回错误的向量
-    ctx.encode(&mut batch)
-        .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+    for chunk in chunk_indices(&tokenized, MAX_BATCH_TOKENS) {
+        let batch_tokens: usize = chunk.iter().map(|&i| tokenized[i].len()).sum();
+        if batch_tokens == 0 {
+            continue;
+        }
+        ctx.clear_kv_cache();
 
-    let mut out = Vec::with_capacity(texts.len());
-    for seq in 0..texts.len() {
-        let v = ctx
-            .embeddings_seq_ith(seq as i32)
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("embeddings_seq_ith：{e}")))?;
-        let mut v = v.to_vec();
-        l2_normalize(&mut v);
-        out.push(v);
+        let mut batch = LlamaBatch::new(batch_tokens, chunk.len() as i32);
+        let mut pos = 0i32;
+        for (seq, &i) in chunk.iter().enumerate() {
+            for &id in &tokenized[i] {
+                batch
+                    .add(LlamaToken(id), pos, &[seq as i32], true)
+                    .map_err(|e| EmbeddingError::InferenceFailed(format!("batch.add：{e}")))?;
+                pos += 1;
+            }
+        }
+        // embedding-only 模式必须用 encode()：decode() 会静默降级
+        // （llama.cpp 打印 "cannot decode batches with this context"）
+        // 并返回错误的向量
+        ctx.encode(&mut batch)
+            .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+
+        for (seq, &i) in chunk.iter().enumerate() {
+            let v = ctx
+                .embeddings_seq_ith(seq as i32)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("embeddings_seq_ith：{e}")))?;
+            let mut v = v.to_vec();
+            l2_normalize(&mut v);
+            out[i] = v;
+        }
     }
     Ok(out)
 }
@@ -329,9 +524,12 @@ impl MultiVectorBackend for GgufMultiVectorBackend {
         }
         let inner = Arc::clone(&self.inner);
         let owned: Vec<String> = texts.to_vec();
-        tokio::task::spawn_blocking(move || encode_multi(&inner, &owned))
-            .await
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("spawn_blocking：{e}")))?
+        tokio::task::spawn_blocking(move || {
+            let _guard = inner.lock_encode();
+            encode_multi(&inner, &owned)
+        })
+        .await
+        .map_err(|e| EmbeddingError::InferenceFailed(format!("spawn_blocking：{e}")))?
     }
 
     fn token_dim(&self) -> usize {
@@ -340,77 +538,332 @@ impl MultiVectorBackend for GgufMultiVectorBackend {
 }
 
 /// 同步批量编码（None pooling）
+///
+/// 与 `encode_single` 同理：**一个 context 循环复用**。
 fn encode_multi(inner: &GgufInner, texts: &[String]) -> Result<Vec<MultiVector>, EmbeddingError> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
     // 截断后再统计，避免 n_ctx 被超长输入撑爆
     let tokenized: Vec<Vec<i32>> = texts
         .iter()
         .map(|t| inner.truncate(inner.tokenize(t)))
         .collect();
-    let total: usize = tokenized.iter().map(Vec::len).sum();
-    if total == 0 {
-        return Err(EmbeddingError::TokenizationFailed("批量输入为空".into()));
-    }
 
-    let params = inner.ctx_params(total, texts.len(), LlamaPoolingType::None);
+    let token_dim = inner
+        .colbert
+        .as_ref()
+        .map_or_else(|| inner.model.n_embd() as usize, |c| c.dim_out());
+    let mut out: Vec<MultiVector> = vec![
+        MultiVector {
+            data: Vec::new(),
+            dim: token_dim,
+            content_fingerprint: 0,
+        };
+        texts.len()
+    ];
+
+    let params = inner.ctx_params(MAX_BATCH_TOKENS, MAX_BATCH_SEQS, LlamaPoolingType::None);
     let mut ctx = inner
         .model
         .new_context(inner.backend, params)
         .map_err(|e| EmbeddingError::InferenceFailed(format!("new_context：{e}")))?;
 
-    let mut batch = LlamaBatch::new(total, texts.len() as i32);
-    inner.fill_batch(&mut batch, &tokenized)?;
-    // embedding-only 模式必须用 encode()：decode() 会静默降级
-    // （llama.cpp 打印 "cannot decode batches with this context"）
-    // 并返回错误的向量
-    ctx.encode(&mut batch)
-        .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+    for chunk in chunk_indices(&tokenized, MAX_BATCH_TOKENS) {
+        let batch_tokens: usize = chunk.iter().map(|&i| tokenized[i].len()).sum();
+        if batch_tokens == 0 {
+            continue;
+        }
+        ctx.clear_kv_cache();
 
-    // 每个 seq 的 token 在 batch 里的绝对位置
-    let mut starts = Vec::with_capacity(texts.len());
-    let mut pos = 0i32;
-    for ids in &tokenized {
-        starts.push(pos);
-        pos += ids.len() as i32;
-    }
-
-    let mut out = Vec::with_capacity(texts.len());
-    for (seq, ids) in tokenized.iter().enumerate() {
-        let start = starts[seq];
-        let mut tokens: Vec<Vec<f32>> = Vec::with_capacity(ids.len());
-        for k in 0..ids.len() {
-            let abs = start + k as i32;
-            let h = ctx
-                .embeddings_ith(abs)
-                .map_err(|e| EmbeddingError::InferenceFailed(format!("embeddings_ith({abs})：{e}")))?;
-
-            // 跳过特殊 token：它们与语义无关，参与 MaxSim 会引入噪声
-            if ids[k] <= SPECIAL_TOKEN_MAX_ID {
-                continue;
+        let mut batch = LlamaBatch::new(batch_tokens, chunk.len() as i32);
+        let mut pos = 0i32;
+        for (seq, &i) in chunk.iter().enumerate() {
+            for &id in &tokenized[i] {
+                batch
+                    .add(LlamaToken(id), pos, &[seq as i32], true)
+                    .map_err(|e| EmbeddingError::InferenceFailed(format!("batch.add：{e}")))?;
+                pos += 1;
             }
+        }
+        // embedding-only 模式必须用 encode()：decode() 会静默降级
+        ctx.encode(&mut batch)
+            .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
 
-            let mut v = match &inner.colbert {
-                Some(c) => c.apply(h).map_err(|e| {
-                    EmbeddingError::InferenceFailed(format!("colbert 投影：{e}"))
-                })?,
-                None => h.to_vec(),
-            };
-            // 必须归一化，否则 dot != cosine（docs/16 §5.2.3 要点 7）
-            l2_normalize(&mut v);
-            tokens.push(v);
+        // 每个 seq 的 token 在 batch 里的绝对位置
+        let mut starts = Vec::with_capacity(chunk.len());
+        let mut p = 0i32;
+        for &i in &chunk {
+            starts.push(p);
+            p += tokenized[i].len() as i32;
         }
 
-        // 全部是特殊 token（如空串）→ 返回空多向量，调用方回退单通道
-        let mv = MultiVector::from_tokens(&tokens, 0).unwrap_or(MultiVector {
-            data: Vec::new(),
-            dim: inner
-                .colbert
-                .as_ref()
-                .map_or_else(|| inner.model.n_embd() as usize, |c| c.dim_out()),
-            content_fingerprint: 0,
-        });
-        out.push(mv);
+        for (seq, &i) in chunk.iter().enumerate() {
+            let ids = &tokenized[i];
+            let start = starts[seq];
+            let mut tokens: Vec<Vec<f32>> = Vec::with_capacity(ids.len());
+            for k in 0..ids.len() {
+                let abs = start + k as i32;
+                let h = ctx.embeddings_ith(abs).map_err(|e| {
+                    EmbeddingError::InferenceFailed(format!("embeddings_ith({abs})：{e}"))
+                })?;
+
+                // 跳过特殊 token：它们与语义无关，参与 MaxSim 会引入噪声
+                if ids[k] <= SPECIAL_TOKEN_MAX_ID {
+                    continue;
+                }
+
+                let mut v = match &inner.colbert {
+                    Some(c) => c.apply(h).map_err(|e| {
+                        EmbeddingError::InferenceFailed(format!("colbert 投影：{e}"))
+                    })?,
+                    None => h.to_vec(),
+                };
+                // 必须归一化，否则 dot != cosine（docs/35 §5.2.3 要点 7）
+                l2_normalize(&mut v);
+                tokens.push(v);
+            }
+
+            // 全部是特殊 token（如空串）→ 空多向量，调用方回退单通道
+            out[i] = MultiVector::from_tokens(&tokens, 0).unwrap_or(MultiVector {
+                data: Vec::new(),
+                dim: token_dim,
+                content_fingerprint: 0,
+            });
+        }
     }
     Ok(out)
+}
+
+// ============================================================
+// slot logits 打分器（决策模型后端用）
+// ============================================================
+
+/// slot 打分请求
+///
+/// 一次解码里要读哪些位置的 logits、每个位置读哪些 token 的分数。
+/// 语义对应 `jev_score.cpp` 的 `{"ids", "slots", "rows"}`。
+#[derive(Debug, Clone, Copy)]
+pub struct SlotScoreRequest<'a> {
+    /// 完整 token 序列（state + question + options + readout 拼起来）
+    pub ids: &'a [i32],
+    /// 需要读取 logits 的绝对位置（0-based，必须 < `ids.len()`）
+    ///
+    /// 只在这些位置请求 logits——`llama.cpp` 默认不输出全序列 logits，
+    /// 全开会让 `n_vocab × n_tokens` 的 f32 缓冲撑爆内存。
+    pub slots: &'a [usize],
+    /// 每个 slot 要读的 token id（如 `[" yes", " no"]` 的 id）
+    pub rows: &'a [u32],
+}
+
+/// slot logits 打分结果
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotScores {
+    /// `scores[slot][row]`：第 `slot` 个位置、第 `row` 个 token 的 logit
+    pub scores: Vec<Vec<f32>>,
+    /// 全部数值是否有限（NaN / Inf 说明模型或输入有问题）
+    pub finite: bool,
+}
+
+/// GGUF slot logits 打分器
+///
+/// 与 [`GgufEmbeddingBackend`] / [`GgufMultiVectorBackend`] 共享同一份模型权重，
+/// 但走 **`decode`** 而不是 `encode`——logits 是因果 LM 的输出，
+/// `encode`（embedding-only 模式）不产生它们。
+///
+/// # 与 `jev_score.cpp` 的差异
+///
+/// 参考实现在 `n_batch` 分块时要求「slots 必须在最后一块」，否则报错。
+/// 本实现**逐块读完 logits 再继续**，所以 slots 可以落在任意位置。
+/// 代价是每块 decode 后多一次 `get_logits_ith`，开销可忽略。
+pub struct GgufLogitScorer {
+    inner: Arc<GgufInner>,
+}
+
+impl GgufLogitScorer {
+    /// 独立加载模型
+    pub fn new(config: GgufConfig) -> Result<Self, EmbeddingError> {
+        Ok(Self {
+            inner: Arc::new(GgufInner::load(config)?),
+        })
+    }
+
+    /// 与已有后端共享模型（避免加载两次）
+    pub fn from_embedding(backend: &GgufEmbeddingBackend) -> Self {
+        Self {
+            inner: Arc::clone(&backend.inner),
+        }
+    }
+
+    /// 分词（与嵌入后端同一套 tokenizer）
+    ///
+    /// `add_special = true`：会加 BOS。适合整句嵌入，
+    /// **不适合**决策模型的片段拼接——每个片段都加 BOS 会让序列错位。
+    #[must_use]
+    pub fn tokenize(&self, text: &str) -> Vec<i32> {
+        self.inner.tokenize(text)
+    }
+
+    /// 分词（不加特殊 token）
+    ///
+    /// 决策模型（Jev-Style）需要把渲染格式拆成多个片段分别编码再拼接，
+    /// 与参考实现（HF `tokenizers` 的 `add_special_tokens=False`）一致。
+    #[must_use]
+    pub fn tokenize_raw(&self, text: &str) -> Vec<i32> {
+        self.inner.tokenize_raw(text)
+    }
+
+    /// 词表大小
+    #[must_use]
+    pub fn n_vocab(&self) -> usize {
+        self.inner.model.n_vocab() as usize
+    }
+
+    /// 读 slot logits
+    ///
+    /// # 为什么走 `spawn_blocking`
+    ///
+    /// 同 `encode`：`llama_decode` 是 CPU 密集的同步调用，
+    /// 直接在 async 上下文里跑会占死 tokio worker。
+    ///
+    /// # 参数校验
+    ///
+    /// `ids` 为空、`slots` 越界、`rows` 超出词表，都返回
+    /// [`EmbeddingError::InferenceFailed`]——这些是调用方的编程错误，
+    /// 不是模型问题，但不应该 panic（上层要能把失败转成降级）。
+    pub async fn score_slots(&self, request: SlotScoreRequest<'_>) -> Result<SlotScores, EmbeddingError> {
+        validate_request(&self.inner, request)?;
+
+        let inner = Arc::clone(&self.inner);
+        let ids = request.ids.to_vec();
+        let slots = request.slots.to_vec();
+        let rows = request.rows.to_vec();
+        tokio::task::spawn_blocking(move || {
+            let _guard = inner.lock_encode();
+            score_slots_sync(&inner, &ids, &slots, &rows)
+        })
+        .await
+        .map_err(|e| EmbeddingError::InferenceFailed(format!("spawn_blocking：{e}")))?
+    }
+
+    /// 同步版本（调用方已在线程池里）
+    ///
+    /// 给「一次 `spawn_blocking` 里要同时做分词、渲染、解码」的调用方用。
+    /// 在 `spawn_blocking` 内部再调异步 `score_slots` 需要嵌套 runtime，
+    /// 既慢又容易死锁；直接暴露同步版本更干净。
+    ///
+    /// # 参数校验
+    ///
+    /// 与 [`Self::score_slots`] 完全一致。
+    pub fn score_slots_blocking(&self, request: SlotScoreRequest<'_>) -> Result<SlotScores, EmbeddingError> {
+        validate_request(&self.inner, request)?;
+        let _guard = self.inner.lock_encode();
+        score_slots_sync(&self.inner, request.ids, request.slots, request.rows)
+    }
+}
+
+/// 参数校验（两个入口共用）
+fn validate_request(inner: &GgufInner, request: SlotScoreRequest<'_>) -> Result<(), EmbeddingError> {
+    if request.ids.is_empty() {
+        return Err(EmbeddingError::InferenceFailed("slot 打分：ids 为空".into()));
+    }
+    if request.slots.is_empty() {
+        return Err(EmbeddingError::InferenceFailed("slot 打分：slots 为空".into()));
+    }
+    let n_vocab = inner.model.n_vocab() as usize;
+    if let Some(&bad) = request.rows.iter().find(|&&r| r as usize >= n_vocab) {
+        return Err(EmbeddingError::InferenceFailed(format!(
+            "slot 打分：row token {bad} 超出词表大小 {n_vocab}"
+        )));
+    }
+    if let Some(&bad) = request.slots.iter().find(|&&s| s >= request.ids.len()) {
+        return Err(EmbeddingError::InferenceFailed(format!(
+            "slot 打分：slot 位置 {bad} 超出序列长度 {}",
+            request.ids.len()
+        )));
+    }
+    Ok(())
+}
+
+/// 同步 slot 打分（分块 decode，逐块读 logits）
+fn score_slots_sync(
+    inner: &GgufInner,
+    ids: &[i32],
+    slots: &[usize],
+    rows: &[u32],
+) -> Result<SlotScores, EmbeddingError> {
+    // `n_ctx` 必须覆盖**完整序列**（跨块共享 KV cache），不是单块长度
+    let n_ctx = if inner.config.n_ctx > 0 {
+        inner.config.n_ctx
+    } else {
+        u32::try_from(ids.len())
+            .map_err(|_| EmbeddingError::InferenceFailed("序列长度超出 u32".into()))?
+            .max(512)
+    };
+
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(n_ctx))
+        .with_n_seq_max(1)
+        .with_n_batch(MAX_UBATCH as u32)
+        .with_n_ubatch(MAX_UBATCH as u32)
+        // 因果 LM 模式：不取 embedding，只取 logits
+        .with_embeddings(false);
+    let params = match inner.config.n_threads {
+        0 => params,
+        n => params.with_n_threads(n),
+    };
+
+    let mut ctx = inner
+        .model
+        .new_context(inner.backend, params)
+        .map_err(|e| EmbeddingError::InferenceFailed(format!("new_context：{e}")))?;
+
+    let mut scores: Vec<Vec<f32>> = vec![vec![f32::NAN; rows.len()]; slots.len()];
+    let mut finite = true;
+
+    for (chunk_idx, chunk) in ids.chunks(MAX_UBATCH).enumerate() {
+        let base = chunk_idx * MAX_UBATCH;
+
+        // 本块内需要读 logits 的 slot（局部下标 → 全局下标）
+        let wanted: Vec<(usize, usize)> = slots
+            .iter()
+            .enumerate()
+            .filter(|&(_, &abs)| abs >= base && abs < base + chunk.len())
+            .map(|(gi, &abs)| (gi, abs - base))
+            .collect();
+
+        let mut batch = LlamaBatch::new(chunk.len(), 1);
+        for (local, &id) in chunk.iter().enumerate() {
+            let want_logits = wanted.iter().any(|&(_, l)| l == local);
+            batch
+                .add(LlamaToken(id), (base + local) as i32, &[0], want_logits)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("batch.add：{e}")))?;
+        }
+
+        ctx.decode(&mut batch)
+            .map_err(|e| EmbeddingError::InferenceFailed(format!("decode：{e}")))?;
+
+        for &(global_slot, local) in &wanted {
+            let logits = ctx.get_logits_ith(local as i32);
+            for (ri, &row) in rows.iter().enumerate() {
+                let v = logits
+                    .get(row as usize)
+                    .copied()
+                    .ok_or_else(|| {
+                        EmbeddingError::InferenceFailed(format!(
+                            "logits 长度 {} 不含 row {row}",
+                            logits.len()
+                        ))
+                    })?;
+                if !v.is_finite() {
+                    finite = false;
+                }
+                scores[global_slot][ri] = v;
+            }
+        }
+    }
+
+    Ok(SlotScores { scores, finite })
 }
 
 // ============================================================
