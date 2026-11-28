@@ -1,13 +1,13 @@
-# test/ —— 测试系统
+# test/ —— 验证套件
 
 四类资产严格分离，各自独立演进：
 
 ```
 test/
-├── code/        可执行逻辑（按测试类型分层）
-├── data/        数据资产（跨运行复用）
-├── config/      配置（基础 + 后端差异 + 场景声明）
-└── runs/        运行产物（每次运行一个自包含目录）
+├── verification/   可执行逻辑（crate `dayu-verification`）
+├── data/           数据资产（跨运行复用）
+├── config/         配置（基础 + 后端差异 + 场景声明）
+└── runs/           运行产物（每次运行一个自包含目录）
 ```
 
 **一句话**：代码是工具，数据是输入，配置是参数，产物是输出。四者不交叉。
@@ -18,47 +18,57 @@ test/
 test/
 ├── README.md
 │
-├── code/
-│   ├── cli.cjs                  统一入口（list / run / compare / info）
-│   ├── runner.cjs               执行器：建目录 → 注入环境 → 跑脚本 → 判定
-│   ├── lib/                     公共逻辑（被所有脚本复用）
-│   │   ├── paths.cjs            路径约定（唯一来源）
-│   │   ├── config.cjs           TOML 分层合并
-│   │   ├── toml.cjs             极简 TOML 解析（场景声明用）
-│   │   ├── cache.cjs            向量缓存（JSONL，append-only）
-│   │   ├── stats.cjs            cos / 分位数 / 符号检验
-│   │   ├── harness.cjs          napi 加载、初始化、嵌入、批量建图
-│   │   ├── dataset.cjs          数据集加载 + sourceHash 校验
-│   │   ├── corpus.cjs           语料展开 + 建图规则
-│   │   └── metrics.cjs          指标计算
-│   ├── smoke/                   L4 冒烟：有断言，可进 CI
-│   │   ├── probe.cjs            部署连通性（napi / 配置 / 库 / recall）
-│   │   ├── smoke.cjs            长期库全链路（球数单调、无孤儿管道）
-│   │   └── merge-smoke.cjs      合并链路（球数下降、管道不悬空）
-│   ├── bench/                   L4' 基准：无断言，只产数字
-│   │   ├── scale.cjs            规模 × 参数矩阵
-│   │   ├── relevance.cjs        语义相关率
-│   │   ├── matrix.cjs           多后端对照
-│   │   ├── sweep.cjs / tune.cjs 参数扫描与寻优
-│   │   └── …                    合并 / 强化 / 密度 / 去重校准
-│   ├── eval/                    L5 公开基准
-│   │   ├── run-eval.cjs         LoCoMo / LongMemEval 运行器
-│   │   └── tune-eval.cjs        评测参数寻优
-│   ├── scenario/                L5' 场景测试
-│   │   ├── scenario-gen.cjs     对话历史 → 场景 JSON
-│   │   ├── scenario-queries.cjs 补查询点
-│   │   ├── scenario-matrix.cjs  多场景批量跑 + 汇总
-│   │   ├── README.md            场景 schema 与构造原理
-│   │   └── PROGRESS.md          设计决策与实测记录
-│   └── tools/                   一次性工具
-│       ├── corpus.cjs           人工语料本体（纯数据）
-│       ├── gen-dataset.cjs      语料 → datasets/*.json
-│       └── migrate-cache.cjs    旧 JSON 缓存 → JSONL
+├── verification/                crate `dayu-verification`
+│   ├── Cargo.toml
+│   └── src/
+│       ├── main.rs              入口（clap 子命令：smoke/bench/eval/scenario/tools）
+│       ├── lib.rs               库入口
+│       ├── paths.rs             路径约定（唯一来源）
+│       ├── config.rs            TOML 分层合并 + 场景声明解析
+│       ├── cache.rs             向量缓存（JSONL，append-only）
+│       ├── stats.rs             cos / 分位数 / 符号检验
+│       ├── harness.rs           Core 初始化、嵌入、批量建图
+│       ├── dataset.rs           数据集加载 + sourceHash 校验
+│       ├── corpus.rs            语料展开 + 建图规则
+│       ├── corpus_data.rs       人工语料本体（纯数据）
+│       ├── synth.rs             合成语料生成（分层话题簇）
+│       ├── synth_data.rs        合成语料词表（纯数据）
+│       │
+│       ├── smoke/               L4 冒烟：有断言，可进 CI
+│       │   ├── probe.rs             部署连通性（配置 / 库 / recall）
+│       │   ├── smoke.rs             长期库全链路（球数单调、无孤儿管道）
+│       │   └── merge_smoke.rs       合并链路（球数下降、管道不悬空）
+│       │
+│       ├── bench/               L4' 基准：无断言，只产数字
+│       │   ├── scale.rs             规模 × 参数矩阵
+│       │   ├── scale_density.rs     规模 × 密度
+│       │   ├── relevance.rs         语义相关率
+│       │   ├── matrix.rs            多后端对照
+│       │   ├── offline.rs           离线汇总（读 runs/ 的产物）
+│       │   ├── sweep.rs             参数扫描（OFAT）
+│       │   ├── tune.rs              参数寻优
+│       │   ├── synth_check.rs       合成语料的序关系校验
+│       │   ├── dedupe_threshold.rs  去重阈值校准
+│       │   ├── merge_write.rs       合并（写入侧）
+│       │   ├── merge_offline.rs     合并（离线）
+│       │   └── reinforce_check.rs   强化只作用于走过的管道
+│       │
+│       ├── eval/                L5 公开基准
+│       │   ├── run_eval.rs          LoCoMo / LongMemEval 运行器
+│       │   └── tune_eval.rs         评测参数寻优
+│       │
+│       ├── scenario/            L5' 场景测试
+│       │   └── matrix.rs            多场景批量跑 + 汇总
+│       │
+│       └── tools/               一次性工具
+│           ├── gen_dataset.rs       语料 → datasets/*.json
+│           ├── scenario_gen.rs      对话历史 → 场景 JSON
+│           └── scenario_queries.rs  补查询点
 │
 ├── data/                        数据资产（跨运行存活）
 │   ├── corpus/l1/               语料源（corpus-gen 产出）
 │   ├── datasets/main.json       派生数据集（10 万条记忆 + 30 查询）
-│   ├── scenarios/               场景 JSON（pi-1w / pi-1m / pi-1y …）
+│   ├── scenarios/               场景 JSON（pi-1-week / pi-1-month / pi-1-year …）
 │   ├── longterm/main.tdb        长期全链路库
 │   ├── longterm/main.history.jsonl  每轮冒烟的统计快照
 │   ├── cache/<key>.jsonl        向量缓存
@@ -110,8 +120,7 @@ cargo xt info eval-locomo        # 看场景声明
 [meta]
 name = "smoke-probe"
 kind = "smoke"                          # smoke | bench | eval | scenario
-desc = "部署守门员：napi 加载 / 配置解析 / 库 open / 一次 recall"
-script = "smoke/probe.cjs"              # 相对 code/ 的路径
+desc = "部署守门员：配置解析 / 库 open / 建球 / 一次 recall 全链路"
 
 [run]
 profile = "onnx"
@@ -135,7 +144,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 
 ## 执行流程
 
-`runner.cjs` 对四种场景走同一条路：
+`runner` 对四种场景走同一条路：
 
 ```
 读场景 toml → 校验（kind / script / args）
@@ -193,7 +202,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 | 跨运行 | 有价值 | 无价值 |
 | 删除后果 | 丢长期数据 / 缓存重算（花钱） | 零损失 |
 | 清理 | 手动，`snapshots/` 保护 | `rm -rf test/runs` |
-| 产生者 | `smoke.cjs`、`gen-dataset.cjs` | 所有场景 |
+| 产生者 | `smoke longterm`、`tools gen-dataset` | 所有场景 |
 
 **2. 一次运行 = 一个自包含目录**
 
@@ -229,7 +238,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 ```
 数据集已过期：
   文件  sourceHash=374a412c（id=main，记忆 100000 条）
-  当前  sourceHash=8a1b3f02（corpus.cjs / lib/corpus.cjs / gen-dataset.cjs 有改动）
+  当前  sourceHash=8a1b3f02（corpus.rs / corpus_data.rs / gen_dataset.rs 有改动）
 ```
 
 不做「文件不存在就自动生成」：静默生成会让「改完语料忘了重跑」变成「测试用着旧数据但你以为是新的」。
@@ -265,7 +274,7 @@ cp target/release/dayu_napi.dll test/dayu_test.node
 > ⚠️ `crates/dayu-napi` 已在 `24fdf4e` 移除。当前 `test/dayu_test.node` 是历史产物（仅 onnx feature）。
 > 若需要 http 后端，得先恢复该 crate 或改用 `dayu-serve` + HTTP 客户端。
 
-本地 ONNX 还需要 ONNX Runtime 动态库；未设置 `ORT_DYLIB_PATH` 时 `lib/harness.cjs` 自动指向 `models/onnxruntime/lib/onnxruntime.dll`。
+本地 ONNX 还需要 ONNX Runtime 动态库；未设置 `ORT_DYLIB_PATH` 时 `harness.rs` 自动指向 `models/onnxruntime/lib/onnxruntime.dll`。
 
 Rust 侧同理：`dayu_testkit::ensure_ort_dylib()` 在首次 `ort` 调用前补上同一个路径（条件是用户没自己设 `ORT_DYLIB_PATH`、且仓库里确实有这个 dll）。**必须在 `OnceLock`/`LazyLock` 初始化的最前面调用**——`ort` 只在建 Session 时读一次环境变量。
 
@@ -300,16 +309,16 @@ rm -rf test/data/cache               # 向量缓存，重算要花钱/算力
 
 | 类型 | 入库 | 例 |
 |:--|:--|:--|
-| 脚本 | ✅ | `code/**/*.cjs` |
+| 源码 | ✅ | `verification/src/**/*.rs` |
 | 配置（无密钥） | ✅ | `config/base.toml`、`lms.toml`、`onnx.toml`、`config/scenarios/*.toml` |
-| 语料 | ✅ | `code/tools/corpus.cjs`、`data/corpus/l1/` |
+| 语料 | ✅ | `verification/src/corpus_data.rs`、`data/corpus/l1/` |
 | 数据集 | ❌ | `data/datasets/*.json`（派生物） |
 | 场景 JSON | ❌ | `data/scenarios/*.json`（派生物，29 MB/个） |
-| 文档 | ✅ | `README.md`、`code/scenario/README.md`、`PROGRESS.md` |
+| 文档 | ✅ | `README.md`、`PROGRESS.md` |
 | 含密钥的真实配置 | ❌ | `config/http.toml` |
 | 数据库与缓存 | ❌ | `*.tdb`、`data/cache/*.jsonl` |
 | 日志与指标 | ❌ | `logs/`、`*.log` |
-| 构建产物 | ❌ | `*.node`、`*.dll`、`*.pdb` |
+| 构建产物 | ❌ | `target/` |
 | 运行产物 | ❌ | `runs/` |
 
 规则在仓库根的 `.gitignore`。两个容易踩的坑：
@@ -319,7 +328,7 @@ rm -rf test/data/cache               # 向量缓存，重算要花钱/算力
 
 ## 已知限制
 
-- 球 id 从 1 开始顺序分配这一假设成立的前提是「每次运行都是全新的库」，离线分析脚本（`relevance-rate.cjs`、`relevance-compare.cjs`）依赖它。
+- 球 id 从 1 开始顺序分配这一假设成立的前提是「每次运行都是全新的库」，离线分析（`bench-relevance-rate`、`bench-compare`）依赖它。
 - 语料是 375 条基础句铺到 N 个球，N 越大重复越多，因此 `precision@K` / `recall@K` 只能同规模比，不能跨规模比（跨规模用同领域率与余弦裕度）。
-- 当前 `test/dayu_test.node` 只有 onnx feature（512 维），`http` / `lms` 场景会报「编译时未启用 http feature」。长期库已重建为 512 维。
-- `runs/` 与历史的 `out/` 同时被 `paths.listRuns()` 扫描，离线分析能看到重构前的旧数据（`legacy: true`）。
+- `data/longterm/main.tdb` 是 onnx 512 维库；`http` / `lms` profile 无法直接跑长期库冒烟。
+- `runs/` 与历史的 `out/` 同时被 `paths::list_runs()` 扫描，离线分析能看到重构前的旧数据（`legacy: true`）。

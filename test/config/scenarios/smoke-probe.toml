@@ -2,7 +2,6 @@
 name = "smoke-probe"
 kind = "smoke"
 desc = "部署守门员：配置解析 / 库 open / 建球 / 一次 recall 全链路"
-script = "src/smoke/probe.rs"
 
 [run]
 profile = "onnx"

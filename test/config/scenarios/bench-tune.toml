@@ -2,7 +2,6 @@
 name = "bench-tune"
 kind = "bench"
 desc = "参数寻优：多轮坐标下降"
-script = "src/bench/tune.rs"
 
 [run]
 profile = "onnx"

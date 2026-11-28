@@ -2,7 +2,6 @@
 name = "eval-longmemeval"
 kind = "eval"
 desc = "公开基准 LongMemEval：需先准备 test/data/datasets/longmemeval.json"
-script = "src/eval/run_eval.rs"
 
 # 前置同 eval-locomo。
 [run]

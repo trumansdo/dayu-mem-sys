@@ -18,7 +18,7 @@
 //!
 //! ```text
 //! cargo xt tools scenario-gen --source pi-session \
-//!     --input /path/to/session.jsonl --span 365 --out test/scenarios/pi-1y.json
+//!     --input /path/to/session.jsonl --span 365 --out test/scenarios/pi-1-year.json
 //! ```
 
 use std::io::{BufRead, BufReader};

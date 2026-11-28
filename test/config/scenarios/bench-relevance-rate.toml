@@ -2,7 +2,6 @@
 name = "bench-relevance-rate"
 kind = "bench"
 desc = "相关率趋势：从 bench-relevance 历史里拉 overall 指标"
-script = "src/bench/offline.rs"
 
 [run]
 profile = "none"

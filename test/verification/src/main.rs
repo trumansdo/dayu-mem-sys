@@ -6,7 +6,7 @@
 //! cargo run -p dayu-verification -- smoke probe
 //! cargo run -p dayu-verification -- bench scale --balls 100
 //! cargo run -p dayu-verification -- eval locomo
-//! cargo run -p dayu-verification -- scenario pi --input data/scenarios/pi-1m-s.json
+//! cargo run -p dayu-verification -- scenario pi --input data/scenarios/pi-1-month-small.json
 //! ```
 
 use anyhow::Result;

@@ -2,7 +2,6 @@
 name = "smoke-longterm"
 kind = "smoke"
 desc = "长期库全链路冒烟：追加一轮，验球数单调与无孤儿管道"
-script = "src/smoke/smoke.rs"
 
 [run]
 profile = "onnx"

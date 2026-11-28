@@ -2,7 +2,6 @@
 name = "bench-relevance-matrix"
 kind = "bench"
 desc = "注入准确率矩阵：N 个嵌入模型 × 5 组配置（含注入球余弦分布）"
-script = "src/bench/matrix.rs"
 
 [run]
 profile = "none"

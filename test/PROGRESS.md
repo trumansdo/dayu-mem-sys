@@ -16,7 +16,7 @@
 | HTTP 嵌入后端（OpenAI 兼容） | ✅ | `crates/dayu-embedding/src/http.rs` |
 | 配置驱动后端选择 | ✅ | `embedding_backend = onnx / http / test` |
 | 连通性验证 | ✅ | `src/smoke/probe.rs`（6 条断言） |
-| 真实语料（15 领域 × 25 条） | ✅ | `test/corpus.cjs` |
+| 真实语料（15 领域 × 25 条） | ✅ | `verification/src/corpus_data.rs` |
 | 规模冒烟 50 / 500 / 5 000 / 50 000 / 100 000 | ✅ | `docs/09`、`test/runs/<运行目录>/result.json` |
 | 参数扫描（budget / start_top_n） | ✅ | `docs/09` §4 |
 | 相关率测量（召回 ∩ 相关 / 相关） | ✅ | `docs/09` §9 |
@@ -132,12 +132,11 @@
 > 目录约定与命令全集见 `test/README.md`。
 
 ```bash
-cargo build -p dayu-napi --release --no-default-features --features http
-cp target/release/dayu_napi.dll test/dayu_test.node
+cargo build -p dayu-serve --release --no-default-features --features http
 cp test/config/http.example.toml test/config/http.toml   # 填入 api key
 ./build.sh test-run smoke probe --profile http
-node test/lab/scale.cjs --profile http --ladder --budget 10 --top 5
+./build.sh test-run bench scale --profile http --ladder --budget 10 --top 5
 ```
 
-`test/` 下入库：脚本（`bin/`）、公共逻辑（`lib/`）、配置（`config/`）、语料（`corpus.cjs`）、说明（`README.md`）。
+`test/` 下入库：源码（`verification/src/`）、配置（`config/`）、语料（`data/corpus/l1/`）、说明（`README.md`）。
 不入库：`test/runs/`（一次性产物）、`test/data/`（长期库与向量缓存）、`test/config/http.toml`（含密钥）。

@@ -2,7 +2,6 @@
 name = "eval-run"
 kind = "eval"
 desc = "数据集评测：hitRate / domainHitRate / mrr"
-script = "src/eval/run_eval.rs"
 
 [run]
 profile = "onnx"

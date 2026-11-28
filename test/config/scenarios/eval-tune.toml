@@ -2,7 +2,6 @@
 name = "eval-tune"
 kind = "eval"
 desc = "在真实数据集上扫召回参数，看命中率曲线"
-script = "src/eval/tune_eval.rs"
 
 [run]
 profile = "onnx"

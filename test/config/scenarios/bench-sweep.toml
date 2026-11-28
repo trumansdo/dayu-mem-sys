@@ -2,7 +2,6 @@
 name = "bench-sweep"
 kind = "bench"
 desc = "参数扫描：1000 球 × 30 查询下扫各参数的影响"
-script = "src/bench/sweep.rs"
 
 [run]
 profile = "onnx"

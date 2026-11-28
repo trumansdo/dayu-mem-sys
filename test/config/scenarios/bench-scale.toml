@@ -2,7 +2,6 @@
 name = "bench-scale"
 kind = "bench"
 desc = "规模 × 参数矩阵：不同球数下的召回延迟与注入量"
-script = "src/bench/scale.rs"
 
 [run]
 profile = "onnx"

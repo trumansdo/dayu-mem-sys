@@ -24,8 +24,8 @@
 //! 根本不会把路径召回。所以查询文本必须取「包含 expect 的那句话」。
 //!
 //! ```text
-//! cargo xt tools scenario-queries --input test/scenarios/pi-1y.json \
-//!     --out test/scenarios/pi-1y.json --every 40 --per 2
+//! cargo xt tools scenario-queries --input test/scenarios/pi-1-year.json \
+//!     --out test/scenarios/pi-1-year.json --every 40 --per 2
 //! ```
 
 use std::collections::{HashMap, HashSet};

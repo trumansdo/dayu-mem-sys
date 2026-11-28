@@ -4,8 +4,8 @@
 //! 必须同时跑 7 天 / 30 天 / 1 年 / 2 年 / 3 年。
 //!
 //! ```text
-//! cargo xt scenario matrix --scenarios pi-1w,pi-1m,pi-1y --run
-//! cargo xt scenario matrix --scenarios pi-1y --configs scenario.toml,no-merge.toml --run
+//! cargo xt scenario matrix --scenarios pi-1-week,pi-1-month,pi-1-year --run
+//! cargo xt scenario matrix --scenarios pi-1-year --configs scenario.toml,no-merge.toml --run
 //! ```
 //!
 //! 不带 `--run` 时只汇总 `test/runs/` 里已有的 `<场景>__<配置>.json`。
@@ -42,7 +42,7 @@ struct Row {
 
 pub async fn run(args: &[String]) -> Result<bool> {
     let scenarios = list_arg(args, "--scenarios")
-        .unwrap_or_else(|| "pi-1w,pi-1m,pi-1y,pi-2y,pi-3y".to_string());
+        .unwrap_or_else(|| "pi-1-week,pi-1-month,pi-1-year,pi-2-year,pi-3-year".to_string());
     let configs = list_arg(args, "--configs").unwrap_or_else(|| "scenario.toml".to_string());
     let do_run = crate::smoke::probe::has_flag(args, "--run");
 

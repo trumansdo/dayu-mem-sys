@@ -2,7 +2,6 @@
 name = "bench-scale-density"
 kind = "bench"
 desc = "球库密度对召回的影响：固定主题数，扫球数"
-script = "src/bench/scale_density.rs"
 
 [run]
 profile = "onnx"
