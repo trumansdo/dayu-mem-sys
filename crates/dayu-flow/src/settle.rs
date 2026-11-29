@@ -756,7 +756,8 @@ impl SettleEngine {
             .map(|l| (l.ball_id, l.depth))
             .collect();
 
-        let mut blocks = Vec::new();
+        // 显式类型：`last_mut()` 在首次 push 之前被调用，推断不出元素类型
+        let mut blocks: Vec<InjectionBlock> = Vec::new();
         let mut token_budget = match self.config.injection_mode {
             InjectionMode::Token => self.config.token_budget,
             InjectionMode::BallCount => usize::MAX,
@@ -832,30 +833,42 @@ impl SettleEngine {
             let topic = query_text
                 .map(|q| truncate_chars(q.trim(), TOPIC_MAX_CHARS))
                 .filter(|q| !q.is_empty());
-            let rendered = match (confidence, topic) {
-                (InjectionConfidence::Clear, Some(t)) => {
-                    format!("[记忆] 关于「{t}」，我记得：{combined}")
+
+            // 同档位合并：`sorted` 按 rel 降序，rel 相邻的球往往落在同一档，
+            // 而档位决定措辞。每个球单独渲染会让「关于「{query}」，我记得：」
+            // 重复 N 遍——中位 16 个球时这层前缀吃掉近一半注入预算，
+            // 却只重复同一个 query 原文。合并后一段前缀带多颗球。
+            //
+            // 只在**紧邻**的上一块同档时才合并：跨档位合并会让一颗
+            // 模糊印象的球沾上「我记得」的确定语气。
+            if let Some(last) = blocks.last_mut() {
+                if last.confidence == confidence {
+                    let mut merged = last.text.clone();
+                    merged.push('\n');
+                    merged.push_str(&combined);
+                    let rendered = render_block(confidence, topic.as_deref(), &merged);
+                    let token_count = estimate_tokens(&rendered, self.config.chars_per_token);
+
+                    // 预算按「合并后的整块」重算：增量 = 新块 − 旧块
+                    let delta = token_count.saturating_sub(last.token_count);
+                    if let InjectionMode::Token = self.config.injection_mode {
+                        if delta > token_budget {
+                            continue;
+                        }
+                        token_budget = token_budget.saturating_sub(delta);
+                    }
+
+                    last.text = merged;
+                    last.rendered = rendered;
+                    last.token_count = token_count;
+                    last.ball_ids.push(ball_id);
+                    last.hops.push(hop_of.get(&ball_id).copied().unwrap_or(0));
+                    ball_count += 1;
+                    continue;
                 }
-                (InjectionConfidence::DeepImpression, Some(t)) => {
-                    format!("我对「{t}」有比较深的印象……{combined}")
-                }
-                (InjectionConfidence::Impression, Some(t)) => {
-                    format!("我对「{t}」有印象……{combined}")
-                }
-                (InjectionConfidence::FaintImpression, Some(t)) => {
-                    format!("我对「{t}」有模糊的印象……{combined}")
-                }
-                (InjectionConfidence::Clear, None) => format!("[记忆] 我记得：{combined}"),
-                (InjectionConfidence::DeepImpression, None) => {
-                    format!("我对此有比较深的印象……{combined}")
-                }
-                (InjectionConfidence::Impression, None) => {
-                    format!("我对此有印象……{combined}")
-                }
-                (InjectionConfidence::FaintImpression, None) => {
-                    format!("我对此有模糊的印象……{combined}")
-                }
-            };
+            }
+
+            let rendered = render_block(confidence, topic.as_deref(), &combined);
             // 预算按实际注入的文本算，不是按纯内容算
             let token_count = estimate_tokens(&rendered, self.config.chars_per_token);
 
@@ -897,6 +910,40 @@ impl SettleEngine {
 /// query 可能很长（「帮看看这个 Rust 项目里 unwrap 的问题怎么处理」），
 /// 但 X 只需要回答「在说什么事」，超过一句就变成复述问题了。
 const TOPIC_MAX_CHARS: usize = 24;
+
+/// 按置信度档位渲染注入块
+///
+/// 四档措辞由系统侧生成，表达「这段记忆我有多确定」，而不是让模型
+/// 自己从内容里猜。`topic` 是 query 原文的截断版——三颗球的 topic
+/// 完全相同，这也是它们能合并在一个块里的前提。
+fn render_block(
+    confidence: InjectionConfidence,
+    topic: Option<&str>,
+    combined: &str,
+) -> String {
+    match (confidence, topic) {
+        (InjectionConfidence::Clear, Some(t)) => {
+            format!("[记忆] 关于「{t}」，我记得：{combined}")
+        }
+        (InjectionConfidence::DeepImpression, Some(t)) => {
+            format!("我对「{t}」有比较深的印象……{combined}")
+        }
+        (InjectionConfidence::Impression, Some(t)) => {
+            format!("我对「{t}」有印象……{combined}")
+        }
+        (InjectionConfidence::FaintImpression, Some(t)) => {
+            format!("我对「{t}」有模糊的印象……{combined}")
+        }
+        (InjectionConfidence::Clear, None) => format!("[记忆] 我记得：{combined}"),
+        (InjectionConfidence::DeepImpression, None) => {
+            format!("我对此有比较深的印象……{combined}")
+        }
+        (InjectionConfidence::Impression, None) => format!("我对此有印象……{combined}"),
+        (InjectionConfidence::FaintImpression, None) => {
+            format!("我对此有模糊的印象……{combined}")
+        }
+    }
+}
 
 fn truncate_chars(text: &str, n: usize) -> String {
     let mut out: String = text.chars().take(n).collect();
@@ -1336,6 +1383,86 @@ mod tests {
             .map(|b| b.token_count)
             .sum();
         assert!(total <= 50);
+    }
+
+    #[test]
+    fn same_confidence_balls_share_one_block() {
+        // 三颗球 rel 全在 Clear 档。合并前是三个块、前缀重复三遍；
+        // 合并后应该只剩一个块，且三颗球都在它的 ball_ids 里。
+        let engine = SettleEngine::new(Arc::new(Config::default()));
+
+        let sorted = vec![(BallId(1), 0.99), (BallId(2), 0.98), (BallId(3), 0.97)];
+        let lit_balls: Vec<LitBall> = (1..=3)
+            .map(|i| LitBall {
+                ball_id: BallId(i),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            })
+            .collect();
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: vec![
+                sample_ball_with_content(1, 3.0, vec![0.1; 512], &["alpha"]),
+                sample_ball_with_content(2, 3.0, vec![0.2; 512], &["beta"]),
+                sample_ball_with_content(3, 3.0, vec![0.3; 512], &["gamma"]),
+            ],
+            pipes: vec![],
+        };
+
+        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub, Some("测试话题"));
+        assert_eq!(blocks.len(), 1, "同档位应合并为一个块：{blocks:#?}");
+
+        let b = &blocks[0];
+        assert_eq!(b.ball_ids, vec![BallId(1), BallId(2), BallId(3)]);
+        // 三颗球的内容都在
+        for word in ["alpha", "beta", "gamma"] {
+            assert!(b.text.contains(word), "缺 {word}：{}", b.text);
+        }
+        // 前缀只出一次
+        assert_eq!(
+            b.rendered.matches("测试话题").count(),
+            1,
+            "前缀不应重复：{}",
+            b.rendered
+        );
+    }
+
+    #[test]
+    fn different_confidence_balls_stay_separate() {
+        // rel 跨档位时不合并：一颗模糊印象的球不该沾上「我记得」的语气。
+        let engine = SettleEngine::new(Arc::new(Config::default()));
+
+        let sorted = vec![(BallId(1), 0.99), (BallId(2), 0.01)];
+        let lit_balls = vec![
+            LitBall {
+                ball_id: BallId(1),
+                water: 1.0,
+                supplement: 0.5,
+                depth: 0,
+                via_pipe: None,
+            },
+            LitBall {
+                ball_id: BallId(2),
+                water: 0.1,
+                supplement: 0.1,
+                depth: 1,
+                via_pipe: None,
+            },
+        ];
+        let sub = SubGraph {
+            graph_version: 0,
+            balls: vec![
+                sample_ball_with_content(1, 3.0, vec![0.1; 512], &["alpha"]),
+                sample_ball_with_content(2, 3.0, vec![0.2; 512], &["beta"]),
+            ],
+            pipes: vec![],
+        };
+
+        let blocks = engine.render_injection_blocks(&sorted, &lit_balls, &sub, Some("测试话题"));
+        assert_eq!(blocks.len(), 2, "跨档位不应合并：{blocks:#?}");
+        assert_ne!(blocks[0].confidence, blocks[1].confidence);
     }
 
     #[test]
