@@ -138,6 +138,12 @@ pub struct FlowOutcome {
     pub lit_balls: Vec<LitBall>,
     /// 被水冲过但没通过的管道（结算时 `blocked_count += 1`）
     pub blocked_pipes: Vec<PipeId>,
+    /// 起始球选择耗时（毫秒）
+    ///
+    /// 与 `recall` span 的 `flow_ms` 分开记：「从哪开始」和「水怎么扩散」
+    /// 是两回事。大库上 `flow_ms` 慢时，不拆开就不知道是索引检索慢
+    /// 还是扩散本身慢，优化会打偏。
+    pub starts_ms: u64,
 }
 
 impl std::ops::Deref for FlowOutcome {
@@ -272,11 +278,13 @@ impl FlowEngine {
         }
 
         // 1. 各源独立选起始球；空源剔除（空源不参与分组，否则会被误判为“不扩散”）
+        let t_starts = std::time::Instant::now();
         let mut per_source: Vec<Vec<(BallId, f64)>> = Vec::with_capacity(sources.len());
         for (i, emb) in sources.iter().enumerate() {
             let text = if i == 0 { query_text } else { None };
             per_source.push(self.select_starts(storage, emb, text).await?);
         }
+        let starts_ms = t_starts.elapsed().as_millis() as u64;
         let kept: Vec<usize> = (0..sources.len())
             .filter(|i| !per_source[*i].is_empty())
             .collect();
@@ -405,6 +413,7 @@ impl FlowEngine {
         Ok(FlowOutcome {
             lit_balls: deduped,
             blocked_pipes,
+            starts_ms,
         })
     }
 
@@ -506,6 +515,9 @@ impl FlowEngine {
         embedding: &[f32],
         query_text: Option<&str>,
     ) -> Result<Vec<(BallId, f64)>, FlowError> {
+        // L1 分段：只看这一层时，需要知道检索/重排/去重各占多少。
+        // 只在 debug 级别输出，默认不产生日志行。
+        let t0 = std::time::Instant::now();
         // 多取候选：去重会丢掉一部分，只取 `start_top_n` 个候选会让去重后
         // 只剩 1 个起始球（候选全是同一句话的副本）。先超采再去重截断。
         let fetch_n = if self
@@ -522,6 +534,7 @@ impl FlowEngine {
         let candidates = storage
             .search_by_embedding(embedding, fetch_n)
             .await?;
+        let search_ms = t0.elapsed().as_millis() as u64;
 
         let best = candidates
             .iter()
@@ -551,6 +564,7 @@ impl FlowEngine {
         // 正确球反而追不上。并行取 max 让两条通道各自独立发言，
         // 谁给出更强的证据就用谁的（`docs/37` §四发现 3）。
         let base = filtered;
+        let t_rerank = std::time::Instant::now();
         let by_mv = self
             .rerank_by_maxsim(storage, query_text, base.clone())
             .await?;
@@ -561,6 +575,7 @@ impl FlowEngine {
         // 候选已按余弦降序，贪心保留——与已选球余弦 ≥ 阈值的候选直接跳过。
         // 只比球向量，不看内容：阈值必须高于语义反转（实测 0.828），否则会把
         // 「我喜欢」和「我不喜欢」当成重复。同义改写的合并交给离线任务。
+        let t_dedupe = std::time::Instant::now();
         let mut selected = self
             .dedupe_starts(filtered, storage)
             .await?;
@@ -573,6 +588,11 @@ impl FlowEngine {
                 dedupe_threshold = self.config.start_dedupe_threshold,
                 relative_floor,
                 best,
+                // 分段：search 是索引检索，rerank 是两路重排，dedupe 是同义去重
+                search_ms,
+                rerank_ms = t_rerank.elapsed().as_millis() as u64,
+                dedupe_ms = t_dedupe.elapsed().as_millis() as u64,
+                total_ms = t0.elapsed().as_millis() as u64,
                 balls = ?selected
                     .iter()
                     .map(|(id, sim)| format!("{}@{:.3}", id.0, sim))

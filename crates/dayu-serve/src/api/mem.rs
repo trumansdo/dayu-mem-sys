@@ -567,11 +567,15 @@ async fn archive_batch(
         .create_turn_balls_batch(&st.storage, &items, reg.link_weight())
         .await
         .map_err(ServeError::internal)?;
+    let create_ms = t_create.elapsed().as_millis();
     tracing::info!(
         turns = req.turns.len(),
         segments = contents.len(),
+        // `total_ms` 是 handler 内部总耗时（从进函数到建完球）；
+        // 中间件 `http` span 的 `http_ms` 比它大，差值是反序列化与响应序列化。
+        total_ms = started.elapsed().as_millis() as u64,
         chunk_ms,
-        create_ms = t_create.elapsed().as_millis(),
+        create_ms,
         "archive_batch 分段耗时"
     );
 
@@ -635,10 +639,14 @@ async fn do_recall(
     {
         reg.set_clock(t.with_timezone(&chrono::Utc));
     }
+    let t_embed = Instant::now();
     let qvec = reg
         .embed_cached(&req.query)
         .await
         .map_err(ServeError::internal)?;
+    // 嵌入是 HTTP 往返（本地 LM Studio），单次 80-320ms，
+    // 与 search 的十几毫秒不在一个量级。不单独计时就只能看到「召回 300ms」。
+    tracing::Span::current().record("embed_ms", t_embed.elapsed().as_millis() as u64);
 
     // 用带 qid 的版本：`request_id` 要能被 `/graph/activation/{id}` 反查。
     // qid 来自 `X-Request-Id` 头——同一轮里归档和召回因此共享一个 id，

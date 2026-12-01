@@ -280,6 +280,10 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                     n_threads: config.embedding_gguf_threads,
                     n_ctx: 0,
                     max_tokens: config.embedding_gguf_max_tokens,
+                    batch_tokens: config.embedding_gguf_batch_tokens,
+                    batch_seqs: config.embedding_gguf_batch_seqs,
+                    call_mode: config.embedding_gguf_call_mode.clone(),
+                    encode_archs: config.embedding_gguf_encode_archs.clone(),
                     n_gpu_layers: config.embedding_gpu_layers,
                 };
                 let backend = dayu_embedding::GgufEmbeddingBackend::new(cfg)
@@ -348,6 +352,10 @@ pub fn load_multivec_backend(config: &Config) -> Result<Option<Arc<dyn MultiVect
             n_threads: config.embedding_gguf_threads,
             n_ctx: 0,
             max_tokens: config.embedding_gguf_max_tokens,
+            batch_tokens: config.embedding_gguf_batch_tokens,
+            batch_seqs: config.embedding_gguf_batch_seqs,
+            call_mode: config.embedding_gguf_call_mode.clone(),
+            encode_archs: config.embedding_gguf_encode_archs.clone(),
             n_gpu_layers: config.embedding_gpu_layers,
         };
         let backend = dayu_embedding::GgufMultiVectorBackend::new(cfg)
@@ -885,6 +893,8 @@ impl DayuCore {
             elapsed_ms = tracing::field::Empty,
             // 分段耗时：全部是 span 字段，不是独立日志行——
             // 记 7 个字段和记 1 个的日志量相同（span 关闭时才输出一次）。
+            // `starts_ms` 是 `flow_ms` 的子集：从哪开始 / 水怎么扩散。
+            starts_ms = tracing::field::Empty,
             flow_ms = tracing::field::Empty,
             subgraph_ms = tracing::field::Empty,
             hydrate_ms = tracing::field::Empty,
@@ -991,6 +1001,7 @@ impl DayuCore {
             // 分段耗时与流动形态：定位「慢在哪一步」「扩散了多深」。
             // 全部写进 span 字段——日常模式下这些字段随 span 一次性输出，
             // 不增加日志行数；诊断模式下它们就是排查的第一手数据。
+            recorder.record("starts_ms", outcome.starts_ms);
             recorder.record("flow_ms", flow_ms);
             recorder.record("subgraph_ms", subgraph_ms);
             recorder.record("hydrate_ms", hydrate_ms);

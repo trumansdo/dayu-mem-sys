@@ -64,17 +64,45 @@ fn is_allowed(b: u8) -> bool {
 /// 逐个改签名既啰嗦又容易漏。挂在整个 router 上，新增端点自动获得能力。
 pub async fn trace_middleware(mut req: Request, next: Next) -> Response {
     let id = TraceId::from_headers(req.headers());
+    let started = std::time::Instant::now();
+
+    // 请求体大小：反序列化的开销与它成正比，不带这个数就分不清
+    // 「网络慢」和「JSON 解析慢」。`content-length` 缺失（chunked）时记 0。
+    let req_bytes = req
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
 
     let span = tracing::info_span!(
         "http",
         trace_id = %id.0,
         method = %req.method(),
         path = %req.uri().path(),
+        req_bytes,
+        // 这三个字段在 span 关闭时输出，不产生额外日志行。
+        // `http_ms` 包住「反序列化 + 处理器 + 序列化」全部；
+        // 处理器自己的分段耗时之和小于它，差值就是框架开销。
+        // `embed_ms` 由 handler 用 `Span::current().record()` 回填。
+        http_ms = tracing::field::Empty,
+        embed_ms = tracing::field::Empty,
+        resp_bytes = tracing::field::Empty,
     );
     req.extensions_mut()
         .insert(id.clone());
 
-    let mut res = next.run(req).instrument(span).await;
+    let mut res = next.run(req).instrument(span.clone()).await;
+
+    let resp_bytes = res
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    span.record("http_ms", started.elapsed().as_millis() as u64);
+    span.record("resp_bytes", resp_bytes);
 
     // 回写：客户端没传时靠这个头拿到服务端生成的 id
     if let Ok(v) = HeaderValue::from_str(&id.0) {
