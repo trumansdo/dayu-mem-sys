@@ -57,40 +57,50 @@ function prune(text) {
 }
 
 /**
- * 把一个 turn 拆成待归档的条目。
+ * 把一个 turn 转成待归档的**一条**记录。
  *
- * 与插件 `collectTurnTurns` 的口径一致：记的是整轮，但按角色分开——
- * 用户说的、AI 答的、工具跑出来的，语义来源不同，不该混成一个球。
+ * 从「上一轮用户输入」到「这一轮用户输入」之间的一切——用户的话、AI 的回答、
+ * 工具跑出来的结果——是**同一段时间里发生的一件事**。拆成多条会让同一次交互
+ * 在库里变成 3–5 个独立记忆，语义链断掉：召回时只命中「工具输出」那一条，
+ * 看不到当时用户在问什么。
+ *
+ * 语义切分是 dayu 内部的事（`chunk_text_batch` 按句子边界与主题偏移切），
+ * 不需要在入口再拆一遍。这里只负责把一轮拼成一段带角色标记的文本。
  */
 function toTurns(turn, sessionId, idx) {
-  const out = [];
+  const parts = [];
+
   const user = (turn.user ?? '').trim();
-  if (user) {
-    out.push({ content: user, role: 'user' });
-  }
+  if (user) parts.push(`[user] ${user}`);
+
   const segs = Array.isArray(turn.assistant_text) ? turn.assistant_text : [];
   let answer = segs.filter((s) => typeof s === 'string' && s.trim()).join('\n');
   if (answer.length > MAX_ASSISTANT) {
     answer = answer.slice(0, MAX_ASSISTANT) + '\n[... 已截断 ...]';
   }
-  if (answer) {
-    out.push({ content: answer, role: 'assistant' });
-  }
+  if (answer) parts.push(`[assistant] ${answer}`);
+
   for (const call of turn.tool_calls ?? []) {
     const result = call?.result ?? '';
     if (typeof result !== 'string' || result.length < MIN_TOOL_RESULT) continue;
-    out.push({ content: `[${call?.name ?? 'tool'}] ${prune(result)}`, role: 'tool' });
+    parts.push(`[tool:${call?.name ?? 'tool'}] ${prune(result)}`);
   }
-  return out.map((t) => ({
-    ...t,
-    session_id: sessionId,
-    // 1-based：TriviumDB 把节点 ID 0 当作内部保留值，turn_idx=0 且
-    // session_idx=0 时归档会报「节点 ID 0 为内部保留值」。
-    // 报告里展示的仍是 0-based 的数组下标。
-    turn_idx: idx + 1,
-    session_idx: 0,
-    timestamp: turn.at_ms ? new Date(turn.at_ms).toISOString() : null,
-  }));
+
+  if (parts.length === 0) return [];
+
+  return [
+    {
+      content: parts.join('\n\n'),
+      role: 'turn',
+      session_id: sessionId,
+      // 1-based：TriviumDB 把节点 ID 0 当作内部保留值，turn_idx=0 且
+      // session_idx=0 时归档会报「节点 ID 0 为内部保留值」。
+      // 报告里展示的仍是 0-based 的数组下标。
+      turn_idx: idx + 1,
+      session_idx: 0,
+      timestamp: turn.at_ms ? new Date(turn.at_ms).toISOString() : null,
+    },
+  ];
 }
 
 function arg(name, fallback = null) {

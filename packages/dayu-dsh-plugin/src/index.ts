@@ -184,10 +184,34 @@ export function apply(ctx: ContextLike, config: Config): void {
   const recallCache = new Map<number, string>()
   /** 最近一次见到的会话 id（`tools/post-execute` 用它做归档归属） */
   let sessionId = 'unknown'
-  /** 工具调用的递增序号，做 `turn_idx`——工具结果拿不到 `session/event` 的 seq */
-  let toolCounter = 0
   /** 服务不可用时置 false，本会话不再尝试注入（归档仍然尝试） */
   let injectionEnabled = true
+
+  /**
+   * 当前轮累积的分段。
+   *
+   * 一轮 = 从这次用户输入到下次用户输入之间的全部内容：用户说的话、AI 的回答、
+   * 工具跑出来的结果。它们在时间上是连续的一件事，拆成多条归档会让同一次交互
+   * 在库里变成 3–5 个独立记忆，语义链断掉——召回时命中「工具输出」那一条，
+   * 却看不到当时用户在问什么。
+   *
+   * 语义切分是 dayu 内部的事（按句子边界与主题偏移切），入口不再拆。
+   */
+  let turnParts: string[] = []
+  let turnIndex = 0
+
+  /** 把累积的一轮整条入队，然后清空 */
+  const flushTurn = (): void => {
+    if (turnParts.length === 0) return
+    dbg(`  归档整轮 #${turnIndex}：${turnParts.length} 段`)
+    queue.push({
+      content: turnParts.join('\n\n'),
+      role: 'turn',
+      session_id: sessionId,
+      turn_idx: turnIndex,
+    })
+    turnParts = []
+  }
 
   ctx.on('agent/session-start', async () => {
     injectionEnabled = await client.health()
@@ -235,16 +259,15 @@ export function apply(ctx: ContextLike, config: Config): void {
       dbg(`  跳过：role=${event.type} 无文本或非真人输入`)
       return
     }
-    // 用户消息 = 新的一轮开始：清掉上一轮的链路 id，
-    // 让服务端为这轮重新生成一个（响应头回传后 `captureTrace` 记下）
-    if (payload.role === 'user') client.resetTrace()
-    dbg(`  归档：role=${payload.role} len=${payload.content.length}`)
-    queue.push({
-      content: payload.content,
-      role: payload.role,
-      session_id: payload.sessionId,
-      turn_idx: payload.turnIdx,
-    })
+    if (payload.role === 'user') {
+      // 新的一轮开始：上一轮先落盘，再开新轮。
+      // 同时清掉链路 id，让服务端为这轮重新生成一个
+      //（响应头回传后 `captureTrace` 记下）。
+      flushTurn()
+      turnIndex += 1
+      client.resetTrace()
+    }
+    turnParts.push(`[${payload.role}] ${payload.content}`)
   })
 
   /**
@@ -272,14 +295,8 @@ export function apply(ctx: ContextLike, config: Config): void {
       if (d !== undefined) {
         const text = renderDigest(d)
         dbg(`  工具提炼：${text}`)
-        const sid = exec.agent?.session?.id ?? sessionId
-        toolCounter += 1
-        queue.push({
-          content: text,
-          role: 'tool',
-          session_id: sid,
-          turn_idx: toolCounter,
-        })
+        // 追加到当前轮，不单独入队——它属于这一轮发生的事
+        turnParts.push(`[tool:${exec.name}] ${text}`)
       }
     } catch (e) {
       // 提炼失败不影响工具结果——记一笔就走
@@ -289,8 +306,10 @@ export function apply(ctx: ContextLike, config: Config): void {
   })
 
   ctx.on('agent/turn-stopping', async () => {
-    dbg(`turn-stopping: 队列剩余 ${queue.size}`)
+    dbg(`turn-stopping: 本轮 ${turnParts.length} 段，队列 ${queue.size}`)
     recallCache.clear()
+    // 一轮结束才落盘：这是「整轮一条」的收口点
+    flushTurn()
     await queue.flush(flushMs)
     dbg(`turn-stopping: 冲刷完成，剩余 ${queue.size}`)
   })

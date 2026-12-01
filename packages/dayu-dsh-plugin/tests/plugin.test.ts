@@ -164,7 +164,7 @@ describe('apply 的运行时行为', () => {
     assert.equal(decision.messages.length, 0)
   })
 
-  it('user/assistant 事件归档，tool/result 不归档', async () => {
+  it('一轮归档为一条：user 与 assistant 合在同一条里', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
     await ctx.emit('agent/session-start')
@@ -175,10 +175,15 @@ describe('apply 的运行时行为', () => {
     await ctx.emit('session/event', fakeSession(), surfaceEvent('tool/result', '工具结果', 3))
     await ctx.emit('agent/turn-stopping')
 
+    // 一轮 = 从这次用户输入到下次用户输入之间的全部内容。拆成多条会让同一次
+    // 交互在库里变成几个独立记忆，召回时只命中「工具输出」却看不到用户在问什么。
     const archived = server.calls.filter(c => c.path === '/mem/archive').slice(before)
-    assert.equal(archived.length, 2, 'tool/result 不该在这里归档')
-    const roles = archived.map(c => (c.body as { turn: { role: string } }).turn.role)
-    assert.deepEqual(roles, ['user', 'assistant'])
+    assert.equal(archived.length, 1, '一轮只应归档一条')
+    const turn = (archived[0].body as { turn: { role: string; content: string } }).turn
+    assert.equal(turn.role, 'turn')
+    assert.match(turn.content, /\[user\] 用户说的/, '用户原话要在里面')
+    assert.match(turn.content, /\[assistant\] 模型答的/, '模型回答要在里面')
+    assert.ok(!turn.content.includes('工具结果'), 'tool/result 走 digest，不走这里')
   })
 
   it('工具结果经 tools/post-execute 提炼后归档，且不改模型看到的内容', async () => {
@@ -206,15 +211,15 @@ describe('apply 的运行时行为', () => {
       '必须透传 next() 的原值，不能替换 content',
     )
 
-    // 2) 归档的是提炼版，不是原文
+    // 2) 归档的是提炼版，不是原文，且归在当前轮这条里
     const archived = server.calls.filter(c => c.path === '/mem/archive').slice(before)
     assert.equal(archived.length, 1)
     const turn = (archived[0].body as { turn: { role: string; content: string } }).turn
-    assert.equal(turn.role, 'tool')
-    assert.match(turn.content, /bash：tail -3 app\.log/, '动作要含工具名与关键参数')
+    assert.equal(turn.role, 'turn')
+    assert.match(turn.content, /\[tool:bash\] bash：tail -3 app\.log/, '动作要含工具名与关键参数')
     assert.match(turn.content, /3 行/, '结果要含行数特征')
     assert.ok(
-      turn.content.length < 200,
+      turn.content.length < 250,
       `提炼后必须远短于原文，实际 ${turn.content.length} 字符`,
     )
   })
