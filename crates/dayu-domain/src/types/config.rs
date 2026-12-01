@@ -245,6 +245,44 @@ pub struct Config {
     /// 32 是存储与召回质量的折中（`docs/35` §5.1）：
     /// 1024 维 × 32 token × 4 字节 = 128 KB/球。
     pub embedding_gguf_max_tokens: usize,
+    /// 单批 token 总预算（GGUF 批量编码的切分上限）
+    ///
+    /// `chunk_indices` 按「token 总数 ≤ 本值 且 序列数 ≤ batch_seqs」切块。
+    /// 默认 512 与 `MAX_BATCH_SEQS = 16`、`max_tokens = 32` 刚好互洽
+    /// （512 / 32 = 16），两条上限同时生效。
+    ///
+    /// 调大的唯一代价是显存：ggml 计算缓冲按 `n_ubatch × n_embd × n_layer`
+    /// 分配，8 GB 卡上 1024 已接近上限。调大前先确认 `llama_encode`
+    /// 不返回 -2（`GGML_STATUS_ALLOC_FAILED`）。
+    ///
+    /// 硬上限是 `gguf.rs` 的 `MAX_UBATCH`（1024）——`n_ubatch` 超过它
+    /// 会让 llama.cpp 在 `GGML_ASSERT(cparams.n_ubatch >= n_tokens)` 处 abort。
+    pub embedding_gguf_batch_tokens: usize,
+    /// 单批最多的序列数（GGUF 批量编码的切分上限）
+    ///
+    /// 默认 16。源码实测：64 条同批在 8 GB 卡上会 `llama_encode` 返回 -2；
+    /// 16 条时单批 token 上限不变，只是切得更细，CPU/GPU 吞吐差异 <5%。
+    pub embedding_gguf_batch_seqs: usize,
+    /// GGUF 模型的调用方式：`auto` / `encode` / `decode`
+    ///
+    /// 这不是「偏好」，而是**模型图只有一张**：
+    /// - BERT 系（bge-m3 / jina / nomic）只有 encoder 图，`decode` 会打印
+    ///   `cannot decode batches with this context` 并返回垃圾向量
+    /// - Qwen3 / Llama / GPT 系只有 decoder 图，`encode` 会构建不存在的
+    ///   `LLM_GRAPH_TYPE_ENCODER` 图，`process_ubatch` 拿到空图后解引用
+    ///   空指针——**无任何日志的段错误**
+    ///
+    /// `auto`（默认）按 `embedding_gguf_encode_archs` 查表；
+    /// `encode` / `decode` 强制指定，用于排查新架构。
+    pub embedding_gguf_call_mode: String,
+    /// `auto` 模式下走 `encode` 的架构白名单（其余一律 `decode`）
+    ///
+    /// 为什么是白名单：encoder-only 是少数（BERT 家族），decoder-only 是
+    /// 绝大多数。新模型默认走 `decode` 更安全——错走 `decode` 只会得到
+    /// 一条明确报错，错走 `encode` 会直接段错误。
+    ///
+    /// 取自 `general.architecture` 元数据，不是模型名。
+    pub embedding_gguf_encode_archs: Vec<String>,
     /// 期望的嵌入向量维度
     ///
     /// - `None`（默认）：以模型实际输出维度为准，不校验（推荐）
@@ -1094,6 +1132,23 @@ impl Default for Config {
             embedding_gpu_layers: GpuLayers::Auto,
             rerank_gpu_layers: GpuLayers::Auto,
             embedding_gguf_max_tokens: 32,
+            embedding_gguf_batch_tokens: 512,
+            embedding_gguf_batch_seqs: 16,
+            embedding_gguf_call_mode: "auto".into(),
+            embedding_gguf_encode_archs: [
+                "bert",
+                "nomic-bert",
+                "nomic-bert-moe",
+                "jina-bert-v2",
+                "xlm-roberta",
+                "distilbert",
+                "eurobert",
+                "eurobert2",
+                "t5encoder",
+            ]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
             embedding_dim: None,
             embedding_model_id: String::new(),
             embedding_normalized: true,

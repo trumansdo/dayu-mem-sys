@@ -4,10 +4,16 @@
 //! 不要求实时，可 CLI 化隔离复杂度。
 //!
 //! 所有子命令都需要嵌入后端（归档扫描要算 `size_effective`，诊断要算相似度），
-//! 而系统已无 mock 回退，因此 `onnx` 是默认 feature。
+//! 而系统已无 mock 回退，因此 `gguf-cuda` 是默认 feature。
 
-#[cfg(not(any(feature = "onnx", feature = "http", feature = "test-support")))]
-compile_error!("dayu-cli 至少需要一个嵌入后端 feature：onnx / http / test-support");
+#[cfg(not(any(
+    feature = "onnx",
+    feature = "http",
+    feature = "gguf",
+    feature = "gguf-cuda",
+    feature = "test-support"
+)))]
+compile_error!("dayu-cli 至少需要一个嵌入后端 feature：gguf / gguf-cuda / onnx / http / test-support");
 
 mod diagnose;
 mod scenario;

@@ -314,6 +314,45 @@ embedding_gguf_colbert_dir = ""
 embedding_gguf_threads = 0
 # 单次嵌入的最大 token 数（超出截断）
 embedding_gguf_max_tokens = 32
+# 单批 token 总预算。切块规则：token 总数 ≤ 本值 且 序列数 ≤ batch_seqs。
+# 512 与 batch_seqs=16、max_tokens=32 刚好互洽（512/32=16），两条上限同时生效。
+# 调大只省时间，代价是显存：ggml 计算缓冲按 n_ubatch × n_embd × n_layer 分配，
+# 8 GB 卡上 1024 已接近上限。硬上限是代码里的 MAX_UBATCH=1024。
+embedding_gguf_batch_tokens = 512
+# 单批最多的序列数。
+# 实测 64 条同批在 8 GB 卡上 llama_encode 返回 -2（显存不够）；
+# 16 条时单批 token 上限不变，只是切得更细，CPU/GPU 吞吐差异 <5%。
+embedding_gguf_batch_seqs = 16
+# GGUF 模型的调用方式：auto / encode / decode
+#
+# 这不是「偏好」，是**模型图只有一张**：
+# - BERT 系（bge-m3 / jina / nomic）只有 encoder 图，走 decode 会打印
+#   "cannot decode batches with this context" 并返回垃圾向量
+# - Qwen3 / Llama / GPT 系只有 decoder 图，走 encode 会构建不存在的
+#   LLM_GRAPH_TYPE_ENCODER 图，随后解引用空指针——**无任何日志的段错误**
+#
+# auto（默认）按 embedding_gguf_encode_archs 查表；
+# encode / decode 强制指定，仅用于排查新架构。
+embedding_gguf_call_mode = "auto"
+# auto 模式下走 encode 的架构白名单（其余一律 decode）
+#
+# 为什么是白名单而不是黑名单：encoder-only 是少数（BERT 家族），
+# decoder-only 是绝大多数。新模型默认走 decode 更安全——
+# 错走 decode 只会得到一条明确报错，错走 encode 会直接段错误。
+#
+# 取值来自 GGUF 的 general.architecture 元数据，不是模型名。
+# 名单来源：llama.cpp 的 llm_build_* 实现——这些架构只有 encoder 图。
+embedding_gguf_encode_archs = [
+    "bert",
+    "nomic-bert",
+    "nomic-bert-moe",
+    "jina-bert-v2",
+    "xlm-roberta",
+    "distilbert",
+    "eurobert",
+    "eurobert2",
+    "t5encoder",
+]
 # 卸载到 GPU 的层数。
 # 不写 = 按编译特性自动：gguf-cuda 全部卸载，gguf 纯 CPU。
 # 实测 bge-m3（24 层 / 1.1 GB）在 8 GB 显存上：0 层 8.39 s、8 层 6.94 s、

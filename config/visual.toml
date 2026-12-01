@@ -14,7 +14,13 @@
 # 合并语义：递归覆盖。这里没写的字段全部来自 default.toml。
 _base = "default.toml"
 
-embedding_backend = "http"
-embedding_api_base = "http://127.0.0.1:1234/v1"
-embedding_api_key = "lm-studio"
-embedding_api_model = "text-embedding-qwen3-embedding-0.6b"
+# 嵌入后端：进程内 GGUF + CUDA（`default` feature 已是 `gguf-cuda`）。
+# 走 LM Studio 的 HTTP 服务实测 86 ms/句（它没开 GPU offload），
+# 进程内 CUDA 是 9.6 ms/句，差 9 倍。
+embedding_backend = "gguf"
+embedding_gguf_path = "E:/data/.lmstudio/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf"
+# 省略 = GpuLayers::Auto = 按编译特性全卸载（gguf-cuda 下即 999 层）
+# embedding_gpu_layers = 24
+embedding_gguf_max_tokens = 32
+embedding_model_id = "Qwen/Qwen3-Embedding-0.6B-Q8_0"
+embedding_dim = 1024

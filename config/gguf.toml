@@ -1,0 +1,18 @@
+# GGUF 本地嵌入：与 visual.toml 唯一的差别是嵌入后端
+#
+# 用途：验证「LM Studio 的 86ms/次 是模型慢还是服务层慢」。
+# 同一个 Qwen3-Embedding-0.6B，同样 Q8_0 量化，直接跑 llama.cpp。
+#
+# 跑法：
+#   ./build.sh cargo run --release --features gguf -p dayu-cli -- --config config/gguf.toml ...
+#
+# 注意 `embedding_gguf_max_tokens`：default.toml 里是 32（为短句设计），
+# 但这里的输入是整轮对话切出的段落，动辄数百 token，必须调大。
+# 512 是 Qwen3-Embedding 的训练窗口（32768）内一个保守值——
+# 太大会让单次嵌入变慢，太小会静默截断掉句子后半段。
+_base = "visual.toml"
+
+embedding_backend = "gguf"
+embedding_gguf_path = "E:/data/.lmstudio/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf"
+embedding_gguf_threads = 0
+embedding_gguf_max_tokens = 512

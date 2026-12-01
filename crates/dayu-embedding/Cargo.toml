@@ -20,7 +20,11 @@ llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, 
 half = { version = "2", optional = true }
 
 [features]
-default = []
+# 默认 CUDA：纯 CPU 上 qwen3-embedding-0.6b 只有 86 ms/句，
+# 一场 1011 轮的回放归档要 25 分钟以上；3070 上实测 9.6 ms/句（9 倍）。
+# 需要 CUDA Toolkit（nvcc）。没有显卡的机器请用
+# `--no-default-features --features gguf`（CPU）或 `http`（外部服务）。
+default = ["gguf-cuda"]
 onnx = ["ort", "tokenizers", "ndarray"]
 http = ["dep:reqwest", "dep:serde", "dep:tokio"]
 gguf = ["dep:llama-cpp-2", "dep:half", "dep:tokio"]

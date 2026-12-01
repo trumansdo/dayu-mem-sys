@@ -95,7 +95,7 @@ const SPECIAL_TOKEN_MAX_ID: i32 = 3;
 ///
 /// 为什么需要分块：`archive_batch` 一次灌 500 轮，句子总数可达
 /// 2500 条。不分块的话 `n_ctx` 要开到 50000+，直接爆。
-/// 单次 `encode` 的 token 上限
+/// 单次 `encode` 的 token 上限（默认值）
 ///
 /// 4096 会触发 `llama_encode` 返回 -2：`n_ubatch` 抬到 4096 后
 /// ggml 的内部缓冲按 `n_ubatch × n_embd` 分配，4096×1024×4B = 16 MB，
@@ -104,7 +104,9 @@ const SPECIAL_TOKEN_MAX_ID: i32 = 3;
 /// 1024 是 CPU 实测稳定值：单条 516 token 的文本仍在同一块内。
 /// CUDA 下计算缓冲按 `n_ubatch × n_embd × n_layer` 走显存，降到 512
 /// 才能和 16 条序列一起塞进 8 GB。
-const MAX_BATCH_TOKENS: usize = 512;
+///
+/// 这是 `GgufConfig::batch_tokens` 的默认值，运行时可覆盖。
+const DEFAULT_BATCH_TOKENS: usize = 512;
 
 /// `n_ubatch` 上限
 ///
@@ -112,6 +114,22 @@ const MAX_BATCH_TOKENS: usize = 512;
 /// llama.cpp 对 `n_ubatch × n_seq_max` 的总量有内部约束，
 /// 而 `n_seq_max` 随批次大小变化，所以 1024 是安全上界。
 const MAX_UBATCH: usize = 1024;
+
+/// 根据配置判定某个架构该走 `encode` 还是 `decode`
+///
+/// 抽成纯函数是为了可测：这段逻辑错一次就是无日志段错误。
+///
+/// - `mode = "encode"` → 无条件 true
+/// - `mode = "decode"` → 无条件 false
+/// - `mode = "auto"` 或空 → 查 `whitelist`
+/// - 其他值 → 按 `auto` 处理（调用方负责告警）
+pub fn should_encode(mode: &str, arch: &str, whitelist: &[String]) -> bool {
+    match mode {
+        "encode" => true,
+        "decode" => false,
+        _ => whitelist.iter().any(|a| a == arch),
+    }
+}
 
 /// 单批最多的序列数
 ///
@@ -124,7 +142,23 @@ const MAX_UBATCH: usize = 1024;
 /// CUDA 后端下 64 条同批会让计算缓冲超出 8 GB 显卡（`llama_encode` 返回
 /// -2 = `GGML_STATUS_ALLOC_FAILED`）。改用 16 条：单批 token 上限不变，
 /// 只是切得更细，CPU/GPU 的吞吐差异在 5% 以内（`gguf_short_bench` 实测）。
-const MAX_BATCH_SEQS: usize = 16;
+const DEFAULT_BATCH_SEQS: usize = 16;
+
+/// `auto` 模式下走 `encode` 的默认架构白名单
+///
+/// 与 `Config::default()` 里的一致；`dayu-core` 会把配置值覆盖进来，
+/// 这里保证单独使用 `GgufConfig::default()` 时行为也正确。
+pub const DEFAULT_ENCODE_ARCHS: &[&str] = &[
+    "bert",
+    "nomic-bert",
+    "nomic-bert-moe",
+    "jina-bert-v2",
+    "xlm-roberta",
+    "distilbert",
+    "eurobert",
+    "eurobert2",
+    "t5encoder",
+];
 
 /// GGUF 后端配置
 #[derive(Debug, Clone)]
@@ -145,6 +179,17 @@ pub struct GgufConfig {
     /// 截断取**前 N 个**（不是随机采样）——前 N 个包含标题、首句、
     /// 主谓宾，是信息密度最高的部分。
     pub max_tokens: usize,
+    /// 单批 token 总预算
+    ///
+    /// `chunk_indices` 按「token 总数 ≤ 本值 且 序列数 ≤ batch_seqs」切块。
+    /// 默认 512 与 `batch_seqs=16`、`max_tokens=32` 互洽（512/32=16）。
+    pub batch_tokens: usize,
+    /// 单批最多的序列数
+    pub batch_seqs: usize,
+    /// 调用方式：`auto` / `encode` / `decode`（见 `Config::embedding_gguf_call_mode`）
+    pub call_mode: String,
+    /// `auto` 模式下走 `encode` 的架构白名单
+    pub encode_archs: Vec<String>,
     /// 卸载到 GPU 的层数
     ///
     /// `None` → 按编译特性自动：`gguf-cuda` 全部卸载（999），否则 0（纯 CPU）。
@@ -165,6 +210,10 @@ impl Default for GgufConfig {
             n_threads: 0,
             n_ctx: 0,
             max_tokens: 32,
+            batch_tokens: DEFAULT_BATCH_TOKENS,
+            batch_seqs: DEFAULT_BATCH_SEQS,
+            call_mode: "auto".into(),
+            encode_archs: DEFAULT_ENCODE_ARCHS.iter().map(|s| (*s).to_string()).collect(),
             n_gpu_layers: GpuLayers::Auto,
         }
     }
@@ -179,6 +228,22 @@ struct GgufInner {
     model: LlamaModel,
     colbert: Option<ColbertLinear>,
     config: GgufConfig,
+    /// 走 `llama_encode` 还是 `llama_decode`
+    ///
+    /// # 为什么必须区分
+    ///
+    /// 两条路径在 llama.cpp 里构建的是不同的图：
+    /// - `encode` 传 `LLM_GRAPH_TYPE_ENCODER` 并强制 `causal_attn = false`，
+    ///   只有 BERT/T5 系模型实现了这张图；
+    /// - `decode` 走自回归解码图，Qwen3/Llama/Gemma 这些 decoder-only 模型只能走它。
+    ///
+    /// 用错会段错误，不是返回错误码：Qwen3 走 `encode` 时
+    /// `process_ubatch` 拿不到合法图，随后在 `sched_reserve` 里解引用空指针。
+    ///
+    /// 判据不能用 `llama_model_has_encoder()`——它只认 T5/T5ENCODER/EAGLE3/DFLASH，
+    /// 连 BERT 都不在内（而 BERT 恰恰是必须走 encode 的）。这里按
+    /// `general.architecture` 字符串做白名单。
+    use_encode: bool,
     /// 编码串行锁
     ///
     /// # 为什么必须串行
@@ -263,11 +328,28 @@ impl GgufInner {
             None => None,
         };
 
+        // 调用方式：`auto` 查白名单，`encode` / `decode` 强制。
+        //
+        // 名单来自 llama.cpp 的 `llm_build_*` 实现——这些架构的图
+        // 只有 encoder 形态，没有自回归解码分支。Qwen3 等 decoder-only
+        // 模型不在内，走 `decode`。
+        let arch = model
+            .meta_val_str("general.architecture")
+            .unwrap_or_default();
+        let use_encode = should_encode(&config.call_mode, &arch, &config.encode_archs);
+        tracing::debug!(
+            arch = %arch,
+            mode = %config.call_mode,
+            use_encode,
+            "gguf 模型加载完成"
+        );
+
         Ok(Self {
             backend,
             model,
             colbert,
             config,
+            use_encode,
             encode_lock: std::sync::Mutex::new(()),
         })
     }
@@ -321,22 +403,48 @@ impl GgufInner {
     ///
     /// 改成 `batch_tokens + n_seq × 8`：每条序列留 8 token 余量
     /// （BOS + 分词边界误差），仍远小于总预算。
-    fn ctx_params(&self, total_tokens: usize, n_seq: usize, pooling: LlamaPoolingType) -> LlamaContextParams {
-        let n_ctx = if self.config.n_ctx > 0 {
-            self.config.n_ctx
+    /// # `n_ctx` 必须大于 `n_batch`
+    ///
+    /// llama.cpp 在 `n_batch > n_ctx` 时**不报错**：它把 KV cache 压到内部
+    /// 最小值（实测 256），随后 `llama_encode` 写入 704 个 token 就越界，
+    /// 表现为无任何日志的 `STATUS_ACCESS_VIOLATION`（0xC0000005）。
+    /// 所以这里必须给一个 ≥ `n_batch` 的下限。
+    fn ctx_params(
+        &self,
+        total_tokens: usize,
+        n_seq: usize,
+        max_seq_len: usize,
+        pooling: LlamaPoolingType,
+    ) -> LlamaContextParams {
+        // `n_ctx` 要同时满足两件事：
+        //  1. 容得下整批 token（`total_tokens` 加每序列的 8 token 余量）
+        //  2. 容得下「最长单序列 × 序列数」——`chunk_indices` 允许超限单条
+        //     独占一块，此时若只按 `total_tokens` 算，每序列槽位会小于
+        //     该条长度，`decode` 返回 `NoKvCacheSlot`。
+        let by_batch = total_tokens + n_seq * 8 + 64;
+        let by_longest = max_seq_len * n_seq + 64;
+        let computed = if self.config.n_ctx > 0 {
+            self.config.n_ctx as usize
         } else {
-            (total_tokens + n_seq * 8 + 64) as u32
+            by_batch.max(by_longest)
         };
+        // 再兜一个 `MAX_UBATCH` 下限：`n_ctx < n_batch` 时 llama.cpp 不报错，
+        // 而是把 KV cache 压到内部最小值（实测 256），随后写入越界——
+        // 表现为无任何日志的 `STATUS_ACCESS_VIOLATION`。
+        let n_ctx = computed.max(MAX_UBATCH) as u32;
+        if std::env::var("DAYU_GGUF_DEBUG").is_ok() {
+            eprintln!(
+                "[ctx] total_tokens={total_tokens} n_seq={n_seq} max_seq_len={max_seq_len} \
+                 by_batch={by_batch} by_longest={by_longest} n_ctx={n_ctx}"
+            );
+        }
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(n_ctx))
             .with_n_seq_max(n_seq as u32)
             // `n_batch`/`n_ubatch` 必须容得下「最长的单块」：`chunk_indices`
             // 会把超限的单条独占成一块，所以按 `MAX_UBATCH` 给足，
-            // 否则撞 `GGML_ASSERT(cparams.n_ubatch >= n_tokens)`。
+            // 否则撞 `GGML_ASSERT(n_tokens_all <= cparams.n_batch)`。
             .with_n_batch(MAX_UBATCH as u32)
-            // `n_ubatch` 默认 512，超过这个长度的输入会让 llama.cpp 在
-            // `GGML_ASSERT(cparams.n_ubatch >= n_tokens)` 处直接 abort。
-            // 必须显式抬到输入长度，但也不能超过 llama.cpp 的默认上限。
             .with_n_ubatch(MAX_UBATCH as u32)
             .with_embeddings(true)
             .with_pooling_type(pooling);
@@ -399,15 +507,15 @@ impl EmbeddingBackend for GgufEmbeddingBackend {
     }
 }
 
-/// 按 `MAX_BATCH_TOKENS` 与 `MAX_BATCH_SEQS` 把索引切成若干块，保持原顺序
+/// 按 token 预算与序列数上限把索引切成若干块，保持原顺序
 ///
 /// 返回每组的下标。单条就超限的独占一块，让它自己报错。
-fn chunk_indices(tokenized: &[Vec<i32>], limit: usize) -> Vec<Vec<usize>> {
+fn chunk_indices(tokenized: &[Vec<i32>], limit: usize, max_seqs: usize) -> Vec<Vec<usize>> {
     let mut chunks: Vec<Vec<usize>> = Vec::new();
     let mut cur: Vec<usize> = Vec::new();
     let mut cur_tokens = 0usize;
     for (i, ids) in tokenized.iter().enumerate() {
-        let full = cur_tokens + ids.len() > limit || cur.len() >= MAX_BATCH_SEQS;
+        let full = cur_tokens + ids.len() > limit || cur.len() >= max_seqs;
         if !cur.is_empty() && full {
             chunks.push(std::mem::take(&mut cur));
             cur_tokens = 0;
@@ -445,13 +553,25 @@ fn encode_single(inner: &GgufInner, texts: &[String]) -> Result<Vec<Vec<f32>>, E
         .collect();
     let mut out: Vec<Vec<f32>> = vec![Vec::new(); texts.len()];
 
-    let params = inner.ctx_params(MAX_BATCH_TOKENS, MAX_BATCH_SEQS, LlamaPoolingType::Cls);
+    let max_seq_len = tokenized.iter().map(|t| t.len()).max().unwrap_or(0);
+    let params = inner.ctx_params(
+        inner.config.batch_tokens.min(MAX_UBATCH),
+        inner.config.batch_seqs,
+        max_seq_len,
+        // Qwen3-Embedding 只有 last-token 输出，没有 `cls` tensor；
+        // bge-m3 两者都有。用 `Cls` 去读不存在的 tensor 会直接段错误。
+        // 统一走 `Last`：bge-m3 的 last-token 语义也正确（句子末位
+        // 通常汇聚了全句信息），而 Qwen3 只能这么用。
+        LlamaPoolingType::Last,
+    );
     let mut ctx = inner
         .model
         .new_context(inner.backend, params)
         .map_err(|e| EmbeddingError::InferenceFailed(format!("new_context：{e}")))?;
 
-    for chunk in chunk_indices(&tokenized, MAX_BATCH_TOKENS) {
+    let bt = inner.config.batch_tokens.min(MAX_UBATCH);
+    let chunks = chunk_indices(&tokenized, bt, inner.config.batch_seqs);
+    for chunk in chunks {
         let batch_tokens: usize = chunk.iter().map(|&i| tokenized[i].len()).sum();
         if batch_tokens == 0 {
             continue;
@@ -459,20 +579,31 @@ fn encode_single(inner: &GgufInner, texts: &[String]) -> Result<Vec<Vec<f32>>, E
         ctx.clear_kv_cache();
 
         let mut batch = LlamaBatch::new(batch_tokens, chunk.len() as i32);
-        let mut pos = 0i32;
         for (seq, &i) in chunk.iter().enumerate() {
+            // `LlamaBatch::add` 的 position 是**该 token 在所属序列里的位置**，
+            // 不是批内绝对下标。早先把 `pos` 提到循环外跨序列累加，
+            // 16 条 32-token 的句子最后一条落在 pos=480..512，而
+            // `n_ctx / n_seq_max` 只有 128，写 KV cache 直接越界——
+            // STATUS_ACCESS_VIOLATION，无任何日志。
+            let mut pos = 0i32;
             for &id in &tokenized[i] {
                 batch
-                    .add(LlamaToken(id), pos, &[seq as i32], true)
+                    .add(LlamaToken(id), pos, &[seq as i32], false)
                     .map_err(|e| EmbeddingError::InferenceFailed(format!("batch.add：{e}")))?;
                 pos += 1;
             }
         }
-        // embedding-only 模式必须用 encode()：decode() 会静默降级
-        // （llama.cpp 打印 "cannot decode batches with this context"）
-        // 并返回错误的向量
-        ctx.encode(&mut batch)
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+        // encoder-only 模型（BERT/T5 系）必须走 `encode`：`decode` 会静默降级
+        // （llama.cpp 打印 "cannot decode batches with this context"）并返回错误向量。
+        // decoder-only 模型（Qwen3/Llama 等）必须走 `decode`：`encode` 的
+        // `LLM_GRAPH_TYPE_ENCODER` 图它们根本没实现，直接段错误。
+        if inner.use_encode {
+            ctx.encode(&mut batch)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+        } else {
+            ctx.decode(&mut batch)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("decode：{e}")))?;
+        }
 
         for (seq, &i) in chunk.iter().enumerate() {
             let v = ctx
@@ -564,13 +695,20 @@ fn encode_multi(inner: &GgufInner, texts: &[String]) -> Result<Vec<MultiVector>,
         texts.len()
     ];
 
-    let params = inner.ctx_params(MAX_BATCH_TOKENS, MAX_BATCH_SEQS, LlamaPoolingType::None);
+    let max_seq_len = tokenized.iter().map(|t| t.len()).max().unwrap_or(0);
+    let params = inner.ctx_params(
+        inner.config.batch_tokens.min(MAX_UBATCH),
+        inner.config.batch_seqs,
+        max_seq_len,
+        LlamaPoolingType::None,
+    );
     let mut ctx = inner
         .model
         .new_context(inner.backend, params)
         .map_err(|e| EmbeddingError::InferenceFailed(format!("new_context：{e}")))?;
 
-    for chunk in chunk_indices(&tokenized, MAX_BATCH_TOKENS) {
+    let bt = inner.config.batch_tokens.min(MAX_UBATCH);
+    for chunk in chunk_indices(&tokenized, bt, inner.config.batch_seqs) {
         let batch_tokens: usize = chunk.iter().map(|&i| tokenized[i].len()).sum();
         if batch_tokens == 0 {
             continue;
@@ -578,8 +716,10 @@ fn encode_multi(inner: &GgufInner, texts: &[String]) -> Result<Vec<MultiVector>,
         ctx.clear_kv_cache();
 
         let mut batch = LlamaBatch::new(batch_tokens, chunk.len() as i32);
-        let mut pos = 0i32;
         for (seq, &i) in chunk.iter().enumerate() {
+            // 同 `encode_single`：position 是序列内位置，不是批内绝对下标。
+            // 绝对下标由下面 `starts` 单独算，两者不能共用一个变量。
+            let mut pos = 0i32;
             for &id in &tokenized[i] {
                 batch
                     .add(LlamaToken(id), pos, &[seq as i32], true)
@@ -587,9 +727,14 @@ fn encode_multi(inner: &GgufInner, texts: &[String]) -> Result<Vec<MultiVector>,
                 pos += 1;
             }
         }
-        // embedding-only 模式必须用 encode()：decode() 会静默降级
-        ctx.encode(&mut batch)
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+        // encoder-only 走 `encode`，decoder-only 走 `decode`（见 `GgufInner::use_encode`）。
+        if inner.use_encode {
+            ctx.encode(&mut batch)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("encode：{e}")))?;
+        } else {
+            ctx.decode(&mut batch)
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("decode：{e}")))?;
+        }
 
         // 每个 seq 的 token 在 batch 里的绝对位置
         let mut starts = Vec::with_capacity(chunk.len());
@@ -906,6 +1051,39 @@ mod tests {
         assert_eq!(c.max_tokens, 32);
         assert_eq!(c.n_threads, 0);
         assert!(c.colbert_dir.is_none());
+        assert_eq!(c.call_mode, "auto");
+        assert!(c.encode_archs.iter().any(|a| a == "bert"));
+    }
+
+    /// 白名单必须覆盖所有 encoder-only 架构，否则 bge-m3 类模型会走 decode
+    /// 拿到垃圾向量（不报错，更难发现）。
+    #[test]
+    fn auto_mode_picks_encode_for_bert_family() {
+        let wl: Vec<String> = DEFAULT_ENCODE_ARCHS.iter().map(|s| (*s).to_string()).collect();
+        for arch in DEFAULT_ENCODE_ARCHS {
+            assert!(should_encode("auto", arch, &wl), "{arch} 应该走 encode");
+        }
+        for arch in ["qwen3", "llama", "gemma3", "mistral"] {
+            assert!(!should_encode("auto", arch, &wl), "{arch} 应该走 decode");
+        }
+    }
+
+    /// 强制模式必须压过白名单：这是排查新架构的唯一手段。
+    #[test]
+    fn explicit_mode_overrides_whitelist() {
+        let wl: Vec<String> = DEFAULT_ENCODE_ARCHS.iter().map(|s| (*s).to_string()).collect();
+        assert!(should_encode("encode", "qwen3", &wl));
+        assert!(!should_encode("decode", "bert", &wl));
+    }
+
+    /// 拼错模式名时按 auto 处理，而不是当成 decode——
+    /// 默认走白名单至少能让 BERT 系模型正常工作。
+    #[test]
+    fn unknown_mode_falls_back_to_auto() {
+        let wl: Vec<String> = DEFAULT_ENCODE_ARCHS.iter().map(|s| (*s).to_string()).collect();
+        assert!(should_encode("encdoe", "bert", &wl));
+        assert!(!should_encode("encdoe", "qwen3", &wl));
+        assert!(should_encode("", "bert", &wl));
     }
 
     #[test]

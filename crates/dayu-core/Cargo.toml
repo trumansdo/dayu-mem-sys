@@ -21,7 +21,9 @@ thiserror.workspace = true
 async-trait.workspace = true
 
 [features]
-default = []
+# 默认 CUDA 版进程内 GGUF（见 `dayu-embedding` 的说明）。
+# 无显卡：`--no-default-features --features gguf`（CPU）或 `http`（外部服务）。
+default = ["gguf-cuda"]
 onnx = ["dayu-embedding/onnx"]
 http = ["dayu-embedding/http"]
 # 进程内 GGUF 后端（llama-cpp-2）。首次编译需 10–20 分钟。

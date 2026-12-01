@@ -16,13 +16,23 @@
 #   pwsh -NoProfile -File build.ps1 build       # cargo build -p dayu-embedding --features gguf
 #   pwsh -NoProfile -File build.ps1 example     # run the gguf_demo example
 
+# 注意：这里**不能**用 [Parameter(...)] / [ValidateSet(...)]。
+#
+# 一旦脚本带上这些属性，PowerShell 就把它当成 advanced script，开始
+# 解析 `--xxx` 形式的参数——`cargo xt tools scenario-gen --out foo` 里的
+# `--out` 会被当成 PowerShell 自己的 `-OutVariable` 而报错：
+#
+#   Parameter cannot be processed because the parameter name 'out' is
+#   ambiguous. Possible matches include: -OutVariable -OutBuffer.
+#
+# 去掉属性后，`$Rest` 就是原样的字符串数组，`--out` 能完整传给子命令。
 param(
-    [Parameter(Position = 0)]
-    [ValidateSet('check', 'check-ws', 'check-judge', 'test', 'test-ws', 'test-judge', 'test-rust', 'test-run', 'cargo', 'probe', 'compare', 'corpus-eval', 'clippy', 'build', 'example', 'eval', 'locomo-starts', 'diag', 'serve', 'serve-gguf')]
-    [string]$Task = '',
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$Rest
+    [string]$Task = ''
 )
+
+# `$Rest` 从 `$args` 取：param 里不能声明 `[Parameter(ValueFromRemainingArguments)]`
+# （见上方注释），所以剩下的位置参数只能走内置的 `$args`。
+$Rest = $args
 
 $ErrorActionPreference = 'Stop'
 
@@ -38,6 +48,10 @@ $env:PATH = @(
     'D:\dev_program\rust\.cargo\bin'
     'D:\dev_program\cmake-3.27.7-windows-x86_64\bin'
     'D:\Program Files\LLVM\bin'
+    # CUDA 运行时 DLL（cudart64_12.dll / ggml-cuda.dll 依赖）。
+    # 默认 feature 是 gguf-cuda，构建产物和测试可执行文件都动态依赖它；
+    # 不在这里加，测试会以 0xc0000135 STATUS_DLL_NOT_FOUND 直接退出。
+    'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin'
     "$VsRoot\VC\Tools\MSVC\$MsvcVer\bin\HostX64\x64"
 ) -join ';'
 
@@ -78,6 +92,13 @@ $env:LIB = @(
 ) -join ';'
 $env:CC = $null
 $env:CXX = $null
+
+# llama.cpp 的 `ggml_backend_load_all()` 只在「可执行文件所在目录」和
+# `GGML_BACKEND_PATH` 里找后端动态库。`cargo test` 的 exe 落在
+# `target/debug/deps/`，而 `ggml-cuda.dll` 在 `target/release/`——
+# 不指路的话 CUDA 后端根本不会被加载，`llama-cpp-sys-2` 的 feature
+# 测试会以「CUDA backend not loaded」失败。
+$env:GGML_BACKEND_PATH = Join-Path $PSScriptRoot 'target\release'
 $env:CMAKE_GENERATOR = $null
 $env:CMAKE_MAKE_PROGRAM = $null
 

@@ -21,8 +21,11 @@ chrono.workspace = true
 
 [features]
 # CLI 的所有子命令都需要嵌入后端；系统已无 mock 回退。
-# 默认 onnx；改用 HTTP 接口：--no-default-features --features http
-default = ["onnx"]
+# 默认 CUDA 版进程内 GGUF（见 `dayu-embedding` 的说明）。
+# 无显卡：`--no-default-features --features gguf`（CPU）或 `http`（外部服务）。
+default = ["gguf-cuda"]
+gguf = ["dayu-core/gguf", "dayu-embedding/gguf"]
+gguf-cuda = ["dayu-core/gguf-cuda", "dayu-embedding/gguf-cuda"]
 onnx = ["dayu-core/onnx", "dayu-embedding/onnx"]
 http = ["dayu-core/http", "dayu-embedding/http"]
 test-support = ["dayu-core/test-support", "dayu-embedding/test-support"]

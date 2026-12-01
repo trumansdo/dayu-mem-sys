@@ -161,7 +161,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("[instruct] {instruct}");
     eprintln!("[load] {}", path.display());
     let backend = LlamaBackend::init()?;
-    let model = LlamaModel::load_from_file(&backend, &path, &dayu_embedding::gguf::model_params())?;
+    let model = LlamaModel::load_from_file(
+        &backend,
+        &path,
+        &dayu_embedding::gguf::model_params(dayu_domain::GpuLayers::Auto),
+    )?;
     eprintln!(
         "[model] n_embd={} n_layer={}",
         model.n_embd(),

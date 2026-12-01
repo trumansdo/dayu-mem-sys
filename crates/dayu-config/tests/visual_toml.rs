@@ -27,10 +27,10 @@ fn load() -> Config {
 #[test]
 fn overrides_embedding_backend() {
     let cfg = load();
-    assert_eq!(cfg.embedding_backend, "http");
-    assert_eq!(cfg.embedding_api_base, "http://127.0.0.1:1234/v1");
-    assert_eq!(cfg.embedding_api_key, "lm-studio");
-    assert_eq!(cfg.embedding_api_model, "text-embedding-qwen3-embedding-0.6b");
+    assert_eq!(cfg.embedding_backend, "gguf");
+    assert!(cfg.embedding_gguf_path.ends_with("Qwen3-Embedding-0.6B-Q8_0.gguf"));
+    assert_eq!(cfg.embedding_gguf_call_mode, "auto");
+    assert_eq!(cfg.embedding_dim, Some(1024));
 }
 
 #[test]
