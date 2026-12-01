@@ -44,6 +44,11 @@ test/data/*
 # 一次运行 = 一个自包含目录。整目录可删，零损失。
 test/artifacts/
 
+# ---- 场景数据（test/scenarios/）----
+# 从真实 pi session 导出，单个 40 MB 量级。
+# 生成方式见 test/scenarios/README.md，不进版本库。
+test/scenarios/*.json
+
 # ---- 重构前的产物目录（已删除，规则保留防止误建）----
 test/memory-eval/
 test/out/
