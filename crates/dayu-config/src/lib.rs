@@ -664,6 +664,7 @@ max_lit_ball_count = 50
 start_top_n = 6
 start_ball_threshold = 0.3
 start_ball_relative_threshold = 0.85
+start_ball_fill_to_top_n = false
 # 起始球去重：与已选起始球余弦 >= 此值则跳过（0 = 关闭）
 # 实测副本 0.969、口语/书面同义 0.976，但语义反转（喜欢/不喜欢）也有 0.828，
 # 因此只能卡在 0.95 附近：只去肉眼可辨的同一句，同义改写交给离线合并

@@ -540,12 +540,39 @@ impl FlowEngine {
             .iter()
             .map(|(_, sim)| *sim as f64)
             .fold(f64::NEG_INFINITY, f64::max);
-        let relative_floor = if best.is_finite() {
-            best * self
-                .config
-                .start_ball_relative_threshold
-        } else {
+
+        // 相对下界。开启 `start_ball_fill_to_top_n` 时，下界不能高于
+        // 「候选池里第 start_top_n 名的分数」——否则相对阈值会把起点饿死，
+        // 配了 6 个却只拿到 1-2 个（大库里 top-24 分数分布很陡）。
+        // 绝对阈值仍由下面的 filter 卡住，补进来的不会是纯噪声。
+        let relative_floor = if !best.is_finite() {
             f64::INFINITY
+        } else {
+            let by_ratio = best
+                * self
+                    .config
+                    .start_ball_relative_threshold;
+            if self.config.start_ball_fill_to_top_n {
+                // 候选池已按分数降序（`search_by_embedding` 保证）。
+                // 取第 `start_top_n` 名；池子不够长时退到最后一个——
+                // 否则「池子只有 2 个但配了 6 个」会原地不动，起点仍被饿死。
+                let pool: Vec<f64> = candidates
+                    .iter()
+                    .map(|(_, sim)| *sim as f64)
+                    .filter(|s| *s >= self.config.start_ball_threshold)
+                    .collect();
+                let idx = self
+                    .config
+                    .start_top_n
+                    .saturating_sub(1)
+                    .min(pool.len().saturating_sub(1));
+                match pool.get(idx) {
+                    Some(n) => by_ratio.min(*n),
+                    None => by_ratio,
+                }
+            } else {
+                by_ratio
+            }
         };
 
         let filtered: Vec<_> = candidates
@@ -2080,6 +2107,121 @@ mod tests {
             .map(|l| l.ball_id.0)
             .collect();
         assert_eq!(starts.len(), 1, "近似副本只应保留一个起始球，实际 {starts:?}");
+    }
+
+    // ============================================================
+    // 起始球保底补足
+    // ============================================================
+
+    /// 造六个余弦递减的球：0.90 / 0.70 / 0.65 / 0.60 / 0.55 / 0.50。
+    ///
+    /// 最高分 0.90 × 相对阈值 0.85 = 0.765，所以只有第一个能过相对阈值。
+    async fn seed_steep_candidates(store: &dayu_storage::testing::TestStore) {
+        let mk = |id: u64, cos: f64| {
+            let sin = (1.0 - cos * cos).sqrt() as f32;
+            sample_ball(id, 1.0, vec![cos as f32, sin, 0.0, 0.0])
+        };
+        seed(
+            store,
+            vec![
+                mk(0, 0.90),
+                mk(1, 0.70),
+                mk(2, 0.65),
+                mk(3, 0.60),
+                mk(4, 0.55),
+                mk(5, 0.50),
+            ],
+            vec![],
+        )
+        .await;
+    }
+
+    /// 默认关：相对阈值把起点饿死，只剩最高分那个。
+    ///
+    /// 这就是大库上的真实困境——`start_top_n` 配了 6，实际只拿到 1 个。
+    #[tokio::test]
+    async fn fill_to_top_n_off_keeps_relative_threshold() {
+        let store = temp_store();
+        let query = vec![1.0, 0.0, 0.0, 0.0];
+        seed_steep_candidates(&store).await;
+
+        let mut config = (*sample_config()).clone();
+        config.start_top_n = 6;
+        config.start_ball_relative_threshold = 0.85;
+        config.start_ball_fill_to_top_n = false;
+        config.start_dedupe_threshold = 0.0; // 本测试不验去重
+        let lit = FlowEngine::new(std::sync::Arc::new(config))
+            .flow(&store, &query)
+            .await
+            .unwrap();
+
+        let starts: Vec<u64> = lit
+            .iter()
+            .filter(|l| l.depth == 0)
+            .map(|l| l.ball_id.0)
+            .collect();
+        assert_eq!(starts, vec![0], "相对阈值应只留下余弦 0.90 那个，实际 {starts:?}");
+    }
+
+    /// 开启补足：把相对下界压到「候选池第 start_top_n 名的分数」，起点拿到 6 个。
+    ///
+    /// 补进来的球仍受绝对阈值 `start_ball_threshold`（默认 0.3）约束——
+    /// 这里六个球都 ≥ 0.5，所以全部合法。
+    #[tokio::test]
+    async fn fill_to_top_n_on_fills_up_to_top_n() {
+        let store = temp_store();
+        let query = vec![1.0, 0.0, 0.0, 0.0];
+        seed_steep_candidates(&store).await;
+
+        let mut config = (*sample_config()).clone();
+        config.start_top_n = 6;
+        config.start_ball_relative_threshold = 0.85;
+        config.start_ball_fill_to_top_n = true;
+        config.start_dedupe_threshold = 0.0;
+        let lit = FlowEngine::new(std::sync::Arc::new(config))
+            .flow(&store, &query)
+            .await
+            .unwrap();
+
+        let mut starts: Vec<u64> = lit
+            .iter()
+            .filter(|l| l.depth == 0)
+            .map(|l| l.ball_id.0)
+            .collect();
+        starts.sort();
+        assert_eq!(starts, vec![0, 1, 2, 3, 4, 5], "补足后应拿到全部 6 个，实际 {starts:?}");
+    }
+
+    /// 补足不能突破绝对阈值：候选池里余弦 0.2 的球即使补位也进不来。
+    #[tokio::test]
+    async fn fill_to_top_n_respects_absolute_threshold() {
+        let store = temp_store();
+        let query = vec![1.0, 0.0, 0.0, 0.0];
+        let mk = |id: u64, cos: f64| {
+            let sin = (1.0 - cos * cos).sqrt() as f32;
+            sample_ball(id, 1.0, vec![cos as f32, sin, 0.0, 0.0])
+        };
+        // 只有两个球在绝对阈值 0.3 之上
+        seed(&store, vec![mk(0, 0.90), mk(1, 0.70), mk(2, 0.20)], vec![]).await;
+
+        let mut config = (*sample_config()).clone();
+        config.start_top_n = 6;
+        config.start_ball_threshold = 0.3;
+        config.start_ball_relative_threshold = 0.85;
+        config.start_ball_fill_to_top_n = true;
+        config.start_dedupe_threshold = 0.0;
+        let lit = FlowEngine::new(std::sync::Arc::new(config))
+            .flow(&store, &query)
+            .await
+            .unwrap();
+
+        let mut starts: Vec<u64> = lit
+            .iter()
+            .filter(|l| l.depth == 0)
+            .map(|l| l.ball_id.0)
+            .collect();
+        starts.sort();
+        assert_eq!(starts, vec![0, 1], "余弦 0.20 低于绝对阈值，不应被补进来，实际 {starts:?}");
     }
 
     /// 语义不同（余弦低于阈值）的球必须都保留 —— 去重不能误伤多样性。

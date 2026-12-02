@@ -102,6 +102,21 @@ pub struct Config {
     /// 余弦超过 0.3，导致起始球数量与图规模正相关。相对阈值让起始球
     /// 数量只取决于「与最佳命中的接近程度」，与图规模无关。
     pub start_ball_relative_threshold: f64,
+    /// 起始球保底补足：相对阈值过滤后不足 `start_top_n` 个时，按分数从候选池补足
+    ///
+    /// **默认关**。
+    ///
+    /// 为什么需要：`fetch_n = start_top_n × 4` 的候选池与库规模无关，但候选池里
+    /// 的**分数分布**与库规模强相关——大库里 top-24 的分数陡（第 6 名可能只有
+    /// 最高分的 0.6 倍），小库里平。同一个 `relative_threshold = 0.85` 在小库上
+    /// 几乎不起作用，在大库上变成硬性上限，`start_top_n` 配了 6 却只能拿到 1-2 个。
+    ///
+    /// 开启后表达的是「`start_top_n` 是承诺而不是愿望」：配了 6 就该拿到 6 个。
+    /// 补足的球仍受绝对阈值 `start_ball_threshold` 约束，不会把纯噪声拉进来。
+    ///
+    /// 默认关的理由：补进来的球可能只是「勉强相关」，在小库上反而是噪声。
+    /// 用户在大库上发现「调 start_top_n 没效果」时再打开。
+    pub start_ball_fill_to_top_n: bool,
     /// 起始球去重阈值：候选与已选起始球的余弦 ≥ 此值时视为同一条记忆，跳过
     ///
     /// 为什么需要：`start_top_n` 的预算会被「同一句话的不同写法」吃光。
@@ -1102,6 +1117,7 @@ impl Default for Config {
             start_top_n: 6,
             start_ball_threshold: 0.3,
             start_ball_relative_threshold: 0.85,
+            start_ball_fill_to_top_n: false,
             start_dedupe_threshold: 0.95,
             // 6.0 不是拍脑袋：单跳通过条件是
             //   (budget / 起始球数) × (1 - loss(w)) > 1/(1+w)
