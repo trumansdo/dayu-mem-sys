@@ -11,6 +11,34 @@
  *
  * **不做的事**（见 `docs/15-dsh插件嵌入方案.md` 第十节）：
  * 不切分文本、不过滤噪音、不拼注入文案、不管理 dayu-serve 进程。
+ *
+ * # TODO：`dayu_remember` 工具（2026-12-02）
+ *
+ * 现在归档完全自动——`session/event` 把每轮对话送进队列，AI 无从选择。
+ * 下一步加一个**供模型自己调用的工具**，让模型决定「这段值得记」并给一条
+ * 指向内容的记忆（而不是把长文本塞进图）。
+ *
+ * 设计意图（用户 2026-12-02）：
+ *
+ * > 大禹做的是记忆演进，不是 RAG 长文本存储。长文本应该由 AI 自己塞一条
+ * > 指向内容的记忆，后面它能在对话中自行回忆起「那长文本在哪」。
+ *
+ * 典型用法：模型读到一份 3 万字的规格文档后，不把全文送进 `/mem/archive`
+ * （会被 `Tier::Huge` 判为「不是一件事」而丢弃），而是调用：
+ *
+ * ```ts
+ * await ctx.tool('dayu_remember', {
+ *   content: 'memory-core-eval 对接规格在 test/scenarios/memory-core-eval.md，
+ *             规定了 /mem/archive_batch 的请求体、错误码、超时约定',
+ *   source: 'test/scenarios/memory-core-eval.md',   // 回源指针
+ * })
+ * ```
+ *
+ * 待定问题：
+ *
+ * 1. `source` 存成球的字段还是拼进 content？（前者要改 domain 类型与存储 schema）
+ * 2. 是否需要「读回」工具，让模型按 `source` 取回原文？还是宿主自己有文件读取能力就够了？
+ * 3. 与自动归档的关系：`dayu_remember` 写入的球是否要打标，避免被后续合并吃掉？
  */
 
 import { appendFileSync } from 'node:fs'

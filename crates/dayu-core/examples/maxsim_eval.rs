@@ -30,10 +30,21 @@ use dayu_core::DayuCore;
 use dayu_domain::traits::{EmbeddingBackend, MultiVectorBackend};
 use dayu_domain::types::*;
 use dayu_embedding::{GgufConfig, GgufEmbeddingBackend, GgufMultiVectorBackend};
-use dayu_flow::lexical::Bm25Index;
+use dayu_lexical::LexicalStore;
 use dayu_storage::TriviumStorage;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
+
+/// 建一个内存词面索引。
+///
+/// `LexicalStore` 是落库实现，没有纯内存构造——`open_tempdir()` 把库文件
+/// 放在临时目录，进程退出时随 `TempDir` 一起删。这里 `leak` 掉 `TempDir`：
+/// example 是单次进程，不需要回收。
+fn lexical_store() -> LexicalStore {
+    let (store, dir) = LexicalStore::open_tempdir().expect("建临时词面索引失败");
+    std::mem::forget(dir);
+    store
+}
 
 /// 记忆库：`(文本, 标签)`
 ///
@@ -455,7 +466,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut seed_cfg = base_config();
     seed_cfg.multivec.enabled = true;
     seed_cfg.lexical.enabled = true;
-    let seed_index = Arc::new(RwLock::new(Bm25Index::new()));
+    let seed_index = Arc::new(RwLock::new(lexical_store()));
     let seeder = DayuCore::new(
         Arc::new(seed_cfg),
         Arc::clone(&dense) as Arc<dyn EmbeddingBackend>,
@@ -500,11 +511,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.lexical.enabled = v.lexical;
         cfg.multivec.enabled = v.multivec;
 
-        let index = Arc::new(RwLock::new(Bm25Index::new()));
+        let index = Arc::new(RwLock::new(lexical_store()));
         if v.lexical {
             let mut g = index.write().unwrap();
             for (i, (text, _)) in MEMORY.iter().enumerate() {
-                g.index(want_ids[i], text);
+                g.upsert_ball(want_ids[i], text).expect("写词面索引失败");
             }
         }
 

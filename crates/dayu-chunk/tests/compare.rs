@@ -19,7 +19,7 @@ use dayu_chunk::{
     detect_boundaries, detect_script, split_by_percentile, split_by_window_minima, split_sentences,
 };
 use dayu_domain::traits::EmbeddingBackend;
-use dayu_embedding::http::HttpBackend;
+use dayu_embedding::HttpBackend;
 
 const API_BASE: &str = "http://127.0.0.1:1234/v1";
 const MODEL: &str = "text-embedding-bge-m3";

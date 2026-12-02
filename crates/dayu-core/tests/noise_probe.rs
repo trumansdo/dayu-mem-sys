@@ -11,12 +11,15 @@
 //! cargo test -p dayu-core --features http --test noise_probe -- --ignored --nocapture
 //! ```
 
+// 未启用 `http` feature 时整个测试文件为空，避免 `HttpBackend` 导入失败。
+#![cfg(feature = "http")]
+
 use std::sync::Arc;
 
 use dayu_core::DayuCore;
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::Config;
-use dayu_embedding::http::HttpBackend;
+use dayu_embedding::HttpBackend;
 use dayu_storage::testing::temp_store;
 
 const API_BASE: &str = "http://127.0.0.1:1234/v1";

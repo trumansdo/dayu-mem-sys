@@ -31,7 +31,7 @@ use dayu_core::DayuCore;
 use dayu_domain::traits::{EmbeddingBackend, JudgeBackend, MultiVectorBackend, StorageBackend};
 use dayu_domain::types::*;
 use dayu_embedding::{GgufConfig, GgufEmbeddingBackend, GgufMultiVectorBackend};
-use dayu_flow::lexical::Bm25Index;
+use dayu_lexical::LexicalStore;
 use dayu_storage::TriviumStorage;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -142,8 +142,18 @@ struct EvalConfig {
     base: Config,
 }
 
-fn base_config(judge_on: bool) -> Config {
-    let mut c = Config::default();
+/// 建一个内存词面索引。
+///
+/// `LexicalStore` 是落库实现，没有纯内存构造——`open_tempdir()` 把库文件
+/// 放在临时目录，进程退出时随 `TempDir` 一起删。这里 `leak` 掉 `TempDir`：
+/// example 是单次进程，不需要回收。
+fn lexical_store() -> LexicalStore {
+    let (store, dir) = LexicalStore::open_tempdir().expect("建临时词面索引失败");
+    std::mem::forget(dir);
+    store
+}
+
+fn base_config(judge_on: bool) -> Config {    let mut c = Config::default();
     c.embedding_dim = Some(1024);
     // 评测要看到「召回失败」而不是「阈值挡掉了所有候选」，
     // 所以起始球阈值放到 0，让流动与结算自己筛。
@@ -252,7 +262,7 @@ async fn run_corpus(
     };
     core = core
         .with_multivec(Arc::clone(&cfg.mv))
-        .with_lexical(Arc::new(RwLock::new(Bm25Index::new())));
+        .with_lexical(Arc::new(RwLock::new(lexical_store())));
     if let Some(j) = &cfg.judge {
         core = core.with_judge_backend(Arc::clone(j));
     }
