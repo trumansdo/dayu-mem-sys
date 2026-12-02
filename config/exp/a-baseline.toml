@@ -1,0 +1,4 @@
+# 实验组 A：基线（不改任何值）
+#
+# 用于和 B–E 组对照。`visual.toml` 只覆盖嵌入后端，其余全部来自 `default.toml`。
+_base = "../visual.toml"
