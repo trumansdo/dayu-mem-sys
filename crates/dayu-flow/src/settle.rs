@@ -738,6 +738,22 @@ impl SettleEngine {
         sorted
     }
 
+    /// rel → 置信度档位
+    ///
+    /// 四档阈值都来自 `Config`，调用点不止渲染一处（统计也要用），
+    /// 所以抽成方法而不是内联分支。
+    fn confidence_of(&self, rel: f64) -> InjectionConfidence {
+        if rel >= self.config.render_clear_threshold {
+            InjectionConfidence::Clear
+        } else if rel >= self.config.render_deep_impression_threshold {
+            InjectionConfidence::DeepImpression
+        } else if rel >= self.config.render_impression_threshold {
+            InjectionConfidence::Impression
+        } else {
+            InjectionConfidence::FaintImpression
+        }
+    }
+
     fn render_injection_blocks(
         &self,
         sorted: &[(BallId, f64)],
@@ -764,7 +780,17 @@ impl SettleEngine {
         };
         let mut ball_count = 0usize;
 
-        for &(ball_id, rel) in sorted {
+        // 按档位分桶。`sorted` 是 rel 全局降序，而档位是 rel 的分段映射——
+        // 降序序列里档位会来回跳（0.72 深印象 → 0.58 有印象 → 0.71 深印象），
+        // 于是下面「相邻同档才合并」几乎不触发，前缀「我对…有印象」重复 N 遍。
+        // 分桶后档内仍保持 rel 降序，档间按确定性从高到低——最确定的先说。
+        let mut buckets: [Vec<(BallId, f64)>; 4] = Default::default();
+        for &(id, rel) in sorted {
+            buckets[confidence_rank(self.confidence_of(rel))].push((id, rel));
+        }
+        let ordered: Vec<(BallId, f64)> = buckets.into_iter().flatten().collect();
+
+        for &(ball_id, rel) in &ordered {
             match self.config.injection_mode {
                 InjectionMode::BallCount => {
                     if ball_count >= self.config.max_balls_per_inject {
@@ -783,27 +809,7 @@ impl SettleEngine {
                 None => continue,
             };
 
-            let confidence = if rel
-                >= self
-                    .config
-                    .render_clear_threshold
-            {
-                InjectionConfidence::Clear
-            } else if rel
-                >= self
-                    .config
-                    .render_deep_impression_threshold
-            {
-                InjectionConfidence::DeepImpression
-            } else if rel
-                >= self
-                    .config
-                    .render_impression_threshold
-            {
-                InjectionConfidence::Impression
-            } else {
-                InjectionConfidence::FaintImpression
-            };
+            let confidence = self.confidence_of(rel);
 
             // 预筛：按 size 粗估 token（docs/03 §7.3），避免渲染全部内容再估算。
             // 实际计数仍用字符估算（更准），预筛只做“明显装不下”的快速淘汰。
@@ -841,12 +847,16 @@ impl SettleEngine {
             //
             // 只在**紧邻**的上一块同档时才合并：跨档位合并会让一颗
             // 模糊印象的球沾上「我记得」的确定语气。
+            // 合并进的那块本身可能就是首块。`blocks` 为空（尚未建块）或
+            // 只有一块（正在合并首块）时，这一段仍然是「第一段话」，
+            // 应保留带 topic 的原措辞。
+            let is_first = blocks.len() <= 1;
             if let Some(last) = blocks.last_mut() {
                 if last.confidence == confidence {
                     let mut merged = last.text.clone();
                     merged.push('\n');
                     merged.push_str(&combined);
-                    let rendered = render_block(confidence, topic.as_deref(), &merged);
+                    let rendered = render_block(confidence, topic.as_deref(), &merged, is_first);
                     let token_count = estimate_tokens(&rendered, self.config.chars_per_token);
 
                     // 预算按「合并后的整块」重算：增量 = 新块 − 旧块
@@ -868,7 +878,8 @@ impl SettleEngine {
                 }
             }
 
-            let rendered = render_block(confidence, topic.as_deref(), &combined);
+            // 首块（blocks 仍空）才报 topic；后续块用衔接措辞。
+            let rendered = render_block(confidence, topic.as_deref(), &combined, blocks.is_empty());
             // 预算按实际注入的文本算，不是按纯内容算
             let token_count = estimate_tokens(&rendered, self.config.chars_per_token);
 
@@ -904,6 +915,16 @@ impl SettleEngine {
 // 工具函数
 // ============================================================
 
+/// rel → 置信度档位（四档措辞的选择依据）
+fn confidence_rank(c: InjectionConfidence) -> usize {
+    match c {
+        InjectionConfidence::Clear => 0,
+        InjectionConfidence::DeepImpression => 1,
+        InjectionConfidence::Impression => 2,
+        InjectionConfidence::FaintImpression => 3,
+    }
+}
+
 /// 截断到 `n` 个字符（按 char 计，不按字节）
 /// 渲染措辞里「关于 X」的 X 最长字符数
 ///
@@ -914,13 +935,29 @@ const TOPIC_MAX_CHARS: usize = 24;
 /// 按置信度档位渲染注入块
 ///
 /// 四档措辞由系统侧生成，表达「这段记忆我有多确定」，而不是让模型
-/// 自己从内容里猜。`topic` 是 query 原文的截断版——三颗球的 topic
-/// 完全相同，这也是它们能合并在一个块里的前提。
+/// 自己从内容里猜。`topic` 是 query 原文的截断版。
+///
+/// `first` 为 false 时不再重复 topic——同一个 query 下四档各成一块，
+/// 每块都带一遍「关于「{query}」，我记得」会让注入文本重复四遍同一句话，
+/// 而后三块本来就是在回答同一个问题，重述主题没有任何信息量。
 fn render_block(
     confidence: InjectionConfidence,
     topic: Option<&str>,
     combined: &str,
+    first: bool,
 ) -> String {
+    if !first {
+        return match confidence {
+            InjectionConfidence::Clear => format!("[记忆] 另外，我记得：{combined}"),
+            InjectionConfidence::DeepImpression => {
+                format!("另外，我对这些有比较深的印象……{combined}")
+            }
+            InjectionConfidence::Impression => format!("另外，我还有些印象……{combined}"),
+            InjectionConfidence::FaintImpression => {
+                format!("还有些模糊的印象……{combined}")
+            }
+        };
+    }
     match (confidence, topic) {
         (InjectionConfidence::Clear, Some(t)) => {
             format!("[记忆] 关于「{t}」，我记得：{combined}")
@@ -2399,7 +2436,10 @@ mod tests {
         assert_eq!(by_id.get(&2), Some(&InjectionConfidence::Impression), "cos=0.55 应为有印象档");
 
         // 条目 77：四档措辞由系统侧生成，每档的开头必须不同——
-        // 否则模型看不出这条记忆有多可靠
+        // 否则模型看不出这条记忆有多可靠。
+        //
+        // topic 只在首块（清晰档）出现一次：同一个 query 下四档各成一块，
+        // 每块都重述「关于「X」」是纯重复。后三块用衔接措辞。
         let rendered: HashMap<u64, &str> = r
             .injection_blocks
             .iter()
@@ -2409,18 +2449,29 @@ mod tests {
                     .map(move |id| (id.0, b.rendered.as_str()))
             })
             .collect();
-        // X 是 query 原文，不是记忆内容开头——三个球的 X 完全相同
+        // X 是 query 原文，不是记忆内容开头
         assert!(
             rendered[&0].starts_with("[记忆] 关于「这个项目怎么用 Rust 写服务端」，我记得："),
             "清晰档措辞：{}",
             rendered[&0]
         );
         assert!(
-            rendered[&1].starts_with("我对「这个项目怎么用 Rust 写服务端」有比较深的印象"),
+            rendered[&1].starts_with("另外，我对这些有比较深的印象"),
             "深印象档措辞：{}",
             rendered[&1]
         );
-        assert!(rendered[&2].starts_with("我对「这个项目怎么用 Rust 写服务端」有印象"), "印象档措辞：{}", rendered[&2]);
+        assert!(
+            rendered[&2].starts_with("另外，我还有些印象"),
+            "印象档措辞：{}",
+            rendered[&2]
+        );
+        // topic 只在首块出现一次
+        let topic_hits: usize = r
+            .injection_blocks
+            .iter()
+            .map(|b| b.rendered.matches("这个项目怎么用 Rust 写服务端").count())
+            .sum();
+        assert_eq!(topic_hits, 1, "topic 不应在多个块里重复");
         // 内容本体必须原样保留在渲染文本里
         assert!(rendered[&0].ends_with("清晰"));
     }
