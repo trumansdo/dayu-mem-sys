@@ -661,7 +661,7 @@ mod tests {
     const VALID_TOML: &str = r#"
 max_flow_depth = 5
 max_lit_ball_count = 50
-start_top_n = 3
+start_top_n = 6
 start_ball_threshold = 0.3
 start_ball_relative_threshold = 0.85
 # 起始球去重：与已选起始球余弦 >= 此值则跳过（0 = 关闭）

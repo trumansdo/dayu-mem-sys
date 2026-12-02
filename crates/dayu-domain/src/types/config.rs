@@ -87,6 +87,12 @@ pub struct Config {
     /// 最大点亮球数（安全阀）
     pub max_lit_ball_count: usize,
     /// 起始球最大数量
+    ///
+    /// **默认 6**。实测（2026-12-02，pi-1-month 前 300 轮，`test/artifacts/exp/ANALYSIS.md`）：
+    /// 3 会漏掉关键上下文——「工具栏的快捷和弦大小再大个 1/3」只召回和弦逻辑，
+    /// 漏了「字体大小 10px→20px」的前序改动；「确认合并了就删除乱码文件」
+    /// 漏了「docs 里还有 1 个乱码文件，内容唯一不能删」这个决定动作该不该做的判断。
+    /// 6 两者都召回。代价是平均注入从 1522 降到 1214 字符（多起点竞争同一份预算）。
     pub start_top_n: usize,
     /// 起始球相似度阈值
     pub start_ball_threshold: f64,
@@ -1093,7 +1099,7 @@ impl Default for Config {
         Self {
             max_flow_depth: 5,
             max_lit_ball_count: 50,
-            start_top_n: 3,
+            start_top_n: 6,
             start_ball_threshold: 0.3,
             start_ball_relative_threshold: 0.85,
             start_dedupe_threshold: 0.95,

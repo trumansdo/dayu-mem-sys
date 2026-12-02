@@ -146,7 +146,14 @@ function diffDoc(loaded) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const names = ['a-baseline', 'b-tight-budget', 'c-loose-budget', 'd-multi-start', 'e-fast-decay'];
+const names = [
+  'a-baseline',
+  'b-tight-budget',
+  'c-loose-budget',
+  'd-multi-start',
+  'e-fast-decay',
+  'f-multi-start-wide',
+];
 
 const loaded = names
   .map((n) => ({ name: n, data: load(args.dir, n) }))
@@ -158,7 +165,7 @@ if (loaded.length === 0) {
 }
 
 const rows = loaded.map((x) => summarize(x.name, x.data));
-writeFileSync(join(args.dir, 'SUMMARY.md'), `# 五组配置对比\n\n${summaryTable(rows)}\n`);
+writeFileSync(join(args.dir, 'SUMMARY.md'), `# 配置对比\n\n${summaryTable(rows)}\n`);
 console.log(`SUMMARY.md 已写（${rows.length} 组）`);
 
 if (args.review) {
