@@ -26,10 +26,17 @@ pub async fn run(reg: Arc<Registry>, addr: SocketAddr, frontend: Option<PathBuf>
     if let Some(dist) = &frontend {
         tracing::info!("前端资源：{}", dist.display());
     }
-    axum::serve(listener, api::router(reg, frontend))
+    axum::serve(listener, api::router(Arc::clone(&reg), frontend))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("HTTP 服务异常退出")?;
+
+    // 优雅关闭后补一次无条件刷盘。存储后端按 `storage_flush_every_n`
+    // 降频，最多有 n 次写入的索引增量没落盘——数据本体在 WAL 里不会丢，
+    // 但索引不刷就要在下次启动时重建。
+    tracing::info!("HTTP 已停止，开始刷盘");
+    reg.flush_all();
+    tracing::info!("刷盘完成，退出");
 
     Ok(())
 }

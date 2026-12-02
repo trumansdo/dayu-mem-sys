@@ -36,14 +36,19 @@ pub fn open_store(path: &str, config: &Config, backend: &dyn EmbeddingBackend) -
         return Err(CoreError::Config("[STORE] 嵌入后端报告维度为 0，无法打开库".into()));
     }
     let meta = expected_meta(config, dim);
-    TriviumStorage::open_checked(path, dim, meta.as_ref()).map_err(|e| {
+    let store = TriviumStorage::open_checked(path, dim, meta.as_ref()).map_err(|e| {
         CoreError::Config(format!(
             "[STORE] 打开失败 {path}（{dim} 维，模型 {}）：{e}",
             meta.as_ref()
                 .map(|m| m.model_id.as_str())
                 .unwrap_or("<未配置>")
         ))
-    })
+    })?;
+    // TriviumDB 的 `flush()` 无条件全量重写全部文件（555 MB 库 3-5 秒）。
+    // 记忆本体走 WAL，索引是派生物，按配置降频。详见
+    // `Config::storage_flush_every_n` 的注释。
+    store.set_flush_every_n(config.storage_flush_every_n);
+    Ok(store)
 }
 
 /// 只探测维度，不校验指纹（迁移工具用）

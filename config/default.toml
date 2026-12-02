@@ -407,6 +407,22 @@ log_dir = "logs"
 # 测试 harness 用临时目录）。
 # db_path = "data/dayu.tdb"
 
+# 每多少次写事务才真正把 TriviumDB 的索引落盘。0 = 每次都刷。
+#
+# 为什么需要这个开关：TriviumDB 的 `flush()` **无条件全量重写**
+# `.vec` / `.pld` / `.gidx` / `.quiver` / `.tdb`，555 MB 的库一次要
+# 2.8-5.0 秒——即使一个字节都没改（实测见
+# `crates/dayu-storage/tests/flush_cost.rs`）。
+#
+# 但 flush 刷的是**派生物**：记忆本体（球 / 管道 / 水）走 WAL，
+# `upsert_ball` 内部已同步落盘。延迟刷不丢记忆，最坏情况是进程崩溃后
+# 重启时重建索引（86000 球约 3-5 秒）。
+#
+# 100 的取法：摊销 30 ms/轮，占单轮归档 ~350 ms 的 8%；崩溃最多丢
+# 100 次写入的索引增量，远低于 `needs_rebuild` 的 25% 阈值。
+# 设成 0 就退回「每次写都全量刷」（测试与调试用）。
+storage_flush_every_n = 100
+
 # 日志级别：trace / debug / info / warn / error
 log_level = "info"
 

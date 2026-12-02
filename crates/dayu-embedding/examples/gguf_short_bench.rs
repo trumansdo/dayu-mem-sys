@@ -60,6 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         batch_tokens,
         batch_seqs,
         n_gpu_layers: gpu,
+        call_mode: String::new(),
+        encode_archs: Vec::new(),
     })?;
 
     // 20 字左右的中文句子：与 LongMemEval-s 归档时的句子长度一致

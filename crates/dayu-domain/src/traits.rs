@@ -18,6 +18,21 @@ use async_trait::async_trait;
 /// 存储后端：流动和结算通过此 trait 读写数据，不感知底层实现
 #[async_trait]
 pub trait StorageBackend: Send + Sync {
+    /// 刷盘：按后端自己的策略决定刷不刷（可能因计数而跳过）
+    ///
+    /// 默认空实现——内存实现与测试替身没有可刷的东西。
+    fn flush(&self) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    /// 无条件刷盘：进程退出前调用
+    ///
+    /// 与 [`flush`](Self::flush) 的区别是**不受降频策略影响**。默认与
+    /// `flush` 相同；有降频逻辑的后端必须覆写。
+    fn flush_force(&self) -> Result<(), StorageError> {
+        self.flush()
+    }
+
     /// 读取单个球
     async fn get_ball(&self, id: BallId) -> Result<Option<Ball>, StorageError>;
 

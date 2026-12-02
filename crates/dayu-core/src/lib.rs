@@ -1109,6 +1109,15 @@ impl DayuCore {
         &self.config
     }
 
+    /// 无条件刷盘（进程退出前调用）
+    ///
+    /// 存储后端可能因 `storage_flush_every_n` 跳过部分 flush；
+    /// 退出时必须强制刷一次，否则最多丢 `flush_every_n` 次写入的索引增量
+    /// （数据本体在 WAL 里，不会丢）。
+    pub fn flush_force(&self, storage: &dyn StorageBackend) -> Result<(), CoreError> {
+        storage.flush_force().map_err(CoreError::Storage)
+    }
+
     // ============================================================
     // 对外 API（供 napi / CLI / 插件工具调用）
     // ============================================================

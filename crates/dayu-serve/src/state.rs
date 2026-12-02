@@ -395,6 +395,26 @@ impl Registry {
         Ok(st)
     }
 
+    /// 退出前刷盘：每个 profile 无条件 flush 一次
+    ///
+    /// 存储后端按 `storage_flush_every_n` 降频，最多有 `n` 次写入的
+    /// 索引增量未落盘。数据本体在 WAL 里不会丢，但索引不刷的话下次启动
+    /// 要重建（555 MB 库 3-5 s）。这里补上最后一次。
+    ///
+    /// 不返回错误：退出路径上单个 profile 失败不该阻止其他 profile 刷盘。
+    pub fn flush_all(&self) {
+        let profiles = match self.profiles.read() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        for (name, ps) in profiles.iter() {
+            match ps.core.flush_force(&ps.storage) {
+                Ok(()) => tracing::info!(profile = name, "退出刷盘完成"),
+                Err(e) => tracing::warn!(profile = name, error = %e, "退出刷盘失败"),
+            }
+        }
+    }
+
     /// 清空 profile：先从注册表移除（Drop 释放文件锁），再删文件
     pub fn reset(&self, profile: &str) -> anyhow::Result<()> {
         let removed = self

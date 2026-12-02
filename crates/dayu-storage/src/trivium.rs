@@ -146,6 +146,18 @@ fn load_multivector(db: &Database<f32>, ball_id: BallId) -> Result<Option<MultiV
 /// 默认向量维度（与 `Config::embedding_dim` 默认值一致）
 const DEFAULT_DIM: usize = 512;
 
+/// 默认刷盘间隔（写事务数）
+///
+/// TriviumDB 的 `flush()` 无条件全量重写全部文件，555 MB 的库要 3-5 s。
+/// 回放每轮调一次，归档耗时就全是这 3 秒。
+///
+/// 100 的理由：
+/// - 摊销 = 3 s / 100 = 30 ms/轮，相对单轮归档 ~350 ms 只占 8%
+/// - 崩溃最多丢 100 次写入的索引增量，`needs_rebuild` 阈值是 25%
+///   （86000 球的 25% 是 21500 球），100 球远不到
+/// - 记忆本体走 WAL，不受影响
+const DEFAULT_FLUSH_EVERY_N: u64 = 100;
+
 // ============================================================
 // 编码 / 解码
 // ============================================================
@@ -253,6 +265,18 @@ pub struct TriviumStorage {
     graph_version: Arc<AtomicU64>,
     /// 版本号落盘位置：`{db_path}.gver`
     version_path: Arc<std::path::PathBuf>,
+    /// 距上次真正 `db.flush()` 的写事务数
+    ///
+    /// TriviumDB 的 `flush()` **无条件全量重写**全部文件（实测 555 MB 库
+    /// 要 2.8-5.0 s，即使一次写入都没有）。回放每轮调一次 `flush()`，
+    /// 归档耗时就被这 3 秒吃掉。
+    ///
+    /// 但 `flush()` 刷的是**派生物**（`.vec` / `.pld` / `.gidx` / `.quiver`），
+    /// 记忆本体（球 / 管道 / 水）走 WAL，`upsert_ball` 内部已同步落盘。
+    /// 所以延迟刷不会丢记忆，最坏情况是崩溃后重建索引。
+    writes_since_flush: Arc<AtomicU64>,
+    /// 每多少次写事务才真正 `db.flush()`。`0` = 每次都刷（旧行为）。
+    flush_every_n: Arc<AtomicU64>,
 }
 
 impl TriviumStorage {
@@ -362,6 +386,8 @@ impl TriviumStorage {
             dim,
             graph_version: Arc::new(AtomicU64::new(load_graph_version(path))),
             version_path: Arc::new(std::path::PathBuf::from(format!("{path}.gver"))),
+            writes_since_flush: Arc::new(AtomicU64::new(0)),
+            flush_every_n: Arc::new(AtomicU64::new(DEFAULT_FLUSH_EVERY_N)),
         })
     }
 
@@ -403,11 +429,32 @@ impl TriviumStorage {
         self.dim
     }
 
-    /// 强制落盘（测试与优雅关闭用）
+    /// 条件落盘：距上次真刷不足 `flush_every_n` 个写事务时直接返回
+    ///
+    /// `flush_every_n = 0` 时退化为「每次都刷」（旧行为，测试用）。
     pub fn flush(&self) -> Result<(), StorageError> {
+        let every = self.flush_every_n.load(Ordering::Relaxed);
+        if every > 0 && self.writes_since_flush.load(Ordering::Relaxed) < every {
+            return Ok(());
+        }
+        self.flush_force()
+    }
+
+    /// 无条件落盘（测试、优雅关闭、`set_flush_every_n(0)` 用）
+    ///
+    /// 一次调用会重写 `.vec` / `.pld` / `.gidx` / `.quiver` / `.tdb`，
+    /// 555 MB 的库要 3-5 s。只在真正需要持久化索引时调。
+    pub fn flush_force(&self) -> Result<(), StorageError> {
         let mut db = self.lock()?;
         db.flush()
-            .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))
+            .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))?;
+        self.writes_since_flush.store(0, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// 设置刷盘间隔（写事务数）。`0` = 每次写都刷。
+    pub fn set_flush_every_n(&self, n: u64) {
+        self.flush_every_n.store(n, Ordering::Relaxed);
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Database<f32>>, StorageError> {
@@ -419,6 +466,14 @@ impl TriviumStorage {
 
 #[async_trait::async_trait]
 impl StorageBackend for TriviumStorage {
+    fn flush(&self) -> Result<(), StorageError> {
+        TriviumStorage::flush(self)
+    }
+
+    fn flush_force(&self) -> Result<(), StorageError> {
+        TriviumStorage::flush_force(self)
+    }
+
     async fn get_ball(&self, id: BallId) -> Result<Option<Ball>, StorageError> {
         let db = self.lock()?;
         match db.get(to_node(id)) {
@@ -686,6 +741,8 @@ impl StorageBackend for TriviumStorage {
             next_pipe_id: Arc::clone(&self.next_pipe_id),
             graph_version: Arc::clone(&self.graph_version),
             version_path: Arc::clone(&self.version_path),
+            writes_since_flush: Arc::clone(&self.writes_since_flush),
+            flush_every_n: Arc::clone(&self.flush_every_n),
         }))
     }
 
@@ -777,6 +834,10 @@ struct TriviumTx {
     commit_time: Option<chrono::DateTime<chrono::Utc>>,
     graph_version: Arc<AtomicU64>,
     version_path: Arc<std::path::PathBuf>,
+    /// 提交成功后递增；`TriviumStorage::flush()` 据此判断要不要真刷
+    writes_since_flush: Arc<AtomicU64>,
+    /// 刷盘间隔（写事务数）。`0` = 每次写都刷
+    flush_every_n: Arc<AtomicU64>,
     /// 待物理删除的球（`docs/32` R6），保序以便日志可读
     deleted_balls: Vec<BallId>,
     /// 本事务内已追加的审计日志（None = 还没读过）
@@ -1221,6 +1282,13 @@ impl StorageTx for TriviumTx {
                 .map_err(|e| StorageError::Io(format!("[TRIVIUM_DELETE] {e}")))?;
         }
 
+        // 只有真正写过东西才算一次写事务。空事务（只读的 begin/commit）
+        // 不该推高 `flush()` 的计数器——否则每轮召回都会让刷盘提前触发。
+        if pending > 0 || !to_delete.is_empty() {
+            self.writes_since_flush
+                .fetch_add(1, Ordering::Relaxed);
+        }
+
         tracing::debug!(
             ops = pending,
             balls = self.dirty_balls.len(),
@@ -1231,8 +1299,21 @@ impl StorageTx for TriviumTx {
             "存储事务提交"
         );
 
-        db.flush()
-            .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))?;
+        // 这里原本无条件 `db.flush()`——而 TriviumDB 的 flush 是**全量重写**
+        // 全部文件（`.vec` / `.pld` / `.gidx` / `.quiver` / `.tdb`），
+        // 555 MB 的库一次要 2.8-5.0 秒，即使只写了一个球。回放每轮一次
+        // 事务，归档耗时就被这 3 秒吃掉（实测 `tests/flush_cost.rs`）。
+        //
+        // 记忆本体不靠它：上面的 `commit_tx` 已经把球 / 管道 / 水写进
+        // WAL 并同步落盘。flush 刷的是**索引派生物**，丢了能从 WAL 重建。
+        // 所以按 `flush_every_n` 降频（默认 100）。
+        let every = self.flush_every_n.load(Ordering::Relaxed);
+        let written = pending > 0 || !to_delete.is_empty();
+        if every == 0 || (written && self.writes_since_flush.load(Ordering::Relaxed) >= every) {
+            db.flush()
+                .map_err(|e| StorageError::Io(format!("[TRIVIUM_FLUSH] {e}")))?;
+            self.writes_since_flush.store(0, Ordering::Relaxed);
+        }
 
         // 条目 78「版本冲突重算」：只要有 ball/pipe 变更就递增版本。
         // 写版本文件失败不阻断——版本号是「检测并发冲突」的优化，

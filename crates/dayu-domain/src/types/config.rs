@@ -368,6 +368,19 @@ pub struct Config {
     /// **没有默认值**：两者都缺时 `init` 直接报错，不会静默落到当前工作目录。
     /// 测试环境统一指向 `test/` 下，避免污染仓库根。
     pub db_path: Option<String>,
+    /// 每多少次写事务才真正把 TriviumDB 的索引落盘。`0` = 每次都刷。
+    ///
+    /// TriviumDB 的 `flush()` **无条件全量重写**全部文件（`.vec` / `.pld` /
+    /// `.gidx` / `.quiver` / `.tdb`），555 MB 的库一次要 2.8-5.0 秒，
+    /// 即使一个字节都没改。回放每轮调一次，归档耗时就被这 3 秒吃掉。
+    ///
+    /// 但 `flush()` 刷的是**派生物**：记忆本体（球 / 管道 / 水）走 WAL，
+    /// `upsert_ball` 内部已同步落盘。延迟刷不丢记忆，最坏情况是进程崩溃
+    /// 后重启时重建索引（86000 球约 3-5 秒）。
+    ///
+    /// 默认 100：摊销 30 ms/轮，占单轮归档 ~350 ms 的 8%；崩溃最多丢
+    /// 100 次写入的索引增量，远低于 `needs_rebuild` 的 25% 阈值。
+    pub storage_flush_every_n: u64,
 
     // --- 可观测性参数 ---
     /// 日志与指标输出目录（相对进程工作目录或绝对路径）
@@ -1171,6 +1184,7 @@ impl Default for Config {
             source_bonus: 0.2,
             source_cap: 2.0,
             db_path: None,
+            storage_flush_every_n: 100,
             log_dir: "logs".to_string(),
             log_level: "info".to_string(),
             log_retention_days: 7,
