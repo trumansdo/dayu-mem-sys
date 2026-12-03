@@ -16,6 +16,7 @@ import type {
   PreStepDecisionLike,
   PreStepHandler,
   SessionEventLike,
+  ToolDefinitionLike,
   ToolExecutionLike,
   ToolResultLike,
 } from '../../src/types.ts'
@@ -27,6 +28,16 @@ export class FakeContext implements ContextLike {
   readonly handlers = new Map<string, AnyHandler[]>()
   /** 插件写进 `ctx.logger.warn` 的内容 */
   readonly warnings: string[] = []
+  /** 插件注册的工具（名 → 定义） */
+  readonly registeredTools = new Map<string, ToolDefinitionLike>()
+
+  /** 模拟 `ctx.tools`：注册表存下定义，测试直接调 `execute` */
+  readonly tools = {
+    register: (definition: ToolDefinitionLike): void => {
+      this.registeredTools.set(definition.name, definition)
+    },
+  }
+
   readonly logger = {
     warn: (msg: string): void => {
       this.warnings.push(msg)

@@ -264,6 +264,7 @@ flush(ms)     → 逐条发送，累计耗时超过 ms 则停止
 | **H3 消息事件** | `session/event` | `payload.role === 'user'` 时 `client.resetTrace()`（新一轮的链路 id）；push 到 queue |
 | **H4 工具结果** | `tools/post-execute` | waterfall 形态：`await next()` 拿到 decision，**原值返回**；旁路提炼入队 |
 | **H5 轮次结束** | `agent/turn-stopping` | `recallCache.clear()` + `await queue.flush(flushMs)` |
+| **工具** | `ctx.tools.register` | `dayu_remember`：模型主动写一条记忆，直接调 `/mem/archive`（`role: 'tool'`、`turn_idx: 0`）；宿主无 `ctx.tools` 时跳过注册 |
 
 **dsh 的特殊性**：
 

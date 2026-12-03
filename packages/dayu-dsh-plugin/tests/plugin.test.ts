@@ -310,3 +310,40 @@ describe('服务不可用时的降级', () => {
     await server.close()
   })
 })
+
+describe('dayu_remember 注册', () => {
+  it('宿主提供 ctx.tools 时注册，session_id 取当前会话', async () => {
+    const server = await startMockServer({
+      '/admin/health': () => ({ body: '{"status":"ok"}' }),
+      '/mem/archive': () => ({ body: '{}' }),
+    })
+    const ctx = new FakeContext()
+    apply(ctx, { baseUrl: server.url })
+
+    // 注册发生在 apply 期间，不等 session-start
+    const tool = ctx.registeredTools.get('dayu_remember')
+    assert.ok(tool !== undefined, 'dayu_remember 应已注册')
+
+    // 会话 id 由 session/event 更新；工具用 getter 读，所以注册后仍能拿到新值
+    await ctx.emit('session/event', fakeSession('s-live'), surfaceEvent('user/message', '你好'))
+
+    const value = await tool!.execute({ content: '一条记忆' }, {}) as { ok: boolean }
+    assert.equal(value.ok, true)
+
+    const posted = [...server.calls].reverse().find(c => c.path === '/mem/archive')
+    assert.equal((posted?.body as { turn: { session_id: string } }).turn.session_id, 's-live')
+
+    await server.close()
+  })
+
+  it('宿主不提供 ctx.tools 时不注册，其余钩子照常', () => {
+    const ctx = new FakeContext()
+    // 模拟老版本 dsh：删掉 tools 字段
+    Object.defineProperty(ctx, 'tools', { value: undefined, writable: true })
+    apply(ctx, { baseUrl: 'http://127.0.0.1:1' })
+
+    assert.equal(ctx.registeredTools.size, 0)
+    assert.ok(ctx.has('agent/pre-step'), '钩子仍应注册')
+    assert.ok(ctx.has('session/event'), '钩子仍应注册')
+  })
+})

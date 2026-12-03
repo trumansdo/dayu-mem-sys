@@ -8,15 +8,15 @@
  * | `agent/pre-step` | 本轮第一步召回，把注入文本插进 `decision.messages` |
  * | `session/event` | 三种 surface 事件 → 归档队列 |
  * | `agent/session-start` | 健康检查，服务不在则本会话静默降级 |
+ * | `tools/register` | 注册 `dayu_remember`，让模型自己决定「这段值得记」 |
  *
  * **不做的事**（见 `docs/15-dsh插件嵌入方案.md` 第十节）：
  * 不切分文本、不过滤噪音、不拼注入文案、不管理 dayu-serve 进程。
  *
- * # TODO：`dayu_remember` 工具（2026-12-02）
+ * # `dayu_remember`
  *
- * 现在归档完全自动——`session/event` 把每轮对话送进队列，AI 无从选择。
- * 下一步加一个**供模型自己调用的工具**，让模型决定「这段值得记」并给一条
- * 指向内容的记忆（而不是把长文本塞进图）。
+ * 自动归档把每轮对话送进队列，模型无从选择。`dayu_remember` 补上另一半：
+ * 模型读到长文档、发现约定、被用户要求「记住这个」时，主动写一条记忆。
  *
  * 设计意图（用户 2026-12-02）：
  *
@@ -24,27 +24,23 @@
  * > 指向内容的记忆，后面它能在对话中自行回忆起「那长文本在哪」。
  *
  * 典型用法：模型读到一份 3 万字的规格文档后，不把全文送进 `/mem/archive`
- * （会被 `Tier::Huge` 判为「不是一件事」而丢弃），而是调用：
+ * （会被切分器判为「不是一件事」而丢弃），而是调用：
  *
  * ```ts
- * await ctx.tool('dayu_remember', {
+ * await ctx.tools.dayu_remember({
  *   content: 'memory-core-eval 对接规格在 test/scenarios/memory-core-eval.md，
  *             规定了 /mem/archive_batch 的请求体、错误码、超时约定',
- *   source: 'test/scenarios/memory-core-eval.md',   // 回源指针
  * })
  * ```
  *
- * 待定问题：
- *
- * 1. `source` 存成球的字段还是拼进 content？（前者要改 domain 类型与存储 schema）
- * 2. 是否需要「读回」工具，让模型按 `source` 取回原文？还是宿主自己有文件读取能力就够了？
- * 3. 与自动归档的关系：`dayu_remember` 写入的球是否要打标，避免被后续合并吃掉？
+ * 实现见 `remember.ts`。
  */
 
 import { appendFileSync } from 'node:fs'
 import { DayuClient } from './client.ts'
 import { ArchiveQueue } from './queue.ts'
 import { digest, renderDigest } from './digest.ts'
+import { createRememberTool } from './remember.ts'
 import { createPluginMessage } from './types.ts'
 import type {
   ContextLike,
@@ -247,6 +243,16 @@ export function apply(ctx: ContextLike, config: Config): void {
       ctx.logger?.warn?.(`dayu-memory: ${config.baseUrl} 不可用，本会话不注入记忆`)
     }
   })
+
+  // `dayu_remember`：让模型自己决定「这段值得记」。
+  // 与钩子共用同一个 `client`（同一个链路 id），`sessionId` 用 getter
+  // 而不是值——`session/event` 可能在注册之后才第一次触发。
+  if (ctx.tools !== undefined) {
+    ctx.tools.register(createRememberTool(client, () => sessionId))
+    dbg('已注册 dayu_remember 工具')
+  } else {
+    dbg('宿主未提供 ctx.tools，跳过 dayu_remember 注册')
+  }
 
   ctx.on('agent/pre-step', async (args: PreStepArgs, next: () => Promise<PreStepDecisionLike>) => {
     const decision = await next()

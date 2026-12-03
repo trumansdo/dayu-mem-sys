@@ -70,6 +70,33 @@ export interface PreStepArgs {
 }
 
 /**
+ * 工具定义（`ctx.tools.register` 接受的形状）。
+ *
+ * 与 `@deepseek-ai/dsh-tools` 的 `ToolDefinition` 是**结构子集**：
+ * dsh 那边还有 `finalizeContent` / `presentCall` / `presentResult` /
+ * `isConcurrencySafe` / `timeoutMs`，插件一个都不用。
+ *
+ * `parameters` 是 JSON Schema 对象根（dsh 的 `defineTool` 会编译
+ * `ParameterSchemaSpec`，手写这个形状时直接用编译后的结果）。
+ */
+export interface ToolDefinitionLike {
+  name: string
+  /** 给模型看的描述 */
+  description: string
+  parameters: {
+    type: 'object'
+    additionalProperties?: boolean
+    required?: readonly string[]
+    properties: Record<string, unknown>
+  }
+  output: {
+    schema: Record<string, unknown>
+    render(args: unknown, value: unknown): TextBlock[]
+  }
+  execute(args: unknown, exec: unknown): Promise<unknown>
+}
+
+/**
  * Cordis 插件上下文的最小面。
  *
  * `on` 的返回类型故意是 `void`：Cordis 的 `ctx.on` 返回 disposer，
@@ -87,6 +114,13 @@ export interface ContextLike {
   ): void
   on(event: 'agent/turn-stopping', handler: () => void | Promise<void>): void
   on(event: 'agent/session-start', handler: () => void | Promise<void>): void
+  /**
+   * 工具注册表。宿主不提供时（老版本 dsh / 其他宿主）工具不注册，
+   * 其余钩子照常工作——`dayu_remember` 是增强，不是必需。
+   */
+  tools?: {
+    register(definition: ToolDefinitionLike): void
+  }
   logger?: {
     warn?: (msg: string) => void
     info?: (msg: string) => void
