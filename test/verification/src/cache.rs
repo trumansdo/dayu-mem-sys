@@ -300,10 +300,15 @@ mod tests {
     use super::*;
 
     fn tmp() -> PathBuf {
+        // 不能用 `{:?}` 格式化 ThreadId——它在 Windows 上带括号（`ThreadId(2)`），
+        // 括号是文件名非法字符，`File::create` 会报 os error 5（拒绝访问）。
+        // 用进程内自增序号保证唯一。
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let p = std::env::temp_dir().join(format!(
-            "dayu-cache-test-{}-{:?}.jsonl",
+            "dayu-cache-test-{}-{}.jsonl",
             std::process::id(),
-            std::thread::current().id()
+            n
         ));
         let _ = std::fs::remove_file(&p);
         p

@@ -99,8 +99,13 @@ $env:CXX = $null
 # 不指路的话 CUDA 后端根本不会被加载，`llama-cpp-sys-2` 的 feature
 # 测试会以「CUDA backend not loaded」失败。
 $env:GGML_BACKEND_PATH = Join-Path $PSScriptRoot 'target\release'
-$env:CMAKE_GENERATOR = $null
-$env:CMAKE_MAKE_PROGRAM = $null
+# 默认清空，让 CMake 自己选 generator（Windows 上通常是 Visual Studio）。
+# 但**允许外部覆盖**：某些环境下 MSBuild 的 CUDA 任务工厂加载失败
+# （`MSB4175: 未能加载 XamlTaskFactory`），只能改用 Ninja。
+if (-not $env:DAYU_KEEP_CMAKE_GENERATOR) {
+    $env:CMAKE_GENERATOR = $null
+    $env:CMAKE_MAKE_PROGRAM = $null
+}
 
 Set-Location 'D:\code_space\rust\ztool\dayu-mem-sys'
 

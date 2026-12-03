@@ -40,6 +40,20 @@
 # x86-64-v3 是固定特性集（AVX/AVX2/BMI1/BMI2/F16C/FMA/LZCNT/MOVBE/OSXSAVE），
 # 2015 年后 Intel（Haswell+）与 2017 年后 AMD（Zen+）全部支持。
 # 本机 i7-12700H（Alder Lake）满足 v3；AVX-512 在 12 代消费级已熔断，v4 不可用。
+#
+# ## 关于静态 CRT（/MT）
+#
+# **当前不用静态 CRT，保持默认的 /MD。**
+#
+# 曾经完整跑通过一次：Rust 侧 `+crt-static`、llama.cpp 与 ggml-cuda 全部 /MT，
+# 产物不再依赖 vcruntime140.dll / msvcp140.dll。但即使用尽力气，仍然依赖
+# VCOMP140.DLL、cudart64_12.dll、cublas64_12.dll 三个外部运行时（后两个是 CUDA，
+# 静态链接会让 exe 涨 300-500 MB）。
+#
+# 权衡：目标用户基本都具备开发环境，为了少装一个 VC++ Redistributable 而承担
+# 「依赖库编译选项与上游不一致」的长期维护成本，不划算。
+#
+# 完整做法、验证数据与坑全部记在 `docs/17-静态链接与CRT.md`，需要时照着重开即可。
 
 [build]
 rustflags = [
