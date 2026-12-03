@@ -783,7 +783,6 @@ async fn recall(
                 .map(|s| s.session_idx),
             status: ball_status_str(ball.status),
             recall: RecallDiag {
-                // TODO(S4)：接入 ActivationTrace 后改为 path_relevance
                 score: sim,
                 semantic_sim: sim,
                 hop,

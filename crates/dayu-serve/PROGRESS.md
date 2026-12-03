@@ -153,7 +153,8 @@ crates/dayu-serve/src/
 
 **`request_id` = `QueryId`**：`/graph/activation/{request_id}` 靠它反查完整点亮路径（S5）。
 
-**`score` 当前 = 语义相似度**，S5 接入 `ActivationTrace` 后改为 `path_relevance`。
+**`score` = 语义相似度**：与注入排序同口径（条目 10.24 / 10.25——排序只看 `semantic_similarity`，路径折扣只进强化幅度）。
+`recall.score` 与 `recall.semantic_sim` 因此同值，不是 bug。
 
 ---
 
