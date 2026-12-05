@@ -35,11 +35,8 @@ echo "版本：$VERSION  后端：$BACKEND"
 # 运行时加载不到，静默降级到 CPU。
 #
 # embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。
-
-if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
-    echo "web/dist 不存在或为空。先跑 'just web' 构建前端，再打包。" >&2
-    exit 1
-fi
+# 开了这个特性后，`dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+# `web/dist`，所以这里不预先检查——刚 clone 下来的仓库本来就没有 dist。
 
 FEAT_ARGS=()
 if [[ "$BACKEND" == "cpu" ]]; then
@@ -53,6 +50,12 @@ source "$ROOT/scripts/env.sh"
 
 echo "编译中：cargo build --release -p dayu-cli -p dayu-serve ${FEAT_ARGS[*]:-}"
 cargo build --release -p dayu-cli -p dayu-serve "${FEAT_ARGS[@]}"
+
+# 编译后校验：build.rs 声称生成了 dist，磁盘上没东西就说明 embed 是空的。
+if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
+    echo "web/dist 缺失。dayu-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli。" >&2
+    exit 1
+fi
 
 # ---- 3. 组装目录 ----
 

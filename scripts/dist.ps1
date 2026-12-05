@@ -50,11 +50,9 @@ Write-Host "版本：$Version  后端：$Backend" -ForegroundColor Cyan
 #
 # embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。不开的话
 # 发布的 exe 里根本没有前端页面，用户打开浏览器只能看到 404。
-
-$distDir = Join-Path $Root 'web\dist'
-if (-not (Test-Path (Join-Path $distDir 'index.html'))) {
-    throw "web/dist 不存在或为空。先跑 `just web` 构建前端，再打包。"
-}
+#
+# 开了这个特性后，`dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+# `web/dist`，所以这里不预先检查——刚 clone 下来的仓库本来就没有 dist。
 
 $FeatArgs = if ($Backend -eq 'cpu') {
     @('--no-default-features', '--features', 'http,onnx,gguf,embedded-frontend')
@@ -68,6 +66,12 @@ Write-Host "编译中：cargo $($BuildArgs -join ' ')" -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'env.ps1') cargo @BuildArgs
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build 失败，退出码 $LASTEXITCODE"
+}
+
+# 编译后校验：build.rs 声称生成了 dist，磁盘上没东西就说明 embed 是空的。
+$distDir = Join-Path $Root 'web\dist'
+if (-not (Test-Path (Join-Path $distDir 'index.html'))) {
+    throw "web/dist 缺失。dayu-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli 是否就绪。"
 }
 
 # ---- 3. 组装目录 ----

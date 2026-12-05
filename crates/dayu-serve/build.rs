@@ -105,6 +105,20 @@ fn newest_mtime(dir: &Path) -> Option<SystemTime> {
 fn build_frontend(web_dir: &Path) -> Result<(), String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 
+    // [0/3] three.js 是运行时动态 import 的，必须随 dist 一起拷走。
+    // `node_modules/` 不入库，新 clone 的仓库里没有——不装就卡在第 3 步。
+    let three = web_dir.join("node_modules/three/build/three.module.js");
+    if !three.is_file() {
+        // Windows 上 `Command::new("npm")` 不会按 PATHEXT 找 `npm.cmd`，
+        // 必须写全名。`find_tool` 只扫 CARGO_HOME/bin（wasm-bindgen 在那），
+        // npm 不适用。
+        #[cfg(windows)]
+        let npm = "npm.cmd";
+        #[cfg(not(windows))]
+        let npm = "npm";
+        run(npm, &["install", "--no-audit", "--no-fund"], web_dir, "安装前端依赖")?;
+    }
+
     // [1/3] 编译到 wasm32。`web` 是独立 workspace，cwd 必须在 web 下，
     // 否则 cargo 会把它当成主 workspace 的成员、用 host target 编译而失败。
     run(&cargo, &["build", "--release", "--target", WASM_TARGET], web_dir, "编译 wasm")?;

@@ -21,6 +21,13 @@ cd "$(dirname "$0")"
 
 export PATH="/cygdrive/d/dev_program/rust/.cargo/bin:$PATH"
 
+# three.js 是运行时动态 import 的，必须随 dist 一起拷走。
+# `node_modules/` 不入库，新 clone 的仓库里没有——不装就卡在第 3 步。
+if [[ ! -f node_modules/three/build/three.module.js ]]; then
+    echo "[0/3] npm install（three.js 缺失）"
+    npm install --no-audit --no-fund
+fi
+
 TARGET=wasm32-unknown-unknown
 OUT=dist
 # `web` 不在 workspace 成员里（要单独编到 wasm32，不能跟着主 workspace 走
