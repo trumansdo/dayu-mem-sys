@@ -391,3 +391,36 @@ git add -A && git commit -F .commit_msg.txt
 写文档、改注释、回答"为什么这样设计"时，先 `grep` 确认符号名和文件路径。
 本仓库的 `AGENTS.md` 初稿就把 `embedding_gguf_encode_archs` 写成了
 `embedding_encode_archs`——凭印象写的名字不存在，读者照着找会白费时间。
+
+### 12.4 临时产物一律落在 `target/`
+
+**开发过程中产生的、可随时删除且无影响的临时文件，只能放在 `target/` 下。**
+
+`target/` 已经被 `cargo clean` 和 `.gitignore` 覆盖，是天然的垃圾场。
+散落在别处的东西——仓库根的 `_cmbuild.log`、`probe.py`、`dump.json`、
+`test-output.txt`——会出现在 `git status` 里、被误提交、被后来的人当成
+有用资产保留下来。
+
+```bash
+# 对
+cargo build > target/_build.log 2>&1
+python probe.py > target/probe.out
+
+# 错
+cargo build > _cmbuild.log 2>&1
+```
+
+Cargo 自己的 build script 产物本来就在 `target/{debug,release}/build/`，
+不需要额外处理。
+
+**这条规则不适用于运行时产物。** 它们是用户数据，有独立位置（第 5 节）：
+
+| 类别 | 位置 | 删了会怎样 |
+|:--|:--|:--|
+| 临时调试产物 | `target/` | 无影响 |
+| 库文件 | `<install_root>/out/serve-store/*.tdb` | 记忆全丢 |
+| 日志 | `<install_root>/logs/` | 历史丢失 |
+| 测试产物 | `test/artifacts/<run>/` | 该次运行记录丢失 |
+
+`test/artifacts/` 虽然也是"可整目录删除"，但它的价值在于**事后对比**
+（不同配置下的注入长度、召回耗时），不属于「临时调试产物」。
