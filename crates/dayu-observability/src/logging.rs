@@ -8,8 +8,9 @@
 //! 指标与日志分流的意义：日志是给人 `rg` 的证据链，指标是给 `jq`/pandas 聚合的数值流，
 //! 两者保留周期与采样策略不同，混在一个文件里会让两边都难用。
 
+use std::io::Write;
 use std::path::Path;
-use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
@@ -37,9 +38,35 @@ pub enum InitError {
 ///
 /// 持有 `WorkerGuard` 以保证非阻塞写入线程在进程退出前把缓冲刷到磁盘。
 /// **必须在 `main` / `init` 作用域内长期存活**，提前 drop 会丢尾部日志。
+///
+/// `WorkerGuard` 只在 drop 时刷缓冲，而测试进程把 guard 存在 `static` 里
+/// 永不 drop——所以额外持有一份 `NonBlocking`，用 [`flush`](Self::flush)
+/// 手动触发。长时间运行的服务（日志量大、缓冲自然写满）不需要它，
+/// 但短命进程（测试、CLI）不加就是空文件。
 pub struct ObservabilityGuard {
     _log_guard: WorkerGuard,
+    // `NonBlocking` 的 `flush` 是 `Write::flush(&mut self)`，
+    // 而 `flush` 要在 `&self` 上调，所以包一层 Mutex。
+    log_writer: std::sync::Mutex<NonBlocking>,
     _metrics_guard: Option<WorkerGuard>,
+    metrics_writer: Option<std::sync::Mutex<NonBlocking>>,
+}
+
+impl ObservabilityGuard {
+    /// 把非阻塞缓冲刷到磁盘
+    ///
+    /// 幂等，可重复调用。进程退出前调用一次即可；不调用也不会丢
+    /// 已经写满的缓冲，只丢残余部分。
+    pub fn flush(&self) {
+        if let Ok(mut w) = self.log_writer.lock() {
+            let _ = w.flush();
+        }
+        if let Some(m) = &self.metrics_writer {
+            if let Ok(mut w) = m.lock() {
+                let _ = w.flush();
+            }
+        }
+    }
 }
 
 /// 按配置初始化日志与指标输出
@@ -80,7 +107,7 @@ pub fn init(
 
     let file_layer = tracing_subscriber::fmt::layer()
         .json()
-        .with_writer(log_writer)
+        .with_writer(log_writer.clone())
         .with_ansi(false)
         .with_filter(filter_fn(|meta| meta.target() != METRIC_TARGET))
         .with_filter(filter.clone());
@@ -91,7 +118,7 @@ pub fn init(
         .with_filter(filter);
 
     // --- 指标文件：只收指标事件 ---
-    let (metrics_layer, metrics_guard) = if metrics_enabled {
+    let (metrics_layer, metrics_guard, metrics_writer) = if metrics_enabled {
         let appender = RollingFileAppender::builder()
             .rotation(Rotation::DAILY)
             .filename_prefix("metrics")
@@ -103,12 +130,12 @@ pub fn init(
         // 否则指标事件里的 `qid` 等 span 上下文会全部丢失。
         let layer = tracing_subscriber::fmt::layer()
             .json()
-            .with_writer(writer)
+            .with_writer(writer.clone())
             .with_ansi(false)
             .with_filter(filter_fn(|meta| meta.is_span() || meta.target() == METRIC_TARGET));
-        (Some(layer), Some(guard))
+        (Some(layer), Some(guard), Some(writer))
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     tracing_subscriber::registry()
@@ -120,7 +147,9 @@ pub fn init(
 
     Ok(ObservabilityGuard {
         _log_guard: log_guard,
+        log_writer: std::sync::Mutex::new(log_writer),
         _metrics_guard: metrics_guard,
+        metrics_writer: metrics_writer.map(std::sync::Mutex::new),
     })
 }
 

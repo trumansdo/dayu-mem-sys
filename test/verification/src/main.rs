@@ -67,7 +67,9 @@ enum Cmd {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    match cli.cmd {
+    // 日志是非阻塞写入，guard 存在 `static` 里永不 drop，
+    // 不显式 flush 一次，`logs/dayu.*.log` 会是 0 字节。
+    let result = match cli.cmd {
         Cmd::List => cmd_list(),
         Cmd::Info { name } => cmd_info(&name),
         Cmd::Smoke { name, args } => run_kind(Kind::Smoke, &format!("smoke-{name}"), &args),
@@ -75,7 +77,9 @@ fn main() -> Result<()> {
         Cmd::Eval { name, args } => run_kind(Kind::Eval, &format!("eval-{name}"), &args),
         Cmd::Scenario { name, args } => run_kind(Kind::Scenario, &format!("scenario-{name}"), &args),
         Cmd::Tools { name, args } => dayu_verification::tools::dispatch(&name, &args),
-    }
+    };
+    dayu_verification::logging::flush();
+    result
 }
 
 fn cmd_list() -> Result<()> {

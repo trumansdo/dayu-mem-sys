@@ -14,6 +14,7 @@ pub mod corpus_data;
 pub mod dataset;
 pub mod eval;
 pub mod harness;
+pub mod logging;
 pub mod paths;
 pub mod scenario;
 pub mod smoke;

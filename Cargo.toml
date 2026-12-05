@@ -41,7 +41,10 @@ tokio = { version = "1", features = ["rt", "macros"] }
 ort = { version = "2.0.0-rc.15", features = ["load-dynamic"] }
 # 默认 feature 里的 `onig` 会拉 onig_sys（C 语言 oniguruma），在 Windows +
 # rust-lld + 新版 UCRT 下因 `__imp_realloc` / `__imp_strcat_s` 符号不匹配而链接失败。
-# 换成纯 Rust 的 `fancy-regex`（tokenizers 要求 onig 或 fancy-regex 二选一），
-# 保留 `esaxx_fast`（Unigram 分词加速，C++ 但不碰 UCRT 符号）。
-tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex", "esaxx_fast"] }
+# 换成纯 Rust 的 `fancy-regex`（tokenizers 要求 onig 或 fancy-regex 二选一）。
+#
+# 不启用 `esaxx_fast`：它拉的 esaxx-rs 的 build.rs 硬编码 `/MT`（静态 CRT），
+# 而 llama-cpp-sys-2 是 `/MD`，同一个 exe 里不能混用，链接器会报 LNK2038。
+# 不用它只是 Unigram 训练慢一点，我们只做推理，不训练。
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 ndarray = "0.17"

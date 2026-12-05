@@ -12,7 +12,7 @@ tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }
 # 真实 token 计数：中文 1 字 ≈ 1.5 token，用字符数会把 350 字符算成 350 token，
 # 实际可能 500+，直接顶到 512 上限外。
-tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+tokenizers = { workspace = true }
 async-trait = "0.1"
 
 [dev-dependencies]
