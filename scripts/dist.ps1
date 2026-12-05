@@ -47,11 +47,19 @@ Write-Host "版本：$Version  后端：$Backend" -ForegroundColor Cyan
 #
 # 复用 env.ps1：它已经把 PATH / INCLUDE / LIB / GGML_BACKEND_PATH 都设好了。
 # 不重复一份环境准备，否则两处路径常量迟早不同步。
+#
+# embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。不开的话
+# 发布的 exe 里根本没有前端页面，用户打开浏览器只能看到 404。
+
+$distDir = Join-Path $Root 'web\dist'
+if (-not (Test-Path (Join-Path $distDir 'index.html'))) {
+    throw "web/dist 不存在或为空。先跑 `just web` 构建前端，再打包。"
+}
 
 $FeatArgs = if ($Backend -eq 'cpu') {
-    @('--no-default-features', '--features', 'http,onnx,gguf')
+    @('--no-default-features', '--features', 'http,onnx,gguf,embedded-frontend')
 } else {
-    @()
+    @('--features', 'embedded-frontend')
 }
 
 $BuildArgs = @('build', '--release', '-p', 'dayu-cli', '-p', 'dayu-serve') + $FeatArgs

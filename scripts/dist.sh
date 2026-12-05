@@ -33,10 +33,19 @@ echo "版本：$VERSION  后端：$BACKEND"
 #
 # source env.sh 而不是直接 cargo：它设 GGML_BACKEND_PATH，否则 CUDA 后端
 # 运行时加载不到，静默降级到 CPU。
+#
+# embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。
+
+if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
+    echo "web/dist 不存在或为空。先跑 'just web' 构建前端，再打包。" >&2
+    exit 1
+fi
 
 FEAT_ARGS=()
 if [[ "$BACKEND" == "cpu" ]]; then
-    FEAT_ARGS=(--no-default-features --features http,onnx,gguf)
+    FEAT_ARGS=(--no-default-features --features http,onnx,gguf,embedded-frontend)
+else
+    FEAT_ARGS=(--features embedded-frontend)
 fi
 
 # shellcheck disable=SC1091

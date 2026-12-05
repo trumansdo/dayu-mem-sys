@@ -23,9 +23,17 @@ pub async fn run(reg: Arc<Registry>, addr: SocketAddr, frontend: Option<PathBuf>
 
     announce_ready(port)?;
 
+    // 前端资源的来源分两种，日志要说清楚，否则看日志的人会以为
+    // 「前端资源：」后面空着是出了 bug。
+    #[cfg(feature = "embedded-frontend")]
+    if frontend.is_some() {
+        tracing::info!("前端资源：编译期嵌入二进制");
+    }
+    #[cfg(not(feature = "embedded-frontend"))]
     if let Some(dist) = &frontend {
         tracing::info!("前端资源：{}", dist.display());
     }
+
     axum::serve(listener, api::router(Arc::clone(&reg), frontend))
         .with_graceful_shutdown(shutdown_signal())
         .await

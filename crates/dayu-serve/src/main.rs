@@ -100,9 +100,18 @@ async fn main() -> anyhow::Result<()> {
     // 离线巩固的定时调度（`consolidation.enabled = false` 时直接返回 None）
     let _consolidator = consolidate::spawn(Arc::clone(&reg));
 
-    // 前端资源目录：预设开启前端时挂 `web/dist`
-    let frontend = resolved
-        .frontend
-        .then(|| PathBuf::from("web/dist"));
+    // 前端资源目录
+    //
+    // `embedded-frontend` 开启时，`web/dist` 的全部文件在编译期被 RustEmbed
+    // 打进二进制（见 `lib.rs` 的 `Assets`），运行时不需要任何目录。此时
+    // `frontend` 只作「要不要挂前端路由」的开关，用空 `PathBuf` 表示。
+    //
+    // 未开启时（`--no-default-features` 的裁剪构建），从 CWD 下的
+    // `web/dist` 提供，仅供开发期 `trunk serve` 之外的场景使用。
+    #[cfg(feature = "embedded-frontend")]
+    let frontend = resolved.frontend.then(PathBuf::new);
+    #[cfg(not(feature = "embedded-frontend"))]
+    let frontend = resolved.frontend.then(|| PathBuf::from("web/dist"));
+
     server::run(reg, resolved.listen, frontend).await
 }
