@@ -187,11 +187,6 @@ enum Commands {
     /// # 输出
     ///
     /// `total / skipped / reembedded / failed`
-    /// 库元数据操作（嵌入模型指纹）
-    Meta {
-        #[command(subcommand)]
-        action: MetaAction,
-    },
     Reembed {
         /// 只统计不写回（新库不会被创建）
         #[arg(long)]
@@ -202,6 +197,11 @@ enum Commands {
         /// 新库路径。省略时生成 `{store}.reembed-{时间戳}`
         #[arg(long)]
         to: Option<String>,
+    },
+    /// 库元数据操作（嵌入模型指纹）
+    Meta {
+        #[command(subcommand)]
+        action: MetaAction,
     },
 }
 

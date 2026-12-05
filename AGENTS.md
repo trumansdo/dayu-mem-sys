@@ -1,0 +1,333 @@
+# AGENTS.md · 大禹水利记忆网络
+
+面向在本仓库工作的 AI 与开发者。所有内容都能在代码或 `docs/` 里找到出处，
+没有出处的判断不写进来。
+
+---
+
+## 1. 这是什么
+
+一个长期记忆系统。核心隐喻是水利工程：
+
+| 概念 | 代码里的名字 | 含义 |
+|:--|:--|:--|
+| 球 | `Ball` | 一条记忆。`size` 是强度，`activation` 是当前激活量 |
+| 管道 | `Pipe` | 球与球之间的无向关联，权重 `w` |
+| 水 | 激活量 | 注入时的流动介质，只在内存里流，不写库 |
+| 流动 | `dayu_flow::flow` | 从起始球注水、逐跳传播，只点亮不写入 |
+| 结算 | `dayu_flow::settle` | 流动结束后决定哪些球被想起、如何渲染成注入块 |
+
+完整设计见 `docs/03-大禹水利记忆系统-设计说明文档.md` 与 `docs/01-概念确认条目表.md`。
+
+---
+
+## 2. 构建环境（Windows）
+
+`scripts/env.ps1` 里硬编码了本机路径，**换机器必须改这里**：
+
+```powershell
+$VsRoot  = 'D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+$MsvcVer = '14.40.33807'
+$SdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+$SdkVer  = '10.0.22621.0'
+$env:LIBCLANG_PATH = 'D:\Program Files\LLVM\bin'
+```
+
+`env.ps1` 做四件事：设 `PATH`（MSVC link.exe）、`INCLUDE`、`LIB`、
+`GGML_BACKEND_PATH`。**不设 `GGML_BACKEND_PATH` 的话，CUDA 后端会在运行时
+静默降级到 CPU**——`ggml_backend_load_all()` 只在 exe 目录和这个变量里找
+`ggml-cuda.dll`。
+
+`GGML_BACKEND_PATH` 同时包含 `target/release` 与 `target/debug`，因为
+`cargo test` 的 exe 在 `target/debug/deps/` 而 dll 在 `target/release/`。
+
+Rust 1.94.1，edition 2024。
+
+---
+
+## 3. 构建与测试
+
+**一律走 `just`，不要直接 `cargo`。** `just` 的每个任务都经过
+`_cargo` 这个私有配方，它负责 `source scripts/env.ps1`。
+
+```bash
+just check          # cargo check -p dayu-embedding --features gguf
+just check-ws       # cargo check --workspace
+just test           # cargo test -p dayu-embedding --features gguf
+just test-ws        # cargo test --workspace --exclude dayu-cli
+just test-rust      # cargo test -p dayu-verification
+just test-run <args>  # cargo run -p dayu-verification -- <args>
+just clippy         # cargo clippy --workspace --all-targets -- -D warnings
+just build          # cargo build -p dayu-embedding --features gguf
+just serve          # cargo build -p dayu-serve --release --features gguf
+just dist           # 打包 CUDA 版发布包
+just dist-cpu       # 打包 CPU 版发布包
+```
+
+`dayu-cli` 被排除在 `test-ws` 之外，原因见第 7 节第 1 条。
+
+其他实验性任务（`justfile` 里都有定义）：`probe`（判别器选项概率分布）、
+`compare`（余弦规则 vs 决策模型）、`corpus-eval`（端到端语料评测）、
+`example`（GGUF 演示）。
+
+---
+
+## 4. crate 分层
+
+依赖方向严格单向，上层不反向依赖下层。
+
+```
+dayu-domain        领域类型 + 所有抽象 trait。零业务逻辑，不依赖任何 dayu crate
+  ├── dayu-storage      TriviumStorage（TriviumDB 三模引擎，唯一实现）
+  ├── dayu-embedding    GGUF / ONNX / LMStudio / Hash 四种后端
+  ├── dayu-lexical      BM25 词面索引持久化
+  ├── dayu-chunk        文本切分
+  ├── dayu-config       TOML → ConfigSnapshot → arc-swap 热更新
+  ├── dayu-observability 指标 / 日志 / 诊断规则
+  ├── dayu-judge        判别器（rule / decision-model 两种后端）
+  └── dayu-flow         流动 + 结算引擎
+        └── dayu-core       门面：DayuCore 是唯一入口
+              ├── dayu-serve    HTTP + 前端
+              ├── dayu-cli      离线巩固工具（bin 名 dayu-cli，发布时改名 dayu.exe）
+              └── dayu-testkit  测试夹具
+```
+
+`test/corpus-gen` 与 `test/verification` 也在 workspace 里，但它们是
+**可执行逻辑**不是库，见第 6 节。
+
+---
+
+## 5. 路径约定
+
+一切路径以 **`install_root`** 为基准，不是 CWD。
+
+```rust
+// crates/dayu-config/src/paths.rs
+pub fn install_root() -> PathBuf   // 从 current_exe() 向上找 config.toml
+                                   // 或 config/default.toml，最多 8 层
+pub fn resolve(p: &Path) -> PathBuf // 绝对路径原样返回，相对路径拼 install_root()
+```
+
+开发形态（仓库里）：`install_root` = 仓库根，因为根下有 `config/default.toml`。
+发布形态（解压后）：`install_root` = 解压根目录，因为根下有 `config.toml`。
+
+| 产物 | 位置 | 由谁创建 |
+|:--|:--|:--|
+| 日志 | `<install_root>/logs/dayu.YYYY-MM-DD.log` | `dayu_observability::init` |
+| 指标 | `<install_root>/logs/metrics.YYYY-MM-DD.jsonl` | 同上 |
+| serve 的库 | `<install_root>/out/serve-store` | `preset.rs:71` |
+| cli 的库 | `<install_root>/out/dayu-store` | `dayu-cli/src/main.rs` 默认值 |
+
+`TriviumDB` **只建库文件不建父目录**，所以 `open_store` 开头会
+`create_dir_all(parent)`。`dayu-cli` 在算完 `store_path` 后也立刻建一次，
+因为配置审计（`audit::check_and_record`）早于开库。
+
+配置里的 `log_dir` / `db_path` 允许写相对路径，`paths::resolve` 负责解析。
+
+---
+
+## 6. 测试体系
+
+```
+test/verification/   可执行逻辑（分层：smoke / bench / eval / scenario / tools）
+test/data/           数据资产（跨运行存活，可复用，删了要重算）
+test/config/         配置（base.toml + profiles + scenarios 声明）
+test/artifacts/      运行产物（每次运行一个自包含目录，整目录可删）
+test/logs/           跨运行的日志汇总（只有长期库场景写这里）
+```
+
+`test/verification/src/paths.rs` 是这些位置的唯一来源，别在别处硬编码。
+
+**两种 logs 的边界**只有一条判据：**日志的寿命等于它记录的库的寿命**。
+
+| 库 | 日志 | 入口 |
+|:--|:--|:--|
+| `artifacts/<run>/db/`（每次新建） | `artifacts/<run>/logs/` | `Harness::init` |
+| `data/longterm/main.tdb`（固定复用） | `test/logs/` | `Harness::init_longterm` |
+
+新增场景一律用 `Harness::init`。
+
+日志是**进程级**资源（`tracing_subscriber::init` 只能装一次），
+`test/verification/src/logging.rs` 用 `OnceLock` 保证只装一次，
+目录取**第一个调用者**传的。目录优先级：
+`init_once(Some(&path))` 参数 > `DAYU_TEST_LOG_DIR` 环境变量 >
+`test/artifacts/_logs/<stamp>/`。
+
+---
+
+## 7. 踩过的坑（改代码前必读）
+
+### 7.1 `esaxx_fast` 与 `onig` 会炸链接
+
+```
+LNK2038: RuntimeLibrary 的值"MD_DynamicRelease"不匹配"MT_StaticRelease"
+  (libesaxx_rs(esaxx.o) 中)
+```
+
+`tokenizers` 的 `esaxx_fast` 特性拉入 `esaxx-rs`，它的 build.rs 硬编码
+`/MT`；`llama-cpp-sys-2` 默认 `/MD`。同一 exe 内 CRT 不能混用。
+
+`dayu-chunk` 曾单独写 `features = ["onig"]`，与 workspace 的 `fancy-regex`
+**合并**后又拉进 `onig_sys`（C 语言 oniguruma），同样 `/MT`。
+
+现状：workspace 只留 `fancy-regex`，`dayu-chunk` 写 `tokenizers = { workspace = true }`。
+**不要加回 `esaxx_fast` / `onig` / `default-features`。**
+
+### 7.2 decoder 模型必须走 `decode()`，encoder 模型必须走 `encode()`
+
+`ctx.encode()` 会构建 `LLM_GRAPH_TYPE_ENCODER` 图。Qwen3 是 decoder-only，
+没实现这张图 → `process_ubatch` 拿到空图 → `sched_reserve` 解引用空指针 →
+**无日志的 `STATUS_ACCESS_VIOLATION`**。
+
+不能用 `llama_model_has_encoder()` 作判据：它只认 `T5` / `T5ENCODER` /
+`EAGLE3` / `DFLASH`，BERT 不在白名单但 BERT 确实走 `encode`。
+
+`gguf.rs` 用 `general.architecture` 元数据判定，名单在两处保持一致：
+`GgufConfig::default()` 里的 `DEFAULT_ENCODE_ARCHS`（`gguf.rs:151`）与
+`Config::embedding_gguf_encode_archs`（`config.rs:306`，`dayu-core` 会用它
+覆盖前者）：
+
+```
+bert / nomic-bert / nomic-bert-moe / jina-bert-v2 /
+xlm-roberta / distilbert / eurobert / eurobert2 / t5encoder
+```
+
+`should_encode(mode, arch, whitelist)`（`gguf.rs:126`）是纯函数，
+`call_mode` 为 `auto` 时查表，为 `encode` / `decode` 时直接听配置。
+两处调用点（`encode_single` / `encode_multi`）都走它。
+
+### 7.3 `embedded-frontend` 不在默认特性里
+
+```toml
+# crates/dayu-serve/Cargo.toml
+default = ["http"]
+```
+
+不开这个特性，`api.rs` 会走 `ServeDir::new(dist)` 分支，从磁盘读
+`web/dist`。发布包里没有这个目录，用户打开浏览器是 404。
+
+`scripts/dist.ps1` / `dist.sh` 显式加 `--features embedded-frontend`。
+开了之后 `crates/dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+`web/dist`——所以 **`web/dist` 是构建产物，不是源文件**。
+
+### 7.4 前端构建依赖 `node_modules`
+
+`web/build.sh` 与 `build.rs` 第 3 步都要拷
+`node_modules/three/build/three.module.js`（three.js 是运行时动态 import 的）。
+`node_modules` 不入库，两处都已加「缺失则 `npm install`」。
+Windows 上 `Command::new("npm")` 不按 PATHEXT 找 `npm.cmd`，必须写全名。
+
+### 7.5 日志必须显式 flush
+
+`WorkerGuard` 只在 drop 时刷缓冲。测试把 guard 存在 `static` 里永不 drop，
+所以 `ObservabilityGuard` 提供 `flush()`，`dayu-verification/src/main.rs`
+退出前调一次。不调的话 `dayu.*.log` 会是 0 字节。
+
+### 7.6 encoder 要求 `n_ubatch >= n_tokens`
+
+```cpp
+GGML_ASSERT(cparams.n_ubatch >= n_tokens && "encoder requires n_ubatch >= n_tokens");
+```
+
+超长输入必须在 tokenize 后 `truncate(MAX_UBATCH)`。
+
+### 7.7 `--store` 之类的路径参数必须走 `paths::resolve`
+
+`dayu-cli` 的 `--store` 曾经是裸相对路径 `store.tdb`，与 `dayu-serve` 的
+`out/serve-store` 不是同一个库。发布后用户跑 `dayu consolidate` 改的东西
+网页上看不到。
+
+---
+
+## 8. 发布
+
+```bash
+just dist        # CUDA
+just dist-cpu    # CPU
+```
+
+产物：`dist/dayu-mem-v<版本>-win64-<backend>.zip`
+
+```
+dayu-mem-v0.1.0-win64-cuda/
+  bin/dayu.exe              ← 由 dayu-cli.exe 改名
+  bin/dayu-serve.exe
+  config.toml               ← 由 config/default.toml 文本替换生成，保留注释
+  models/README.md          ← 模型不入包，用户自备
+  README.md
+  LICENSE
+```
+
+`config.toml` 的替换规则在 `scripts/dist.ps1`：`embedding_backend` 改 `gguf`、
+`embedding_gguf_path` 指向 `models/Qwen3-Embedding-0.6B-Q8_0.gguf`、
+取消 `embedding_dim` 的注释。
+
+模型文件（632 MB）**不进 git，不进发布包**。
+
+---
+
+## 9. 文档索引
+
+`docs/` 下按主题编号，每个主题有 `NN-logNN-*.md` 形式的实验记录：
+
+| 编号 | 主题 |
+|:--|:--|
+| 01 / 02 | 概念确认条目表与逐条说明（**改行为前先查这里**） |
+| 03 | 设计说明 |
+| 04 | 技术方案 |
+| 05 | 流动算法 |
+| 06 | 相关性三通道（+ 4 篇 log：多向量实测、MaxSim、词面索引、LoCoMo） |
+| 07 | 结算与注入 |
+| 08 | 切分（+ 6 篇 log） |
+| 09 | 判别器 |
+| 10 | 建球与合并（+ 2 篇 log） |
+| 11 | 存储 |
+| 12 | 可观测性 |
+| 13 | 嵌入后端（+ 1 篇 log） |
+| 14 | 测试体系 |
+| 15 | agent 侧插件嵌入方案 |
+| 16 | 配置与调参 |
+| 17 | 静态链接与 CRT |
+| 任务与进度 | 阶段划分与历史 |
+
+`PROGRESS.md`（仓库根）是 `dayu-serve` 的阶段表（S0–S10）。
+
+---
+
+## 10. 提交
+
+Git 是 Windows 版，中文 commit message 在命令行直接传会乱码。约定：
+
+```bash
+cat > .commit_msg.txt <<'EOF'
+type(scope): 一句话
+
+正文
+EOF
+git add -A && git commit -F .commit_msg.txt
+```
+
+`.commit_msg.txt` 已在 `.gitignore` 里。
+
+`.gitignore` 覆盖的运行时产物：`target/`、`/out/`、`logs/`、`*.tdb`、
+`*.tdb.*`、`/dist`、`web/dist`、`web/target`、`web/node_modules`、
+`test/artifacts/`、`test/data/*`（例外见文件内注释）、`models/`、`weights/`。
+
+**`out/` 是整目录忽略的**——里面 `.config_snapshot.config_snapshot.json`
+不带 `.tdb` 后缀，曾经绕过 `*.tdb.*` 规则被误提交。
+
+---
+
+## 11. 交互约定
+
+- `dayu-serve --preset`：`eval`（默认，端口 0、无锁、无前端）/
+  `visual`（7788、单实例锁、嵌前端）/ `serve`（7788、单实例锁、无前端）。
+- `dayu-cli` 子命令：`summaries` / `abstractions` / `merge` / `split` /
+  `archive` / `decay-pipes` / `diagnose` / `scenario` / `meta`（含 `adopt` /
+  `show`）/ `reembed`。
+- 注意 `Commands` 的 doc comment 容易错位：`Reembed` 的文档很长（实现步骤、
+  待定、输出格式），曾经被写到 `Meta` 头上，导致 `--help` 里 `meta` 显示
+  「重建向量」而 `reembed` 没有描述。改 enum 时注意注释归属。
+- 所有 HTTP 接口在 `crates/dayu-serve/src/api/`（`mem.rs` / `admin.rs` /
+  `graph.rs` / `dto.rs`），`/mem/*` 是记忆读写，`/admin/*` 是运维，
+  `/graph/*` 是可视化数据。
