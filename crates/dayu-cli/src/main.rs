@@ -35,6 +35,18 @@ struct Cli {
     #[arg(short, long, default_value = "store.tdb")]
     store: PathBuf,
 
+    /// 日志目录；相对路径基于安装根目录（`config.toml` 所在目录）
+    ///
+    /// 不传则用配置文件里的 `log_dir`，再没有就是 `logs`。
+    #[arg(long)]
+    log_dir: Option<PathBuf>,
+
+    /// 日志级别（`info` / `debug` / `info,dayu_flow=debug` 这类 EnvFilter 语法）
+    ///
+    /// 不传则用配置文件里的 `log_level`。
+    #[arg(long)]
+    log_level: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -212,21 +224,52 @@ enum MetaAction {
 }
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "dayu=info".into()))
-        .init();
-
     let cli = Cli::parse();
 
-    tracing::info!(config = %cli.config.display(), store = %cli.store.display(), "dayu-cli starting");
+    // --- 日志先于其他一切 ---
+    //
+    // 原来这里只有 `tracing_subscriber::fmt().init()`，只写 stdout。
+    // 用户重定向到文件或者关掉终端，日志就没了。现在统一写到
+    // `<安装根>/logs/dayu.YYYY-MM-DD.log`，同时保留控制台输出。
+    //
+    // 优先级：命令行 > config.toml > 默认值。
+    let manager = dayu_config::ConfigManager::from_file_or_default(&cli.config)?;
+    let config = manager.snapshot();
+
+    let log_dir = cli
+        .log_dir
+        .clone()
+        .or_else(|| (!config.log_dir.is_empty()).then(|| PathBuf::from(&config.log_dir)))
+        .unwrap_or_else(|| PathBuf::from("logs"));
+    let log_dir = dayu_config::paths::resolve(&log_dir);
+    let log_level = cli
+        .log_level
+        .clone()
+        .or_else(|| (!config.log_level.is_empty()).then(|| config.log_level.clone()))
+        .unwrap_or_else(|| "info".to_string());
+
+    // guard 必须活到 main 结束，否则非阻塞写入的尾部日志会丢。
+    let _log_guard = dayu_observability::init(
+        &log_dir.to_string_lossy(),
+        &log_level,
+        config.log_retention_days,
+        config.metrics_enabled,
+        config.metrics_retention_days,
+    )
+    .map_err(|e| anyhow::anyhow!("初始化日志失败（{e}）：{}", log_dir.display()))?;
+
+    tracing::info!(
+        config = %cli.config.display(),
+        store = %cli.store.display(),
+        log_dir = %log_dir.display(),
+        log_level = %log_level,
+        "dayu-cli starting"
+    );
 
     // 条目 9.7：配置变更审计（写日志文件，不进库）。
     // 放在命令分发之前——任何命令启动都该留下「这次配置和上次有什么不同」。
     if let Some(store) = cli.store.to_str() {
-        match dayu_config::audit::check_and_record(
-            &dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot(),
-            store,
-        ) {
+        match dayu_config::audit::check_and_record(&config, store) {
             Ok(Some(audit)) => tracing::info!(
                 version = audit.version,
                 changed = audit.changes.len(),

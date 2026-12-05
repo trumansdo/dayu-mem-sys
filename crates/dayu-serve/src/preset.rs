@@ -18,6 +18,10 @@ pub struct Resolved {
     pub single_instance: bool,
     /// 是否提供前端资源
     pub frontend: bool,
+    /// 日志目录（绝对路径）；`None` 表示交给配置文件
+    pub log_dir: Option<PathBuf>,
+    /// 日志级别；`None` 表示交给配置文件
+    pub log_level: Option<String>,
 }
 
 /// 选默认配置文件
@@ -70,6 +74,9 @@ impl Preset {
                 .expect("预设端口常量必须合法"),
             single_instance,
             frontend,
+            // 预设不给日志默认值：它是配置项的范畴，不是运行模式的范畴
+            log_dir: None,
+            log_level: None,
         }
     }
 }
@@ -97,6 +104,12 @@ pub fn resolve(args: &Args) -> anyhow::Result<Resolved> {
     if args.no_frontend {
         r.frontend = false;
     }
+    if let Some(d) = &args.log_dir {
+        r.log_dir = Some(d.clone());
+    }
+    if let Some(l) = &args.log_level {
+        r.log_level = Some(l.clone());
+    }
 
     Ok(r)
 }
@@ -114,6 +127,8 @@ mod tests {
             link_weight: "0.8".into(),
             single_instance: false,
             no_frontend: false,
+            log_dir: None,
+            log_level: None,
         }
     }
 

@@ -1077,6 +1077,7 @@ dependencies = [
  "dayu-embedding",
  "dayu-flow",
  "dayu-lexical",
+ "dayu-observability",
  "dayu-storage",
  "dayu-testkit",
  "futures-core",

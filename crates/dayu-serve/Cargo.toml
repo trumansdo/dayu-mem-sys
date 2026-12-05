@@ -22,6 +22,7 @@ dayu-lexical = { path = "../dayu-lexical" }
 dayu-storage = { path = "../dayu-storage" }
 dayu-config = { path = "../dayu-config" }
 dayu-embedding = { path = "../dayu-embedding" }
+dayu-observability = { path = "../dayu-observability" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
 axum = "0.8"
 serde.workspace = true

@@ -13,15 +13,9 @@ use dayu_serve::cli::{self, Args};
 use dayu_serve::preset;
 use dayu_serve::state::Registry;
 use dayu_serve::{consolidate, server};
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")))
-        .with_writer(std::io::stderr)
-        .init();
-
     let args = Args::parse();
     let link_weight = cli::parse_link_weight(&args.link_weight)?;
     let resolved = preset::resolve(&args)?;
@@ -29,6 +23,42 @@ async fn main() -> anyhow::Result<()> {
     let manager = ConfigManager::from_file(&resolved.config)
         .with_context(|| format!("加载配置失败：{}", resolved.config.display()))?;
     let config = manager.snapshot();
+
+    // --- 日志必须在其他一切之前就绪 ---
+    //
+    // 之前这里只有一行 `tracing_subscriber::fmt()...init()`，写 stderr。
+    // 发布包里用户双击 exe，日志全在控制台窗口，关窗即失。现在改成
+    // 落到 `<安装根>/logs/dayu.YYYY-MM-DD.log`（JSON，按天轮转），
+    // 同时保留控制台输出。
+    //
+    // 优先级：命令行 > config.toml > 默认值。
+    let log_dir = resolved
+        .log_dir
+        .clone()
+        .or_else(|| (!config.log_dir.is_empty()).then(|| PathBuf::from(&config.log_dir)))
+        .unwrap_or_else(|| PathBuf::from("logs"));
+    let log_dir = dayu_config::paths::resolve(&log_dir);
+    let log_level = resolved
+        .log_level
+        .clone()
+        .or_else(|| (!config.log_level.is_empty()).then(|| config.log_level.clone()))
+        .unwrap_or_else(|| "info".to_string());
+
+    // guard 必须活到 main 结束：它持有非阻塞写入线程，提前 drop 会丢尾部日志。
+    let _log_guard = dayu_observability::init(
+        &log_dir.to_string_lossy(),
+        &log_level,
+        config.log_retention_days,
+        config.metrics_enabled,
+        config.metrics_retention_days,
+    )
+    .map_err(|e| anyhow::anyhow!("初始化日志失败（{e}）：{}", log_dir.display()))?;
+
+    tracing::info!(
+        "日志就绪：dir={} level={}",
+        log_dir.display(),
+        log_level
+    );
 
     let backend = dayu_core::load_embedding_backend(&config)
         .await

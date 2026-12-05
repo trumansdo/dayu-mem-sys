@@ -54,6 +54,18 @@ pub struct Args {
     /// 强制不提供前端（预设已包含，显式开启可覆盖）
     #[arg(long)]
     pub no_frontend: bool,
+
+    /// 日志目录；相对路径基于安装根目录（`config.toml` 所在目录）
+    ///
+    /// 不传则用配置文件里的 `log_dir`，再没有就是 `logs`。
+    #[arg(long)]
+    pub log_dir: Option<PathBuf>,
+
+    /// 日志级别（`info` / `debug` / `info,dayu_flow=debug` 这类 EnvFilter 语法）
+    ///
+    /// 不传则用配置文件里的 `log_level`。
+    #[arg(long)]
+    pub log_level: Option<String>,
 }
 
 /// 解析管道粗细
