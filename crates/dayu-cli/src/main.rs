@@ -33,9 +33,9 @@ struct Cli {
 
     /// 存储文件路径（.tdb）
     ///
-    /// 相对路径基于安装根目录（`config.toml` 所在目录），与 `dayu-serve`
-    /// 的默认位置一致——两者必须打开同一个库，否则 `dayu consolidate`
-    /// 改的东西网页上看不到。不传则用 `out/dayu-store`。
+    /// 不传则用 `<安装根>/out/serve-store/human_dayu_mem.tdb`——
+    /// 与 `dayu-serve` 默认 profile 打开的是同一个库。
+    /// 相对路径基于安装根目录。
     #[arg(short, long)]
     store: Option<PathBuf>,
 
@@ -251,7 +251,7 @@ fn main() -> anyhow::Result<()> {
     let store_path = dayu_config::paths::resolve(
         &cli.store
             .clone()
-            .unwrap_or_else(|| PathBuf::from("out/dayu-store")),
+            .unwrap_or_else(dayu_config::paths::default_store_path),
     );
     // 库目录先建好：配置审计、元数据、WAL 都是往这个目录写文件，
     // 而发布形态下 `out/` 是运行时产物，解压后不存在。

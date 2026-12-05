@@ -115,8 +115,16 @@ pub fn resolve(p: &Path) -> PathBuf // 绝对路径原样返回，相对路径�
 |:--|:--|:--|
 | 日志 | `<install_root>/logs/dayu.YYYY-MM-DD.log` | `dayu_observability::init` |
 | 指标 | `<install_root>/logs/metrics.YYYY-MM-DD.jsonl` | 同上 |
-| serve 的库 | `<install_root>/out/serve-store` | `preset.rs:71` |
-| cli 的库 | `<install_root>/out/dayu-store` | `dayu-cli/src/main.rs` 默认值 |
+| 库目录 | `<install_root>/out/serve-store/` | `paths::default_store_dir()` |
+| 默认库 | `<install_root>/out/serve-store/human_dayu_mem.tdb` | `paths::default_store_path()` |
+
+**serve 与 cli 默认打开同一个库**。serve 是多 profile 的：
+`db_path(profile)` = `store_dir.join(db_file_name(profile))`，
+默认 profile 是 `human`；cli 的 `--store` 默认值就是
+`paths::default_store_path()`。这两个函数与 `DEFAULT_PROFILE`、`db_file_name`
+都定义在 `dayu-config/src/paths.rs`，**不允许在别处再写一份**——
+曾经 serve 用 `out/serve-store`、cli 用 `out/dayu-store`，
+用户跑完 `dayu merge` 在网页上什么变化都看不到。
 
 `TriviumDB` **只建库文件不建父目录**，所以 `open_store` 开头会
 `create_dir_all(parent)`。`dayu-cli` 在算完 `store_path` 后也立刻建一次，
@@ -231,11 +239,28 @@ GGML_ASSERT(cparams.n_ubatch >= n_tokens && "encoder requires n_ubatch >= n_toke
 
 超长输入必须在 tokenize 后 `truncate(MAX_UBATCH)`。
 
-### 7.7 `--store` 之类的路径参数必须走 `paths::resolve`
+### 7.7 库路径只能有一个来源
 
-`dayu-cli` 的 `--store` 曾经是裸相对路径 `store.tdb`，与 `dayu-serve` 的
-`out/serve-store` 不是同一个库。发布后用户跑 `dayu consolidate` 改的东西
-网页上看不到。
+`dayu-cli` 的 `--store` 曾经是裸相对路径 `store.tdb`，后来又改成
+`out/dayu-store`，两次都和 `dayu-serve` 的 `out/serve-store/human_dayu_mem.tdb`
+对不上。发布后用户跑 `dayu merge` 改的库网页上看不到。
+
+现在四处定义全部收敛到 `dayu-config/src/paths.rs`：
+
+```rust
+pub const DEFAULT_PROFILE: &str = "human";
+pub fn db_file_name(profile: &str) -> String   // {profile}_dayu_mem.tdb
+pub fn default_store_dir() -> PathBuf          // out/serve-store
+pub fn default_store_path() -> PathBuf         // out/serve-store/human_dayu_mem.tdb
+```
+
+`dayu-serve/src/state.rs` 用 `pub use dayu_config::paths::DEFAULT_PROFILE`
+与 `use dayu_config::paths::db_file_name`，`preset.rs` 用
+`paths::default_store_dir()`，`dayu-cli` 用 `paths::default_store_path()`。
+
+`db_file_name` 用 Unicode-aware 的 `is_alphanumeric`：`小红`、`あい`、`Ж`
+是合法文件名，不能抹成下划线——否则不同中文角色名会撞进同一个库。
+空串回落 `DEFAULT_PROFILE`。
 
 ---
 

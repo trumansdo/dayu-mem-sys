@@ -94,7 +94,10 @@ impl ProfileState {
 const EMBED_CACHE_MAX: usize = 200_000;
 
 /// 默认 profile：不指定时所有 agent 共享同一份记忆
-pub const DEFAULT_PROFILE: &str = "human";
+///
+/// 定义在 `dayu_config::paths`：`dayu-cli` 默认打开 `default_store_path()`，
+/// 必须与这里拼出的文件名一致，否则 `dayu merge` 改的库网页上看不到。
+pub use dayu_config::paths::DEFAULT_PROFILE;
 
 pub struct Registry {
     config: Arc<Config>,
@@ -600,25 +603,11 @@ fn now_unix() -> i64 {
 
 /// profile 只允许安全字符，防止 `../` 之类穿越到 store 目录外
 ///
-/// 用 Unicode-aware 的 `is_alphanumeric`：`小红`、`あい`、`Ж` 都是合法文件名，
-/// 不能因为不是 ASCII 就被抹成下划线——否则不同中文角色名会撞到同一个库。
-/// 空串回落到 `DEFAULT_PROFILE`，避免产出 `_dayu_mem.tdb` 这种无主文件。
-fn sanitize(profile: &str) -> String {
-    let s: String = profile
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
-    if s.is_empty() { DEFAULT_PROFILE.to_string() } else { s }
-}
-
 /// profile → 库文件名（不含目录）
 ///
-/// 固定中缀 `_dayu_mem` + 后缀 `.tdb`：同一 store 目录下多 profile 并存时
-/// 一眼能看出文件属于谁；`.vec` / `.wal` / `.pld.<gen>` 等伴随文件由
-/// triviumdb 自行追加。
-fn db_file_name(profile: &str) -> String {
-    format!("{}_dayu_mem.tdb", sanitize(profile))
-}
+/// 实现已移到 `dayu_config::paths::db_file_name`——`dayu-cli` 也要用它算
+/// 默认库路径，两边不能各写一份。
+use dayu_config::paths::db_file_name;
 
 /// 来源回合编码：写进 `Content.source: TurnId`，随球落库
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -654,25 +643,29 @@ mod tests {
 
     #[test]
     fn sanitize_blocks_path_traversal() {
-        assert_eq!(sanitize("../etc/passwd"), "___etc_passwd");
-        assert_eq!(sanitize("mceval-a1b2c3"), "mceval-a1b2c3");
+        assert_eq!(db_file_name("../etc/passwd"), "___etc_passwd_dayu_mem.tdb");
+        assert_eq!(db_file_name("mceval-a1b2c3"), "mceval-a1b2c3_dayu_mem.tdb");
     }
 
     /// 中文 / 日文 / 西里尔字母的 profile 名必须原样保留，
     /// 否则不同角色名会被抹成同一串下划线、撞进同一个库。
     #[test]
     fn sanitize_keeps_unicode_letters() {
-        assert_eq!(sanitize("小红"), "小红");
-        assert_eq!(sanitize("小明"), "小明");
-        assert_ne!(sanitize("小红"), sanitize("小明"), "不同中文名不得撞库");
-        assert_eq!(sanitize("あい"), "あい");
-        assert_eq!(sanitize("Ж"), "Ж");
+        assert_eq!(db_file_name("小红"), "小红_dayu_mem.tdb");
+        assert_eq!(db_file_name("小明"), "小明_dayu_mem.tdb");
+        assert_ne!(db_file_name("小红"), db_file_name("小明"), "不同中文名不得撞库");
+        assert_eq!(db_file_name("あい"), "あい_dayu_mem.tdb");
+        assert_eq!(db_file_name("Ж"), "Ж_dayu_mem.tdb");
     }
 
     #[test]
     fn sanitize_falls_back_to_default_profile() {
-        assert_eq!(sanitize(""), DEFAULT_PROFILE);
-        assert_eq!(sanitize("///"), "___", "全是非法字符时保留占位，不回落");
+        assert_eq!(db_file_name(""), format!("{DEFAULT_PROFILE}_dayu_mem.tdb"));
+        assert_eq!(
+            db_file_name("///"),
+            "____dayu_mem.tdb",
+            "全是非法字符时保留占位，不回落"
+        );
     }
 
     #[test]

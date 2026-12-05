@@ -68,7 +68,7 @@ impl Preset {
         };
         Resolved {
             config: default_config_path(self),
-            store_dir: dayu_config::paths::install_root().join("out/serve-store"),
+            store_dir: dayu_config::paths::default_store_dir(),
             listen: listen
                 .parse()
                 .expect("预设端口常量必须合法"),

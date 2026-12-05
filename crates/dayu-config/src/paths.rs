@@ -88,6 +88,38 @@ pub fn resolve(path: impl AsRef<Path>) -> PathBuf {
     install_root().join(p)
 }
 
+/// 默认 profile 名
+///
+/// serve 与 cli 必须一致，否则 `dayu merge` 改的库网页上看不到。
+pub const DEFAULT_PROFILE: &str = "human";
+
+/// 库文件名：`{profile}_dayu_mem.tdb`
+///
+/// 用 Unicode-aware 的 `is_alphanumeric`：`小红`、`あい`、`Ж` 都是合法文件名，
+/// 不能因为不是 ASCII 就被抹成下划线——否则不同中文角色名会撞到同一个库。
+/// 空串回落到 `DEFAULT_PROFILE`，避免产出 `_dayu_mem.tdb` 这种无主文件。
+pub fn db_file_name(profile: &str) -> String {
+    let safe: String = profile
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let name = if safe.is_empty() { DEFAULT_PROFILE } else { &safe };
+    format!("{name}_dayu_mem.tdb")
+}
+
+/// serve 的库目录：`<install_root>/out/serve-store`
+pub fn default_store_dir() -> PathBuf {
+    install_root().join("out/serve-store")
+}
+
+/// 默认 profile 的库文件完整路径
+///
+/// `dayu-cli` 默认打开它；`dayu-serve` 的 `store_dir` + `db_file_name(profile)`
+/// 必须拼出同一个位置。
+pub fn default_store_path() -> PathBuf {
+    default_store_dir().join(db_file_name(DEFAULT_PROFILE))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
