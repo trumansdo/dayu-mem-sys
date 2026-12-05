@@ -20,13 +20,16 @@ static GUARD: OnceLock<Option<(PathBuf, ObservabilityGuard)>> = OnceLock::new();
 
 /// 初始化进程级日志，返回本次 run 的日志目录
 ///
+/// 目录优先级：`dir` 参数 > `DAYU_TEST_LOG_DIR` > `test/artifacts/_logs/<stamp>/`。
+///
 /// 重复调用返回首次的目录。初始化失败返回 `None` 并打印到 stderr
 /// ——测试不该因为日志写不出来而失败。
-pub fn init_once() -> Option<PathBuf> {
+pub fn init_once(dir: Option<&std::path::Path>) -> Option<PathBuf> {
     GUARD
         .get_or_init(|| {
-            let dir = std::env::var_os("DAYU_TEST_LOG_DIR")
+            let dir = dir
                 .map(PathBuf::from)
+                .or_else(|| std::env::var_os("DAYU_TEST_LOG_DIR").map(PathBuf::from))
                 .unwrap_or_else(default_dir);
 
             let dir_str = dir.to_string_lossy().to_string();

@@ -457,7 +457,7 @@ fn main() -> anyhow::Result<()> {
             let config = dayu_config::ConfigManager::from_file_or_default(&cli.config)?
                 .snapshot()
                 .clone();
-            let log_dir = PathBuf::from(&config.log_dir);
+            let log_dir = log_dir.clone();
             let report = diagnose::run(&log_dir, &config)?;
             let out = if format == "text" {
                 diagnose::to_text(&report)

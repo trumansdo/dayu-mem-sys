@@ -40,9 +40,9 @@ impl Harness {
         reuse_db: bool,
     ) -> anyhow::Result<Self> {
         ensure_ort_dylib();
-        // 日志是进程级资源（subscriber 只能装一次），这里只保证装上了；
-        // 实际落盘位置由 `logging` 决定，与本次 run 的目录无关。
-        crate::logging::init_once();
+        // 日志是进程级资源（subscriber 只能装一次），目录由第一个调用的
+        // 用例决定——一个 cargo test 进程 = 一次 run。
+        crate::logging::init_once(Some(&run.log_dir()));
 
         let db_path = run.db_path();
         let log_dir = run.log_dir();
@@ -88,7 +88,7 @@ impl Harness {
     /// 长期库（跨运行存活）
     pub async fn init_longterm(overrides: impl FnOnce(&mut Config)) -> anyhow::Result<Self> {
         ensure_ort_dylib();
-        crate::logging::init_once();
+        crate::logging::init_once(Some(&paths::log_dir()));
         let db = paths::main_db();
         let run = ArtifactDir {
             name: "longterm".to_string(),
