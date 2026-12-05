@@ -31,10 +31,16 @@ struct Cli {
     #[arg(short, long, default_value = "config.toml")]
     config: PathBuf,
 
-    /// 存储文件路径（.tdb）
+    /// profile 名：决定打开哪个库
     ///
-    /// 不传则用 `<安装根>/out/serve-store/human_dayu_mem.tdb`——
-    /// 与 `dayu-serve` 默认 profile 打开的是同一个库。
+    /// 与 `dayu-serve` 是同一套概念：`<安装根>/out/serve-store/{profile}_dayu_mem.tdb`。
+    /// 不传用 `human`。与 `--store` 互斥。
+    #[arg(short = 'p', long, conflicts_with = "store")]
+    profile: Option<String>,
+
+    /// 直接指定库文件路径，覆盖 `--profile`
+    ///
+    /// 只在要操作非标准位置的库时用（比如测试产出的临时库）。
     /// 相对路径基于安装根目录。
     #[arg(short, long)]
     store: Option<PathBuf>,
@@ -246,14 +252,14 @@ fn main() -> anyhow::Result<()> {
         .or_else(|| (!config.log_dir.is_empty()).then(|| PathBuf::from(&config.log_dir)))
         .unwrap_or_else(|| PathBuf::from("logs"));
     let log_dir = dayu_config::paths::resolve(&log_dir);
-    // 默认值就是 `paths::default_store_path()`——与 `dayu-serve` 默认 profile
-    // 打开的是**同一个文件**，不是同目录下的另一个库。用户传相对路径时
-    // 也按 install_root 解析，不跟着 CWD 跑。
-    let store_path = dayu_config::paths::resolve(
-        &cli.store
-            .clone()
-            .unwrap_or_else(dayu_config::paths::default_store_path),
-    );
+    // profile 与 --store 二选一：前者是「名字」，后者是「路径」。
+    // 两个都能打开任意库，但日常只用 --profile，与 serve 的语义一致。
+    let store_path = match &cli.store {
+        Some(p) => dayu_config::paths::resolve(p),
+        None => dayu_config::paths::store_path_for(
+            cli.profile.as_deref().unwrap_or(dayu_config::paths::DEFAULT_PROFILE),
+        ),
+    };
     // 库目录先建好：配置审计、元数据、WAL 都是往这个目录写文件，
     // 而发布形态下 `out/` 是运行时产物，解压后不存在。
     if let Some(parent) = store_path.parent()

@@ -117,7 +117,15 @@ pub fn default_store_dir() -> PathBuf {
 /// `dayu-cli` 默认打开它；`dayu-serve` 的 `store_dir` + `db_file_name(profile)`
 /// 必须拼出同一个位置。
 pub fn default_store_path() -> PathBuf {
-    default_store_dir().join(db_file_name(DEFAULT_PROFILE))
+    store_path_for(DEFAULT_PROFILE)
+}
+
+/// 指定 profile 的库文件完整路径
+///
+/// 与 `dayu-serve` 的 `Registry::db_path(profile)` 同构：同一个 profile 名
+/// 在两边指向同一个文件。空串回落 `DEFAULT_PROFILE`。
+pub fn store_path_for(profile: &str) -> PathBuf {
+    default_store_dir().join(db_file_name(profile))
 }
 
 #[cfg(test)]

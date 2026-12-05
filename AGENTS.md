@@ -256,7 +256,14 @@ pub fn default_store_path() -> PathBuf         // out/serve-store/human_dayu_mem
 
 `dayu-serve/src/state.rs` 用 `pub use dayu_config::paths::DEFAULT_PROFILE`
 与 `use dayu_config::paths::db_file_name`，`preset.rs` 用
-`paths::default_store_dir()`，`dayu-cli` 用 `paths::default_store_path()`。
+`paths::default_store_dir()`，`dayu-cli` 用 `paths::store_path_for(profile)`。
+
+`dayu-cli` 选库有两种方式，互斥：
+
+```bash
+dayu -p 小红 merge          # <安装根>/out/serve-store/小红_dayu_mem.tdb
+dayu -s /tmp/x.tdb merge   # 显式路径，覆盖 --profile
+```
 
 `db_file_name` 用 Unicode-aware 的 `is_alphanumeric`：`小红`、`あい`、`Ж`
 是合法文件名，不能抹成下划线——否则不同中文角色名会撞进同一个库。
@@ -350,6 +357,9 @@ git add -A && git commit -F .commit_msg.txt
 - `dayu-cli` 子命令：`summaries` / `abstractions` / `merge` / `split` /
   `archive` / `decay-pipes` / `diagnose` / `scenario` / `meta`（含 `adopt` /
   `show`）/ `reembed`。
+- 选库两种方式，**二选一且互斥**：
+  `-p, --profile <name>`（默认 `human`，与 serve 同一套概念）或
+  `-s, --store <path>`（直接给文件路径，只在操作非标准位置的库时用）。
 - 注意 `Commands` 的 doc comment 容易错位：`Reembed` 的文档很长（实现步骤、
   待定、输出格式），曾经被写到 `Meta` 头上，导致 `--help` 里 `meta` 显示
   「重建向量」而 `reembed` 没有描述。改 enum 时注意注释归属。
