@@ -12,6 +12,7 @@ use dayu_domain::error::CoreError;
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_domain::types::Config;
 use dayu_storage::TriviumStorage;
+use std::path::Path;
 use dayu_storage::meta::StoreMeta;
 
 /// 从配置与后端维度构造期望的元数据
@@ -34,6 +35,19 @@ pub fn open_store(path: &str, config: &Config, backend: &dyn EmbeddingBackend) -
     let dim = backend.dimension();
     if dim == 0 {
         return Err(CoreError::Config("[STORE] 嵌入后端报告维度为 0，无法打开库".into()));
+    }
+    // TriviumDB 只建库文件，不建父目录。发布形态默认库在 `<安装根>/out/`，
+    // 而 `out/` 是运行时产物目录，解压后不存在。不先建目录，首次启动会报
+    // 「系统找不到指定的路径（os error 3）」。
+    if let Some(parent) = Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            CoreError::Config(format!(
+                "[STORE] 无法创建库目录 {}：{e}",
+                parent.display()
+            ))
+        })?;
     }
     let meta = expected_meta(config, dim);
     let store = TriviumStorage::open_checked(path, dim, meta.as_ref()).map_err(|e| {

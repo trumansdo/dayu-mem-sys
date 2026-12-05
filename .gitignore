@@ -102,3 +102,11 @@ _build.log
 
 # 打包产物
 /dist
+
+# 运行时产物
+#
+# `out/` 是 serve 与 cli 的默认库位置（`install_root()/out/serve-store`）。
+# 里面的 `*.config_snapshot.json` 不带 `.tdb` 后缀，逃过了 `*.tdb.*` 规则，
+# 曾经被误提交过。直接整目录忽略。
+/out/
+

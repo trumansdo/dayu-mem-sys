@@ -32,8 +32,12 @@ struct Cli {
     config: PathBuf,
 
     /// 存储文件路径（.tdb）
-    #[arg(short, long, default_value = "store.tdb")]
-    store: PathBuf,
+    ///
+    /// 相对路径基于安装根目录（`config.toml` 所在目录），与 `dayu-serve`
+    /// 的默认位置一致——两者必须打开同一个库，否则 `dayu consolidate`
+    /// 改的东西网页上看不到。不传则用 `out/dayu-store`。
+    #[arg(short, long)]
+    store: Option<PathBuf>,
 
     /// 日志目录；相对路径基于安装根目录（`config.toml` 所在目录）
     ///
@@ -242,6 +246,21 @@ fn main() -> anyhow::Result<()> {
         .or_else(|| (!config.log_dir.is_empty()).then(|| PathBuf::from(&config.log_dir)))
         .unwrap_or_else(|| PathBuf::from("logs"));
     let log_dir = dayu_config::paths::resolve(&log_dir);
+    // 库路径同样走 install_root：与 `dayu-serve` 的 `out/serve-store` 同基，
+    // 否则 `dayu consolidate` 改的库网页上看不到。
+    let store_path = dayu_config::paths::resolve(
+        &cli.store
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("out/dayu-store")),
+    );
+    // 库目录先建好：配置审计、元数据、WAL 都是往这个目录写文件，
+    // 而发布形态下 `out/` 是运行时产物，解压后不存在。
+    if let Some(parent) = store_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow::anyhow!("无法创建库目录 {}：{e}", parent.display()))?;
+    }
     let log_level = cli
         .log_level
         .clone()
@@ -260,7 +279,7 @@ fn main() -> anyhow::Result<()> {
 
     tracing::info!(
         config = %cli.config.display(),
-        store = %cli.store.display(),
+        store = %store_path.display(),
         log_dir = %log_dir.display(),
         log_level = %log_level,
         "dayu-cli starting"
@@ -268,7 +287,7 @@ fn main() -> anyhow::Result<()> {
 
     // 条目 9.7：配置变更审计（写日志文件，不进库）。
     // 放在命令分发之前——任何命令启动都该留下「这次配置和上次有什么不同」。
-    if let Some(store) = cli.store.to_str() {
+    if let Some(store) = store_path.to_str() {
         match dayu_config::audit::check_and_record(&config, store) {
             Ok(Some(audit)) => tracing::info!(
                 version = audit.version,
@@ -321,14 +340,13 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let store_path = cli
-                .store
+            let store_str = store_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
+            let store = dayu_core::store::open_store(store_str, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.merge_sweep(&store))
@@ -379,14 +397,13 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let store_path = cli
-                .store
+            let store_str = store_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
+            let store = dayu_core::store::open_store(store_str, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let report = rt
                 .block_on(core.split_sweep(&store, None))
@@ -415,14 +432,13 @@ fn main() -> anyhow::Result<()> {
             let backend = rt
                 .block_on(dayu_core::load_embedding_backend(&config))
                 .map_err(|e| anyhow::anyhow!("嵌入后端加载失败: {e}"))?;
-            let store_path = cli
-                .store
+            let store_str = store_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?;
             let config = std::sync::Arc::new(config);
             // 先开库再构造 core：开库要校验嵌入模型指纹（docs/02 条目 6.8），
             // 用后端实际维度，而不是配置里的期望值
-            let store = dayu_core::store::open_store(store_path, &config, backend.as_ref())?;
+            let store = dayu_core::store::open_store(store_str, &config, backend.as_ref())?;
             let core = dayu_core::DayuCore::new(config, backend)?;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -449,7 +465,7 @@ fn main() -> anyhow::Result<()> {
                 input,
                 out,
                 cli.config.clone(),
-                cli.store.clone(),
+                store_path.clone(),
                 rebuild,
             )?;
         }
@@ -468,8 +484,7 @@ fn main() -> anyhow::Result<()> {
             println!("{out}");
         }
         Commands::Meta { action } => {
-            let path = cli
-                .store
+            let path = store_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?
                 .to_string();
@@ -506,8 +521,7 @@ fn main() -> anyhow::Result<()> {
             to,
         } => {
             let config = (*dayu_config::ConfigManager::from_file_or_default(&cli.config)?.snapshot()).clone();
-            let old_path = cli
-                .store
+            let old_path = store_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("非法存储路径"))?
                 .to_string();
