@@ -192,6 +192,33 @@ pub struct DayuCore {
 ///
 /// 不做事后回退：选中的后端不可用就直接报错。
 /// `config.embedding_dim` 为 `None` 时由后端自己报告维度（http 会发一次探测请求）。
+/// 从配置构造 `GgufConfig`
+///
+/// 嵌入与多向量两条路径原本各写一份完全相同的字面量，改一个字段要改两处。
+/// 抽出来顺便做一件更重要的事：**路径解析**。
+///
+/// `embedding_gguf_path` 在发布包里是相对路径（`models/xxx.gguf`），
+/// 相对的是安装根目录而不是当前工作目录——用户双击 `bin/dayu-serve.exe`
+/// 时 CWD 是 `bin/`，按 CWD 拼路径必然找不到。
+fn gguf_config(config: &Config) -> dayu_embedding::GgufConfig {
+    dayu_embedding::GgufConfig {
+        model_path: dayu_config::paths::resolve(&config.embedding_gguf_path),
+        colbert_dir: if config.embedding_gguf_colbert_dir.is_empty() {
+            None
+        } else {
+            Some(dayu_config::paths::resolve(&config.embedding_gguf_colbert_dir))
+        },
+        n_threads: config.embedding_gguf_threads,
+        n_ctx: 0,
+        max_tokens: config.embedding_gguf_max_tokens,
+        batch_tokens: config.embedding_gguf_batch_tokens,
+        batch_seqs: config.embedding_gguf_batch_seqs,
+        call_mode: config.embedding_gguf_call_mode.clone(),
+        encode_archs: config.embedding_gguf_encode_archs.clone(),
+        n_gpu_layers: config.embedding_gpu_layers,
+    }
+}
+
 pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn EmbeddingBackend>, CoreError> {
     let kind = config
         .embedding_backend
@@ -270,22 +297,7 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                 if config.embedding_gguf_path.is_empty() {
                     return Err(CoreError::Config("gguf 后端需要 embedding_gguf_path".into()));
                 }
-                let cfg = dayu_embedding::GgufConfig {
-                    model_path: std::path::PathBuf::from(&config.embedding_gguf_path),
-                    colbert_dir: if config.embedding_gguf_colbert_dir.is_empty() {
-                        None
-                    } else {
-                        Some(std::path::PathBuf::from(&config.embedding_gguf_colbert_dir))
-                    },
-                    n_threads: config.embedding_gguf_threads,
-                    n_ctx: 0,
-                    max_tokens: config.embedding_gguf_max_tokens,
-                    batch_tokens: config.embedding_gguf_batch_tokens,
-                    batch_seqs: config.embedding_gguf_batch_seqs,
-                    call_mode: config.embedding_gguf_call_mode.clone(),
-                    encode_archs: config.embedding_gguf_encode_archs.clone(),
-                    n_gpu_layers: config.embedding_gpu_layers,
-                };
+                let cfg = gguf_config(config);
                 let backend = dayu_embedding::GgufEmbeddingBackend::new(cfg)
                     .map_err(|e| CoreError::Config(format!("GGUF 嵌入后端加载失败: {e}")))?;
                 tracing::info!(
@@ -342,22 +354,7 @@ pub fn load_multivec_backend(config: &Config) -> Result<Option<Arc<dyn MultiVect
         if config.embedding_gguf_path.is_empty() {
             return Err(CoreError::Config("gguf 多向量需要 embedding_gguf_path".into()));
         }
-        let cfg = dayu_embedding::GgufConfig {
-            model_path: std::path::PathBuf::from(&config.embedding_gguf_path),
-            colbert_dir: if config.embedding_gguf_colbert_dir.is_empty() {
-                None
-            } else {
-                Some(std::path::PathBuf::from(&config.embedding_gguf_colbert_dir))
-            },
-            n_threads: config.embedding_gguf_threads,
-            n_ctx: 0,
-            max_tokens: config.embedding_gguf_max_tokens,
-            batch_tokens: config.embedding_gguf_batch_tokens,
-            batch_seqs: config.embedding_gguf_batch_seqs,
-            call_mode: config.embedding_gguf_call_mode.clone(),
-            encode_archs: config.embedding_gguf_encode_archs.clone(),
-            n_gpu_layers: config.embedding_gpu_layers,
-        };
+        let cfg = gguf_config(config);
         let backend = dayu_embedding::GgufMultiVectorBackend::new(cfg)
             .map_err(|e| CoreError::Config(format!("GGUF 多向量后端加载失败: {e}")))?;
         tracing::info!(token_dim = backend.token_dim(), "GGUF multi-vector backend loaded");

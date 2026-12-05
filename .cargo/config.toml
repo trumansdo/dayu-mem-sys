@@ -55,15 +55,32 @@
 #
 # 完整做法、验证数据与坑全部记在 `docs/17-静态链接与CRT.md`，需要时照着重开即可。
 
-[build]
+# ## 为什么拆成 [target.*] 而不是留在 [build]
+#
+# `[build] rustflags` 对**所有** target 生效。里面的 `-C linker=link.exe`
+# 在 Linux 上会直接失败（没有 link.exe）。而全局 `$CARGO_HOME/config.toml`
+# 的 `[build] rustflags` 里有 `-C linker=rust-lld.exe`，同样只适用于 Windows。
+#
+# Cargo 的语义：`[target.<triple>].rustflags` **整体覆盖** `[build].rustflags`
+# （不是拼接）。所以两个平台各自显式写一份，互不干扰。
+#
+# 注意：因为整体覆盖，Linux 那节也必须写 rustflags——否则会退回全局
+# `[build]` 的 `-C linker=rust-lld.exe`，Linux 上找不到这个文件。
+
+# Windows：v3 特性集 + link.exe（覆盖全局的 rust-lld.exe）
+[target.x86_64-pc-windows-msvc]
 rustflags = [
     "-C", "target-cpu=x86-64-v3",
     "-C", "linker=link.exe",
 ]
-
-# 显式覆盖全局的 rust-lld。仓库级 key 优先于全局级，不依赖 rustflags 的合并顺序。
-[target.x86_64-pc-windows-msvc]
+# 仓库级 key 优先于全局级，不依赖 rustflags 的合并顺序。
 linker = "link.exe"
+
+# Linux：只保留 v3，linker 用系统默认 cc
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-C", "target-cpu=x86-64-v3",
+]
 
 [alias]
 # `cargo xt <子命令>` → 验证套件入口（等价于 `cargo run -q -p dayu-verification --`）

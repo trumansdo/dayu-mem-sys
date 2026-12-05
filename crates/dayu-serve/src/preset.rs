@@ -20,6 +20,37 @@ pub struct Resolved {
     pub frontend: bool,
 }
 
+/// 选默认配置文件
+///
+/// # 发布包与开发仓库的区别
+///
+/// 发布包只有一份配置（根目录 `config.toml`），用户改这一份就够。
+/// 开发仓库里有 `config/` 目录，里面是多份碎片配置（default / visual /
+/// exp/*），按用途分别指定。
+///
+/// 所以查找顺序是：
+///   1. `<安装根>/config.toml` 存在 → 用它（发布形态）
+///   2. 否则按预设选 `config/` 下的碎片（开发形态）
+///
+/// 开发时脚本都显式传 `--config`，这个回退只是让 `just serve` 这类
+/// 不带参数的调用不至于找不到文件。
+fn default_config_path(preset: Preset) -> PathBuf {
+    let root = dayu_config::paths::install_root();
+
+    let release = root.join("config.toml");
+    if release.is_file() {
+        return release;
+    }
+
+    // 可视化与长期服务用 visual.toml：它 `_base` 到 default.toml，
+    // 只覆盖「连哪个嵌入服务」四行。评测用纯 default.toml，
+    // 因为评测脚本会自己指定后端与模型，不该被可视化配置干扰。
+    match preset {
+        Preset::Eval => root.join("config/default.toml"),
+        Preset::Visual | Preset::Serve => root.join("config/visual.toml"),
+    }
+}
+
 impl Preset {
     /// 预设自带的默认值
     fn defaults(self) -> Resolved {
@@ -32,14 +63,8 @@ impl Preset {
             Self::Serve => ("127.0.0.1:7788", true, false),
         };
         Resolved {
-            // 可视化与长期服务用 visual.toml：它 `_base` 到 default.toml，
-            // 只覆盖「连哪个嵌入服务」四行。评测用纯 default.toml，
-            // 因为评测脚本会自己指定后端与模型，不该被可视化配置干扰。
-            config: match self {
-                Self::Eval => PathBuf::from("config/default.toml"),
-                Self::Visual | Self::Serve => PathBuf::from("config/visual.toml"),
-            },
-            store_dir: PathBuf::from("out/serve-store"),
+            config: default_config_path(self),
+            store_dir: dayu_config::paths::install_root().join("out/serve-store"),
             listen: listen
                 .parse()
                 .expect("预设端口常量必须合法"),

@@ -34,6 +34,7 @@
 //! 的输出，因此原文件里的注释会在热更新后消失——这是“重新生成”的代价。
 
 pub mod audit;
+pub mod paths;
 
 use arc_swap::ArcSwap;
 use dayu_domain::types::{Config, ConsolidationConfig, DecisionModelConfig, MergeConfig, SplitConfig};

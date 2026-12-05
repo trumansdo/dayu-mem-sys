@@ -99,3 +99,6 @@ web/dist/.trunk-lock
 # `cargo build > _cmbuild.log 2>&1` 这类排查用的重定向输出
 _cmbuild.log
 _build.log
+
+# 打包产物
+/dist
