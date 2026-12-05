@@ -246,8 +246,9 @@ fn main() -> anyhow::Result<()> {
         .or_else(|| (!config.log_dir.is_empty()).then(|| PathBuf::from(&config.log_dir)))
         .unwrap_or_else(|| PathBuf::from("logs"));
     let log_dir = dayu_config::paths::resolve(&log_dir);
-    // 库路径同样走 install_root：与 `dayu-serve` 的 `out/serve-store` 同基，
-    // 否则 `dayu consolidate` 改的库网页上看不到。
+    // 默认值就是 `paths::default_store_path()`——与 `dayu-serve` 默认 profile
+    // 打开的是**同一个文件**，不是同目录下的另一个库。用户传相对路径时
+    // 也按 install_root 解析，不跟着 CWD 跑。
     let store_path = dayu_config::paths::resolve(
         &cli.store
             .clone()
