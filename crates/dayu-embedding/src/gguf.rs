@@ -311,8 +311,13 @@ pub fn model_params(n_gpu_layers: GpuLayers) -> LlamaModelParams {
 
 impl GgufInner {
     fn load(config: GgufConfig) -> Result<Self, EmbeddingError> {
+        // 这里必须带路径。`ModelNotLoaded` 是不带信息的单元变体，用户看到
+        // 「模型未加载」完全不知道是配置写错还是文件没放对地方。
         if !config.model_path.is_file() {
-            return Err(EmbeddingError::ModelNotLoaded);
+            return Err(EmbeddingError::InferenceFailed(format!(
+                "模型文件不存在：{}\n  请把 GGUF 文件放到该路径，或修改配置项 embedding_gguf_path",
+                config.model_path.display()
+            )));
         }
 
         let backend = global_backend()?;
@@ -1087,14 +1092,19 @@ mod tests {
     }
 
     #[test]
-    fn missing_model_file_reports_not_loaded() {
+    fn missing_model_file_reports_path() {
         let cfg = GgufConfig {
             model_path: PathBuf::from("/nonexistent/model.gguf"),
             ..Default::default()
         };
         match GgufInner::load(cfg) {
-            Err(EmbeddingError::ModelNotLoaded) => {}
-            other => panic!("期望 ModelNotLoaded，实际 {:?}", other.map(|_| "Ok")),
+            Err(EmbeddingError::InferenceFailed(msg)) => {
+                assert!(
+                    msg.contains("/nonexistent/model.gguf"),
+                    "错误信息里必须带路径，否则用户不知道去哪找：{msg}"
+                );
+            }
+            other => panic!("期望 InferenceFailed，实际 {:?}", other.map(|_| "Ok")),
         }
     }
 }

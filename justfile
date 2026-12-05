@@ -36,6 +36,11 @@
 # 正确，Windows 的 cmd.exe 下转义规则不同，反而更容易出错。保持「不加引号」
 # 的朴素语义，比「有时加有时不加」可预测。
 
+# just 默认用 `sh -cu` 执行 recipe，Windows 上没装 sh 就直接报
+# 「could not find the shell `sh`」。这里显式指定两个平台的 shell。
+set shell := ["sh", "-cu"]
+set windows-shell := ["pwsh", "-NoProfile", "-Command"]
+
 default:
     @just --list
 
