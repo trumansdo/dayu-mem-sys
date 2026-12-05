@@ -26,12 +26,12 @@ lms load text-embedding-qwen3-embedding-0.6b --gpu max --context-length 512 -y
 
 ## 二、装配到 headless profile
 
-编辑 `C:\Users\Truma\.dsh\profiles\headless\cordis.patch.yml`：
+编辑 `<dsh_dir>/profiles\headless\cordis.patch.yml`：
 
 ```yaml
 - insert:
     - id: dayu-memory
-      name: 'file:///D:/code_space/rust/ztool/dayu-mem-sys/packages/dayu-dsh-plugin/src/index.ts'
+      name: '<repo_dir>/packages/dayu-dsh-plugin/src/index.ts'
       config:
         baseUrl: 'http://127.0.0.1:8787'
         topK: 5
@@ -45,7 +45,7 @@ lms load text-embedding-qwen3-embedding-0.6b --gpu max --context-length 512 -y
 ## 三、跑
 
 ```bash
-cd D:/code_space/rust/ztool      # .env 在这里
+cd <ztool_dir>      # .env 在这里
 dsh --profile headless --json --approval-policy never "记住：我养的猫叫大黄。"
 ```
 
@@ -78,7 +78,7 @@ dsh --profile headless --approval-policy never "我养的猫叫什么？今年�
 
 ```yaml
       config:
-        debugLog: 'D:/tmp/dayu-plugin.log'
+        debugLog: '<tmp_dir>/dayu-plugin.log'
 ```
 
 ```bash
@@ -92,7 +92,7 @@ DAYU_DEBUG=1 dsh --profile headless --approval-policy never "..."
 
 | # | 现象 | 根因 | 修法 |
 |:--|:--|:--|:--|
-| 1 | 插件静默不加载，`apply` 从未被调用 | cygwin 的 `/tmp` 是 `D:\dev_program\cygwin64\tmp`，但 Windows Node 把 `file:///tmp/...` 解析成 `C:\tmp\...` | 用 `file:///D:/...` 绝对路径 |
+| 1 | 插件静默不加载，`apply` 从未被调用 | cygwin 的 `/tmp` 是 `<cygwin_dir>/tmp`，但 Windows Node 把 `file:///tmp/...` 解析成 `C:\tmp\...` | 用 `file:///D:/...` 绝对路径 |
 | 2 | `format v4 message requires a producer-owned source kind` | dsh 的 v4 会话格式**禁止**裸 `kind: 'plugin'`；v3→v4 迁移会把它改写成 `plugin:<name>` | 注入消息用 `source: { kind: 'plugin:dayu-memory' }` |
 | 3 | 归档全部丢失，但日志显示「归档：role=user」 | `session/event` 是 `(session, event)` **两个参数**，写成 `(event)` 时 `event` 收到的是 session 对象，`event.type` 是 `undefined` | 监听器签名改成 `(session, event)` |
 | 4 | 球数一直是 0，但直接 curl `/mem/archive` 成功 | 插件传了 `profile: 'default'`，服务端默认是 `human`——写进了另一个 `.tdb` | **不传 `profile`**，用服务端默认 |

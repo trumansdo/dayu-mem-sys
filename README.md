@@ -146,7 +146,7 @@ dayu-mem-sys/
 │   │   └── index.ts       # before_agent_start / turn_end / session_before_compact
 │   └── dsh/               # dsh 插件
 │       └── index.ts       # onSessionEvent / onAgentPreStep
-├── models/                # 模型文件（junction → D:\program_data\hugging_face）
+├── models/                # 模型文件（junction → <hf_cache_dir>）
 ├── scripts/               # 工具脚本
 │   └── download_embedding_model.ps1
 ├── docs/                  # 设计文档
@@ -176,12 +176,38 @@ dayu-mem-sys/
 | **注入 (Inject)** | 记忆呈现 | 将点亮的水球注入 AI 上下文 |
 | **损失 (Loss)** | 记忆衰减 | 管道双重角色：阻力 + 损耗 |
 
+## 占位符约定
+
+本文档及 `docs/` 下的文档不写入具体机器上的绝对路径，统一用下表占位符。
+看到占位符时，替换成本机实际路径即可。
+
+| 占位符 | 含义 |
+|:--|:--|
+| `<repo_dir>` | 本仓库根目录 |
+| `<ztool_dir>` | 上游聚合仓库（含 `rustfmt.toml`，`cargo fmt` 从那里找配置） |
+| `<code_dir>` | 代码总目录 |
+| `<cargo_home>` | `CARGO_HOME`，Cargo 注册表与工具链缓存 |
+| `<target_dir>` | `CARGO_TARGET_DIR`，**建议放在短路径**（Windows `MAX_PATH` 限制） |
+| `<dev_dir>` | 开发工具安装根目录 |
+| `<miniforge_dir>` | Miniforge / conda 安装目录（提供 `ninja.exe`） |
+| `<cygwin_dir>` | Cygwin 安装目录 |
+| `<tmp_dir>` | 临时目录 |
+| `<home_dir>` | 用户主目录 |
+| `<dsh_dir>` | dsh（DeepSeek Harness）配置目录 |
+| `<lmstudio_dir>` | LM Studio 模型目录 |
+| `<hf_models_dir>` | HuggingFace 模型目录 |
+| `<hf_cache_dir>` | HuggingFace 缓存目录 |
+| `<locomo_dir>` | LoCoMo 基准数据目录 |
+| `<eval_dir>` | `memory-core-eval` 评测工具仓库 |
+
+路径分隔符统一用 `/`。`C:\Program Files\...` 这类系统与第三方软件的**标准安装路径**保留原样。
+
 ## 开发环境
 
 | 项 | 值 |
 |:--|:--|
-| `CARGO_HOME` | `D:\dev_program\rust\.cargo` |
-| `CARGO_TARGET_DIR` | `D:\lt` —— **必须**。默认 target 路径超 Windows `MAX_PATH`，`c1xx` 会直接失败 |
+| `CARGO_HOME` | `<cargo_home>` |
+| `CARGO_TARGET_DIR` | `<target_dir>` —— **必须**。默认 target 路径超 Windows `MAX_PATH`，`c1xx` 会直接失败 |
 | 构建入口 | **`./build.sh <task>`**（转发 `build.ps1`）。**不要用 bash 直调 `cargo`** —— `CARGO_TARGET_DIR` 由脚本设置，直调会掉进默认路径 |
 | 任务列表 | `check` / `check-ws` / `test` / `test-ws` / `clippy` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` / `serve-gguf` |
 | C++ 工具链（仅 GGUF 需要） | VS 2022 Build Tools，路径 `D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`，必须用 `vcvars64.bat -vcvars_ver=14.40` |
@@ -191,10 +217,10 @@ dayu-mem-sys/
 
 | 项 | 路径 |
 |:--|:--|
-| 嵌入模型（bge-m3） | `E:\data\.lmstudio\gpustack\bge-m3-GGUF\bge-m3-FP16.gguf` |
-| Reranker | `E:\data\.lmstudio\ggml-org\Qwen3-Reranker-0.6B-Q8_0-GGUF\qwen3-reranker-0.6b-q8_0.gguf` |
-| 决策模型（Jev） | `E:\dev_data\huggingface_models\chaoliangUNSW\Jev-Style-0.8B-Decision-v3-GGUF` |
-| LoCoMo 基准数据 | `D:\code_space\other\locomo\data\locomo10.json` |
+| 嵌入模型（bge-m3） | `<lmstudio_dir>/gpustack/bge-m3-GGUF/bge-m3-FP16.gguf` |
+| Reranker | `<lmstudio_dir>/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf` |
+| 决策模型（Jev） | `<hf_models_dir>/chaoliangUNSW/Jev-Style-0.8B-Decision-v3-GGUF` |
+| LoCoMo 基准数据 | `<locomo_dir>/data/locomo10.json` |
 
 ### 网络
 

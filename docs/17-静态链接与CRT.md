@@ -211,7 +211,7 @@ CUDA 12.8.targets(800,9): error MSB4175: 未能从程序集
 
 ```powershell
 $env:CMAKE_GENERATOR = "Ninja"
-$env:CMAKE_MAKE_PROGRAM = "D:\dev_program\miniforge3\Scripts\ninja.exe"
+$env:CMAKE_MAKE_PROGRAM = "<miniforge_dir>/Scripts\ninja.exe"
 ```
 
 `ninja.exe` 在 conda 的 `Scripts` 目录下（CMake 自带的包里没有）。

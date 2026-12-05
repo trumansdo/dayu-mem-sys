@@ -301,7 +301,7 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 
 ### 关于 `cargo fmt --check`
 
-上级目录 `D:\code_space\rust\ztool\rustfmt.toml`（全局配置，不属本仓库）
+上级目录 `<ztool_dir>/rustfmt.toml`（全局配置，不属本仓库）
 用了 8 个 **nightly-only** 选项：`imports_layout`、`merge_imports`、`wrap_comments`、
 `comment_width`、`normalize_comments`、`match_arm_blocks`、`control_brace_style`、
 `enum_discrim_align_threshold`。

@@ -163,7 +163,7 @@ cargo test --workspace --all-features
 > **已完成**（2026-11-11）。本节保留完整审查过程作为方法留档；
 > 结论已落到代码与 `docs/`。日常查阅只看 §17.0 与 §17.6。
 
-> 基线：`D:\code_space\rust\ztool\docs\Rust最佳实践文档.md`（Rust 1.99 / Edition 2024）
+> 基线：`<ztool_dir>/docs\Rust最佳实践文档.md`（Rust 1.99 / Edition 2024）
 
 > 约束：本机 rustc 尚未升到 1.99，涉及新版本语法的建议**只记录不改**。
 
