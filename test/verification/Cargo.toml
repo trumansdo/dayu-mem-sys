@@ -30,7 +30,7 @@ tracing-subscriber = { workspace = true }
 sha1 = "0.10"
 
 [features]
-# 与 dayu-cli 一致：默认 onnx，HTTP 后端用 --no-default-features --features http
+# 与 dayu-mem-cli 一致：默认 onnx，HTTP 后端用 --no-default-features --features http
 default = ["onnx"]
 onnx = ["dayu-core/onnx", "dayu-embedding/onnx"]
 http = ["dayu-core/http", "dayu-embedding/http"]

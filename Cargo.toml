@@ -10,8 +10,8 @@ members = [
     "crates/dayu-observability",
     "crates/dayu-core",
 
-    "crates/dayu-serve",
-    "crates/dayu-cli",
+    "crates/dayu-mem-serve",
+    "crates/dayu-mem-cli",
     "crates/dayu-testkit",
     "crates/dayu-chunk",
     "crates/dayu-lexical",

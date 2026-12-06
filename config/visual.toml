@@ -6,7 +6,7 @@
 #
 # 用法：
 #   ./build.sh serve           # --preset serve 也用这份
-#   dayu-serve --preset visual --config config/visual.toml
+#   dayu-mem-serve --preset visual --config config/visual.toml
 #
 # 想接自己的服务：复制本文件成 `config/local.toml` 再改——
 # 那个文件名已在 .gitignore 里，不会误提交。

@@ -15,7 +15,7 @@ use dayu_domain::types::{BallId, Config};
 use dayu_domain::traits::EmbeddingBackend;
 use dayu_embedding::TestEmbeddingBackend;
 use dayu_lexical::Bm25Params;
-use dayu_serve::state::Registry;
+use dayu_mem_serve::state::Registry;
 
 fn registry(dir: &std::path::Path) -> Registry {
     let backend: Arc<dyn EmbeddingBackend> = Arc::new(TestEmbeddingBackend::new(16));

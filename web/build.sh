@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 手工构建前端产物到 web/dist。
 #
-# ⚠️ 日常**不需要**跑这个：`cargo build -p dayu-serve --features embedded-frontend`
-# 会由 `crates/dayu-serve/build.rs` 自动完成同样的三步（含 mtime 增量判断）。
+# ⚠️ 日常**不需要**跑这个：`cargo build -p dayu-mem-serve --features embedded-frontend`
+# 会由 `crates/dayu-mem-serve/build.rs` 自动完成同样的三步（含 mtime 增量判断）。
 # 本脚本只用于单独调试前端构建、或在不编 Rust 后端的情况下刷新 dist。
 #
 # 注意：build.rs 里的逻辑与本脚本等价。改了一边记得同步另一边——之所以没让

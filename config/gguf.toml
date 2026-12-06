@@ -4,7 +4,7 @@
 # 同一个 Qwen3-Embedding-0.6B，同样 Q8_0 量化，直接跑 llama.cpp。
 #
 # 跑法：
-#   ./build.sh cargo run --release --features gguf -p dayu-cli -- --config config/gguf.toml ...
+#   ./build.sh cargo run --release --features gguf -p dayu-mem-cli -- --config config/gguf.toml ...
 #
 # 注意 `embedding_gguf_max_tokens`：default.toml 里是 32（为短句设计），
 # 但这里的输入是整轮对话切出的段落，动辄数百 token，必须调大。

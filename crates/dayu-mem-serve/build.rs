@@ -37,7 +37,7 @@ fn main() {
     let web_dir = manifest_dir
         .parent()
         .and_then(Path::parent)
-        .expect("dayu-serve 位于 crates/ 下，其父父目录才是仓库根")
+        .expect("dayu-mem-serve 位于 crates/ 下，其父父目录才是仓库根")
         .join("web");
 
     // 只监听源，不监听 `dist`：dist 是本脚本写出来的，监听它会形成自触发循环。

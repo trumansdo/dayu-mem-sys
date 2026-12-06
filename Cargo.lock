@@ -906,25 +906,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dayu-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "dayu-config",
- "dayu-core",
- "dayu-domain",
- "dayu-embedding",
- "dayu-observability",
- "dayu-storage",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "dayu-config"
 version = "0.1.0"
 dependencies = [
@@ -1049,20 +1030,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "dayu-observability"
+name = "dayu-mem-cli"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "dayu-config",
+ "dayu-core",
  "dayu-domain",
- "dayu-testkit",
- "tempfile",
- "thiserror 2.0.21",
+ "dayu-embedding",
+ "dayu-observability",
+ "dayu-storage",
+ "serde_json",
+ "tokio",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
 ]
 
 [[package]]
-name = "dayu-serve"
+name = "dayu-mem-serve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1092,6 +1079,19 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "dayu-observability"
+version = "0.1.0"
+dependencies = [
+ "dayu-domain",
+ "dayu-testkit",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-appender",
  "tracing-subscriber",
 ]
 

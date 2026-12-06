@@ -1125,13 +1125,13 @@ mod tests {
     /// 因为所有引擎测试都用 `sample_config()`（budget=1.0）配粗管道。
     ///
     /// 这条测试钉住的是**默认配置本身**：`Config::default()` 的水量
-    /// 配 `dayu-serve` 的默认管道粗细（0.8），必须至少点亮一跳。
+    /// 配 `dayu-mem-serve` 的默认管道粗细（0.8），必须至少点亮一跳。
     /// 以后谁调小 budget 或 link_weight，这里会立刻红。
     #[tokio::test]
     async fn default_config_water_reaches_second_hop() {
         let store = temp_store();
         let balls = dayu_testkit::sample_balls(5);
-        // dayu-serve 的 --link-weight 默认值
+        // dayu-mem-serve 的 --link-weight 默认值
         let pipes = dayu_testkit::sample_chain_pipes(5, 0.8);
         seed(&store, balls, pipes).await;
 

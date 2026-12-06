@@ -18,7 +18,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-BIN="$ROOT/target/release/dayu-cli.exe"
+BIN="$ROOT/target/release/dayu-mem.exe"
 SCENARIO="$ROOT/test/scenarios/pi-1-month.json"
 BASE_CFG="$ROOT/config/visual.toml"
 STAMP="$(date +%Y%m%d-%H%M%S)"

@@ -106,12 +106,12 @@ pub fn ort_dylib() -> PathBuf {
     repo_root().join("models/onnxruntime/lib/onnxruntime.dll")
 }
 
-/// `dayu-cli` 可执行文件路径
+/// `dayu-mem-cli` 可执行文件路径
 ///
 /// 场景矩阵需要「每档一个全新进程」，所以必须走子进程。找不到二进制时
 /// 给出明确提示，而不是让 `Command::new` 抛一个没有上下文的 ENOENT。
 pub fn cli_binary() -> anyhow::Result<PathBuf> {
-    let exe = if cfg!(windows) { "dayu-cli.exe" } else { "dayu-cli" };
+    let exe = if cfg!(windows) { "dayu-mem.exe" } else { "dayu-mem" };
     let path = repo_root().join("target/debug").join(exe);
     anyhow::ensure!(
         path.exists(),

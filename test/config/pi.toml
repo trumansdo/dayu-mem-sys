@@ -1,6 +1,6 @@
 # 可视化默认配置
 #
-# `dayu-serve --preset visual` 找不到本文件就起不来（默认路径 `config/default.toml`）。
+# `dayu-mem-serve --preset visual` 找不到本文件就起不来（默认路径 `config/default.toml`）。
 # 这里只写「必须显式给」的字段：`Config` 上带 `#[serde(default)]`，
 # 缺失字段一律回落到 `Config::default()`（见 crates/dayu-domain/src/types/config.rs）。
 #

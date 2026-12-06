@@ -4,7 +4,7 @@
 # 其余参数一律继承 base.toml（含 [multivec] / [lexical] 表）。
 #
 # 构建：pwsh -NoProfile -File build.ps1 serve
-#      （即 cargo build -p dayu-serve --release --features gguf）
+#      （即 cargo build -p dayu-mem-serve --release --features gguf）
 #
 # 为什么用 bge-m3 而不是 Qwen3-Embedding：
 #   - bge-m3 是 bidirectional，ColBERT 的 token 向量质量更好

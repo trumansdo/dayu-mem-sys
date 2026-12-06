@@ -15,7 +15,7 @@
 #   3. 本文件的值就是默认值——任何字段写成非默认值，
 #      「default.toml 表达默认配置」这个前提就失效了。
 #
-# 例外：db_path 与 log_dir 是运行期路径，由 dayu-serve / 测试 harness
+# 例外：db_path 与 log_dir 是运行期路径，由 dayu-mem-serve / 测试 harness
 # 在加载后覆盖，本文件只给默认值不刻意留空。
 #
 # 相对路径的基准是**安装根目录**（`config.toml` 所在的目录），不是当前
@@ -437,7 +437,7 @@ judge_candidate_top_k = 8
 # 命令行 `--log-dir` 优先于本项。
 log_dir = "logs"
 
-# 库文件路径。默认 `None` = 由调用方决定（`dayu-serve` 用 `--db`，
+# 库文件路径。默认 `None` = 由调用方决定（`dayu-mem-serve` 用 `--db`，
 # 测试 harness 用临时目录）。
 # db_path = "data/dayu.tdb"
 

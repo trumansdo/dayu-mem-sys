@@ -51,7 +51,7 @@ dayu-testkit = { path = "../dayu-testkit" }
 proptest = "1.12.0"
 # 端到端语料评测（examples/corpus_eval.rs）要反序列化语料 json
 serde.workspace = true
-# 端到端评测要按真实写入路径先切分再建球（生产路径在 dayu-serve）
+# 端到端评测要按真实写入路径先切分再建球（生产路径在 dayu-mem-serve）
 dayu-chunk = { path = "../dayu-chunk" }
 tempfile = "3"
 

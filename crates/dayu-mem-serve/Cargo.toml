@@ -1,16 +1,16 @@
 [package]
-name = "dayu-serve"
+name = "dayu-mem-serve"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [lib]
-name = "dayu_serve"
+name = "dayu_mem_serve"
 path = "src/lib.rs"
 
 [[bin]]
-name = "dayu-serve"
+name = "dayu-mem-serve"
 path = "src/main.rs"
 
 [dependencies]

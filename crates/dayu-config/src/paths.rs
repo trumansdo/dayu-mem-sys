@@ -8,12 +8,12 @@
 //! dayu-mem-v0.1.0-win64-cuda/
 //! ├── bin/
 //! │   ├── dayu.exe
-//! │   └── dayu-serve.exe
+//! │   └── dayu-mem-serve.exe
 //! ├── config.toml
 //! └── models/
 //! ```
 //!
-//! 用户双击 `bin/dayu-serve.exe` 时，**当前工作目录是 `bin/`**（Windows
+//! 用户双击 `bin/dayu-mem-serve.exe` 时，**当前工作目录是 `bin/`**（Windows
 //! 资源管理器就是这么干的），而不是解压根目录。如果配置和模型路径都写成
 //! 相对 CWD，用户必须先进命令行 `cd` 到根目录才能跑起来——这是发布包最
 //! 常见的「解压后不能用」。
@@ -114,7 +114,7 @@ pub fn default_store_dir() -> PathBuf {
 
 /// 默认 profile 的库文件完整路径
 ///
-/// `dayu-cli` 默认打开它；`dayu-serve` 的 `store_dir` + `db_file_name(profile)`
+/// `dayu-mem-cli` 默认打开它；`dayu-mem-serve` 的 `store_dir` + `db_file_name(profile)`
 /// 必须拼出同一个位置。
 pub fn default_store_path() -> PathBuf {
     store_path_for(DEFAULT_PROFILE)
@@ -122,7 +122,7 @@ pub fn default_store_path() -> PathBuf {
 
 /// 指定 profile 的库文件完整路径
 ///
-/// 与 `dayu-serve` 的 `Registry::db_path(profile)` 同构：同一个 profile 名
+/// 与 `dayu-mem-serve` 的 `Registry::db_path(profile)` 同构：同一个 profile 名
 /// 在两边指向同一个文件。空串回落 `DEFAULT_PROFILE`。
 pub fn store_path_for(profile: &str) -> PathBuf {
     default_store_dir().join(db_file_name(profile))

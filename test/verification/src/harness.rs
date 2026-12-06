@@ -455,7 +455,7 @@ fn dump_config(run: &ArtifactDir, config: &Config) -> anyhow::Result<()> {
 
 /// 把配置序列化成 TOML 文本（剔除 null）
 ///
-/// 场景矩阵需要为每个参数组合生成一份临时配置传给 `dayu-cli --config`，
+/// 场景矩阵需要为每个参数组合生成一份临时配置传给 `dayu-mem-cli --config`，
 /// 跟 `dump_config` 用的是同一套序列化规则——两边必须一致，
 /// 否则「矩阵里的组合」和「手动跑的组合」会出现细微差异。
 pub fn config_to_toml(config: &Config) -> anyhow::Result<String> {

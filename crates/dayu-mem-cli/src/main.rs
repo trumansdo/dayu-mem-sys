@@ -1,4 +1,4 @@
-//! dayu-cli: 离线巩固 CLI
+//! dayu-mem-cli: 离线巩固 CLI
 //!
 //! 子命令：consolidate / merge / split / archive / decay-pipes / diagnose / reembed。
 //! 不要求实时，可 CLI 化隔离复杂度。
@@ -13,7 +13,7 @@
     feature = "gguf-cuda",
     feature = "test-support"
 )))]
-compile_error!("dayu-cli 至少需要一个嵌入后端 feature：gguf / gguf-cuda / onnx / http / test-support");
+compile_error!("dayu-mem-cli 至少需要一个嵌入后端 feature：gguf / gguf-cuda / onnx / http / test-support");
 
 mod diagnose;
 mod scenario;
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 /// 大禹水利记忆网络 · 离线巩固工具
 #[derive(Parser)]
-#[command(name = "dayu")]
+#[command(name = "dayu-mem")]
 #[command(version = "0.1.0")]
 #[command(about = "大禹水利记忆网络离线巩固与诊断工具")]
 struct Cli {
@@ -33,7 +33,7 @@ struct Cli {
 
     /// profile 名：决定打开哪个库
     ///
-    /// 与 `dayu-serve` 是同一套概念：`<安装根>/out/serve-store/{profile}_dayu_mem.tdb`。
+    /// 与 `dayu-mem-serve` 是同一套概念：`<安装根>/out/serve-store/{profile}_dayu_mem.tdb`。
     /// 不传用 `human`。与 `--store` 互斥。
     #[arg(short = 'p', long, conflicts_with = "store")]
     profile: Option<String>,
@@ -289,7 +289,7 @@ fn main() -> anyhow::Result<()> {
         store = %store_path.display(),
         log_dir = %log_dir.display(),
         log_level = %log_level,
-        "dayu-cli starting"
+        "dayu-mem starting"
     );
 
     // 条目 9.7：配置变更审计（写日志文件，不进库）。

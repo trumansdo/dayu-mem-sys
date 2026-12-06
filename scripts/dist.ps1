@@ -10,8 +10,8 @@
 # 布局（用户解压后看到的样子）：
 #   dayu-mem-v0.1.0-win64-cuda/
 #   ├── bin/
-#   │   ├── dayu.exe            ← 由 dayu-cli.exe 重命名
-#   │   └── dayu-serve.exe
+#   │   ├── dayu-mem.exe
+#   │   └── dayu-mem-serve.exe
 #   ├── config.toml             ← 由 config/default.toml 生成，已改成 gguf 后端
 #   ├── models/
 #   │   └── README.md           ← 只说明去哪下模型，不带模型文件
@@ -48,10 +48,10 @@ Write-Host "版本：$Version  后端：$Backend" -ForegroundColor Cyan
 # 复用 env.ps1：它已经把 PATH / INCLUDE / LIB / GGML_BACKEND_PATH 都设好了。
 # 不重复一份环境准备，否则两处路径常量迟早不同步。
 #
-# embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。不开的话
+# embedded-frontend 必须显式开：它不在 dayu-mem-serve 的默认特性里。不开的话
 # 发布的 exe 里根本没有前端页面，用户打开浏览器只能看到 404。
 #
-# 开了这个特性后，`dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+# 开了这个特性后，`dayu-mem-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
 # `web/dist`，所以这里不预先检查——刚 clone 下来的仓库本来就没有 dist。
 
 $FeatArgs = if ($Backend -eq 'cpu') {
@@ -60,7 +60,7 @@ $FeatArgs = if ($Backend -eq 'cpu') {
     @('--features', 'embedded-frontend')
 }
 
-$BuildArgs = @('build', '--release', '-p', 'dayu-cli', '-p', 'dayu-serve') + $FeatArgs
+$BuildArgs = @('build', '--release', '-p', 'dayu-mem-cli', '-p', 'dayu-mem-serve') + $FeatArgs
 
 Write-Host "编译中：cargo $($BuildArgs -join ' ')" -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'env.ps1') cargo @BuildArgs
@@ -71,7 +71,7 @@ if ($LASTEXITCODE -ne 0) {
 # 编译后校验：build.rs 声称生成了 dist，磁盘上没东西就说明 embed 是空的。
 $distDir = Join-Path $Root 'web\dist'
 if (-not (Test-Path (Join-Path $distDir 'index.html'))) {
-    throw "web/dist 缺失。dayu-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli 是否就绪。"
+    throw "web/dist 缺失。dayu-mem-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli 是否就绪。"
 }
 
 # ---- 3. 组装目录 ----
@@ -86,14 +86,14 @@ if (Test-Path $Out) {
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Out 'models') | Out-Null
 
-# dayu-cli 的 cargo 产物名是包名，但 clap 的 name 是 `dayu`。
-# 重命名成 dayu.exe，用户敲起来自然。
-$cliExe = Join-Path $Root 'target\release\dayu-cli.exe'
-$srvExe = Join-Path $Root 'target\release\dayu-serve.exe'
+# 两个 bin 的名字由各自 Cargo.toml 的 [[bin]] 决定，产物名即发布名，
+# 不需要重命名。
+$cliExe = Join-Path $Root 'target\release\dayu-mem.exe'
+$srvExe = Join-Path $Root 'target\release\dayu-mem-serve.exe'
 foreach ($p in $cliExe, $srvExe) {
     if (-not (Test-Path $p)) { throw "找不到产物：$p" }
 }
-Copy-Item $cliExe (Join-Path $Bin 'dayu.exe')
+Copy-Item $cliExe $Bin
 Copy-Item $srvExe $Bin
 
 # ---- 4. 生成 config.toml ----

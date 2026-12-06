@@ -25,7 +25,7 @@ foreach ($g in $groups) {
 
     $serveArgs = @('--preset', 'eval', '--config', "config\exp\$($g.name).toml",
                    '--listen', "127.0.0.1:$($g.port)", '--store-dir', "$dir\store")
-    $p = Start-Process -FilePath ".\target\release\dayu-serve.exe" -ArgumentList $serveArgs `
+    $p = Start-Process -FilePath ".\target\release\dayu-mem-serve.exe" -ArgumentList $serveArgs `
         -RedirectStandardOutput "$dir\serve.log" -RedirectStandardError "$dir\serve.err.log" `
         -WindowStyle Hidden -PassThru
 

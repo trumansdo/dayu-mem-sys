@@ -34,8 +34,8 @@ echo "版本：$VERSION  后端：$BACKEND"
 # source env.sh 而不是直接 cargo：它设 GGML_BACKEND_PATH，否则 CUDA 后端
 # 运行时加载不到，静默降级到 CPU。
 #
-# embedded-frontend 必须显式开：它不在 dayu-serve 的默认特性里。
-# 开了这个特性后，`dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+# embedded-frontend 必须显式开：它不在 dayu-mem-serve 的默认特性里。
+# 开了这个特性后，`dayu-mem-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
 # `web/dist`，所以这里不预先检查——刚 clone 下来的仓库本来就没有 dist。
 
 FEAT_ARGS=()
@@ -48,12 +48,12 @@ fi
 # shellcheck disable=SC1091
 source "$ROOT/scripts/env.sh"
 
-echo "编译中：cargo build --release -p dayu-cli -p dayu-serve ${FEAT_ARGS[*]:-}"
-cargo build --release -p dayu-cli -p dayu-serve "${FEAT_ARGS[@]}"
+echo "编译中：cargo build --release -p dayu-mem-cli -p dayu-mem-serve ${FEAT_ARGS[*]:-}"
+cargo build --release -p dayu-mem-cli -p dayu-mem-serve "${FEAT_ARGS[@]}"
 
 # 编译后校验：build.rs 声称生成了 dist，磁盘上没东西就说明 embed 是空的。
 if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
-    echo "web/dist 缺失。dayu-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli。" >&2
+    echo "web/dist 缺失。dayu-mem-serve/build.rs 应自动生成，检查 wasm32 target 与 wasm-bindgen-cli。" >&2
     exit 1
 fi
 
@@ -66,15 +66,15 @@ BIN="$OUT/bin"
 rm -rf "$OUT"
 mkdir -p "$BIN" "$OUT/models"
 
-for f in dayu-cli dayu-serve; do
+for f in dayu-mem dayu-mem-serve; do
     if [[ ! -f "$ROOT/target/release/$f" ]]; then
         echo "找不到产物：target/release/$f" >&2
         exit 1
     fi
 done
 
-cp "$ROOT/target/release/dayu-cli"   "$BIN/dayu"
-cp "$ROOT/target/release/dayu-serve" "$BIN/"
+cp "$ROOT/target/release/dayu-mem" "$BIN/"
+cp "$ROOT/target/release/dayu-mem-serve" "$BIN/"
 
 # ---- 4. 生成 config.toml ----
 

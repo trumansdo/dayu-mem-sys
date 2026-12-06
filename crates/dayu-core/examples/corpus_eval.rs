@@ -269,7 +269,7 @@ async fn run_corpus(
 
     // ---- 写入：只灌 probe 之前的 turn ----
     //
-    // 每个 turn 先切分再建球——这是生产路径（`dayu-serve::archive` 就是这么做的）。
+    // 每个 turn 先切分再建球——这是生产路径（`dayu-mem-serve::archive` 就是这么做的）。
     // 不切分的话 T1（一轮多语义单元）必然漏：整段成一个球，无关内容跟着一起被注入，
     // 误召回会假性偏高。
     let visible = corpus

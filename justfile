@@ -69,7 +69,7 @@ check-judge:
     @just _cargo "check" "-p" "dayu-judge" "--features" "decision-model" "--all-targets"
 
 serve-gguf:
-    @just _cargo "check" "-p" "dayu-serve" "--features" "gguf"
+    @just _cargo "check" "-p" "dayu-mem-serve" "--features" "gguf"
 
 # ==================== 测试 ====================
 
@@ -77,12 +77,12 @@ test:
     @just _cargo "test" "-p" "dayu-embedding" "--features" "gguf"
 
 test-ws:
-    @just _cargo "test" "--workspace" "--exclude" "dayu-cli"
+    @just _cargo "test" "--workspace" "--exclude" "dayu-mem-cli"
 
 test-judge:
     @just _cargo "test" "-p" "dayu-judge" "--features" "decision-model" "--"
 
-# dayu-verification 依赖 dayu-storage（zstd），与 dayu-cli 同样需要在
+# dayu-verification 依赖 dayu-storage（zstd），与 dayu-mem-cli 同样需要在
 # env.ps1 修复过的 PATH/INCLUDE/LIB 下链接。
 test-rust:
     @just _cargo "test" "-p" "dayu-verification" "--"
@@ -109,7 +109,7 @@ build:
     @just _cargo "build" "-p" "dayu-embedding" "--features" "gguf"
 
 serve:
-    @just _cargo "build" "-p" "dayu-serve" "--release" "--features" "gguf"
+    @just _cargo "build" "-p" "dayu-mem-serve" "--release" "--features" "gguf"
 
 # ==================== 示例 / 实验 ====================
 

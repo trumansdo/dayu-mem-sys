@@ -1,6 +1,6 @@
 //! 集成测试：锁定 HTTP 契约
 //!
-//! 存在的理由：`dayu-serve` 的接口是外部 Agent 与评测 harness 的唯一契约面。
+//! 存在的理由：`dayu-mem-serve` 的接口是外部 Agent 与评测 harness 的唯一契约面。
 //! 重构（拆模块、改路由、换响应体）时，这些测试保证「行为不变」这一条红线。
 //!
 //! 用 `tower::ServiceExt::oneshot` 直接调 `Router`，不绑端口、不起进程。
@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use dayu_domain::types::Config;
 use dayu_embedding::test::TestEmbeddingBackend;
-use dayu_serve::{api, state::Registry};
+use dayu_mem_serve::{api, state::Registry};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 

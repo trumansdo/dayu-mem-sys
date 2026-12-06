@@ -34,11 +34,11 @@
 //!
 //! 每档场景要一个**全新的库**（上一轮的球会污染这一轮）。进程内复用
 //! `Core` 就必须自己保证所有缓存、连接、内存索引都清干净——这正是
-//! `dayu-cli scenario` 子进程天然做到的事。这里用 `Command` 调它，
+//! `dayu-mem-cli scenario` 子进程天然做到的事。这里用 `Command` 调它，
 //! 而不是重写一遍清理逻辑。
 //!
-//! 而且 `dayu-cli scenario` 需要 `MockClock` 注入，那条路径只在 CLI 里
-//! 存在（见 `crates/dayu-cli/src/main.rs` 的 `Commands::Scenario` 注释）。
+//! 而且 `dayu-mem-cli scenario` 需要 `MockClock` 注入，那条路径只在 CLI 里
+//! 存在（见 `crates/dayu-mem-cli/src/main.rs` 的 `Commands::Scenario` 注释）。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -272,7 +272,7 @@ fn fmt_num(v: f64) -> String {
 // 执行
 // ============================================================
 
-/// 跑一档：生成临时配置 → 调 `dayu-cli scenario`
+/// 跑一档：生成临时配置 → 调 `dayu-mem-cli scenario`
 ///
 /// 库落在 `cell_dir/db.tdb`，跑完**不删**——它是本次运行的产物。
 fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path, cell_dir: &Path) -> Result<()> {
@@ -318,7 +318,7 @@ fn run_one(scenario: &str, combo: &Combo, tag: &str, cfg_dir: &Path, cell_dir: &
         .env("ORT_DYLIB_PATH", paths::ort_dylib())
         .status()
         .with_context(|| format!("启动 {} 失败（先 ./build.sh build）", bin.display()))?;
-    anyhow::ensure!(status.success(), "dayu-cli scenario 退出码 {status}");
+    anyhow::ensure!(status.success(), "dayu-mem-cli scenario 退出码 {status}");
     eprintln!(
         "=== {tag} 完成，{}s，库 {} MB ===",
         t0.elapsed().as_secs(),
@@ -421,7 +421,7 @@ fn list_profiles() -> String {
 
 /// 删掉 `store` 及其所有分片（TriviumDB 是多文件，前缀匹配才能清干净）
 ///
-/// 只在 `--rebuild` 语义下用（由 `dayu-cli scenario --rebuild` 自己处理），
+/// 只在 `--rebuild` 语义下用（由 `dayu-mem-cli scenario --rebuild` 自己处理），
 /// 这里保留是因为历史调用点还在——新代码不应该再调它。
 #[allow(dead_code)]
 fn clear_store(store: &Path) -> Result<()> {

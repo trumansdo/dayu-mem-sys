@@ -95,7 +95,7 @@ const EMBED_CACHE_MAX: usize = 200_000;
 
 /// 默认 profile：不指定时所有 agent 共享同一份记忆
 ///
-/// 定义在 `dayu_config::paths`：`dayu-cli` 默认打开 `default_store_path()`，
+/// 定义在 `dayu_config::paths`：`dayu-mem-cli` 默认打开 `default_store_path()`，
 /// 必须与这里拼出的文件名一致，否则 `dayu merge` 改的库网页上看不到。
 pub use dayu_config::paths::DEFAULT_PROFILE;
 
@@ -605,7 +605,7 @@ fn now_unix() -> i64 {
 ///
 /// profile → 库文件名（不含目录）
 ///
-/// 实现已移到 `dayu_config::paths::db_file_name`——`dayu-cli` 也要用它算
+/// 实现已移到 `dayu_config::paths::db_file_name`——`dayu-mem-cli` 也要用它算
 /// 默认库路径，两边不能各写一份。
 use dayu_config::paths::db_file_name;
 

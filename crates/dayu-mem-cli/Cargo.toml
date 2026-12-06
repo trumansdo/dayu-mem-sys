@@ -1,8 +1,13 @@
 [package]
-name = "dayu-cli"
+name = "dayu-mem-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+# 发布名不带 -cli：用户敲 `dayu-mem merge`，与 `dayu-mem-serve` 对称。
+[[bin]]
+name = "dayu-mem"
+path = "src/main.rs"
 
 [dependencies]
 dayu-core = { path = "../dayu-core" }

@@ -198,7 +198,7 @@ pub struct DayuCore {
 /// 抽出来顺便做一件更重要的事：**路径解析**。
 ///
 /// `embedding_gguf_path` 在发布包里是相对路径（`models/xxx.gguf`），
-/// 相对的是安装根目录而不是当前工作目录——用户双击 `bin/dayu-serve.exe`
+/// 相对的是安装根目录而不是当前工作目录——用户双击 `bin/dayu-mem-serve.exe`
 /// 时 CWD 是 `bin/`，按 CWD 拼路径必然找不到。
 fn gguf_config(config: &Config) -> dayu_embedding::GgufConfig {
     dayu_embedding::GgufConfig {
@@ -345,7 +345,7 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
 ///
 /// 两者要共享**同一个** `GgufInner`（模型只加载一次）。但 `DayuCore::new`
 /// 只收 `Arc<dyn EmbeddingBackend>`，拿不到具体的 `GgufEmbeddingBackend`，
-/// 所以共享只能在 `dayu-serve` 侧做：先建 dense，再 `dense.multi_vector()`
+/// 所以共享只能在 `dayu-mem-serve` 侧做：先建 dense，再 `dense.multi_vector()`
 /// 拿多向量。这里提供的是「独立加载」版本，供不需要共享的场景（测试、CLI）。
 pub fn load_multivec_backend(config: &Config) -> Result<Option<Arc<dyn MultiVectorBackend>>, CoreError> {
     let kind = config

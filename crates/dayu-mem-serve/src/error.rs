@@ -1,6 +1,6 @@
 //! 服务层错误类型
 //!
-//! 分层：`dayu-*` 库 crate 用 `thiserror` 暴露结构化错误，`dayu-serve`
+//! 分层：`dayu-*` 库 crate 用 `thiserror` 暴露结构化错误，`dayu-mem-serve`
 //! 是应用边界，负责把领域错误翻译成 HTTP 状态码。
 //!
 //! 响应体保持纯文本（与重构前一致）——评测 harness 只读状态码，

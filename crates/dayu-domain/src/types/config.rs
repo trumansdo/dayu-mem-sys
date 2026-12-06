@@ -1069,7 +1069,7 @@ impl Default for SplitConfig {
 /// 离线巩固的定时调度
 ///
 /// 条目 165 说「离线巩固可 CLI 化」，这一节是**另一种部署形态**：
-/// 由 `dayu-serve` 常驻进程按间隔自己跑，不依赖任何 agent 客户端活着。
+/// 由 `dayu-mem-serve` 常驻进程按间隔自己跑，不依赖任何 agent 客户端活着。
 ///
 /// 默认 `enabled = false`：评测时 profile 数 = 样本数（100–500），
 /// 一轮巩固遍历全部 profile 会把评测拖慢；生产环境才打开。

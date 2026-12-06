@@ -1,4 +1,4 @@
-//! `dayu-serve`：把大禹记忆引擎包成 HTTP 服务，供外部 Agent 与评测 harness 调用
+//! `dayu-mem-serve`：把大禹记忆引擎包成 HTTP 服务，供外部 Agent 与评测 harness 调用
 //!
 //! 本文件只做三件事：解析参数 → 装配依赖 → 交给 `server::run`。
 //! 业务逻辑都在库（`lib.rs` 导出的模块）里，以便集成测试直接构造 `Router`。
@@ -9,10 +9,10 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use dayu_config::ConfigManager;
-use dayu_serve::cli::{self, Args};
-use dayu_serve::preset;
-use dayu_serve::state::Registry;
-use dayu_serve::{consolidate, server};
+use dayu_mem_serve::cli::{self, Args};
+use dayu_mem_serve::preset;
+use dayu_mem_serve::state::Registry;
+use dayu_mem_serve::{consolidate, server};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

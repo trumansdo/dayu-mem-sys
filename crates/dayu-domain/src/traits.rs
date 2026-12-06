@@ -353,7 +353,7 @@ impl Clock for SystemClock {
 /// 时间轴演化，而不是按真实墙钟。没有它，任何长周期机制都没法在
 /// 几分钟内验证。
 ///
-/// **只应在测试进程里启用**：`dayu-serve` 通过环境变量
+/// **只应在测试进程里启用**：`dayu-mem-serve` 通过环境变量
 /// `DAYU_TEST_CLOCK=1` 决定是否使用它。生产环境用 `SystemClock`，
 /// 否则外部请求可以把时钟拨到任何地方。
 #[derive(Debug, Default)]

@@ -20,7 +20,7 @@
 //! （上游改字段即崩），表现为段错误而非链接错误。所以必须从源码编译。
 //!
 //! 代价：首次构建 10–20 分钟，需要 cmake + C++ 工具链。因此 `gguf`
-//! **不是默认 feature**——只有 `dayu-serve` 在需要本地模型时打开。
+//! **不是默认 feature**——只有 `dayu-mem-serve` 在需要本地模型时打开。
 
 #[cfg(feature = "gguf")]
 pub mod colbert;

@@ -15,7 +15,7 @@ use rust_embed::RustEmbed;
 
 /// 编译期把 `web/dist` 整个目录嵌进来
 ///
-/// `folder` 的基准目录就是 crate 根（`crates/dayu-serve/`），
+/// `folder` 的基准目录就是 crate 根（`crates/dayu-mem-serve/`），
 /// 不是进程工作目录，所以 `../../web/dist` 在哪儿调 cargo 都解析到同一处。
 #[derive(RustEmbed)]
 #[folder = "../../web/dist"]

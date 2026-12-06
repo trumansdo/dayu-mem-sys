@@ -142,7 +142,7 @@ pub fn App() -> impl IntoView {
                         <div>"连接后端失败"</div>
                         <div style="color:#7b8798;font-size:12px">{e}</div>
                         <div style="color:#7b8798;font-size:12px">
-                            "启动：dayu-serve --preset visual"
+                            "启动：dayu-mem-serve --preset visual"
                         </div>
                     </div>
                 }.into_any(),
