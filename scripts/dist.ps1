@@ -98,9 +98,8 @@ Copy-Item $srvExe $Bin
 
 # ---- 4. 生成 config.toml ----
 #
-# config/default.toml 是「全量清单」，但它的默认后端是 onnx（需要本地
-# ONNX 模型文件，发布包不带）。这里改成 gguf + 相对路径，用户把模型放进
-# models/ 就能跑。
+# config/default.toml 是「全量清单」。这里把用户必需改的两处填成
+# 发布包的实际布局，其余原样保留。
 #
 # 用文本替换而不是 TOML 解析再序列化：default.toml 的价值在于**注释**
 # （每个值为什么是这个数），序列化会把这些注释全丢掉。
@@ -109,11 +108,13 @@ $srcToml = Join-Path $Root 'config\default.toml'
 $dstToml = Join-Path $Out 'config.toml'
 $toml = Get-Content $srcToml -Raw
 
+# 后端必须是 gguf：发布包不带 ONNX 模型文件。这一条只断言不改——
+# default.toml 被改回 onnx 时，宁可打包失败也不要发出跑不起来的配置。
+if (-not $toml.Contains('embedding_backend = "gguf"')) {
+    throw 'config/default.toml 的 embedding_backend 不是 gguf；发布包只支持 gguf 后端'
+}
+
 $replacements = @(
-    @{
-        From = 'embedding_backend = "onnx"'
-        To   = 'embedding_backend = "gguf"'
-    }
     @{
         From = 'embedding_gguf_path = ""'
         To   = 'embedding_gguf_path = "models/Qwen3-Embedding-0.6B-Q8_0.gguf"'

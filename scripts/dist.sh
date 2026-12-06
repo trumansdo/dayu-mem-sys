@@ -90,13 +90,20 @@ fi
 # 改过之后打包悄悄产出一份没改的配置。
 
 TOML="$(cat "$SRC_TOML")"
-TOML="${TOML//embedding_backend = \"onnx\"/embedding_backend = \"gguf\"}"
+
+# 后端必须是 gguf：发布包不带 ONNX 模型文件。这一条只断言不改——
+# default.toml 被改回 onnx 时，宁可打包失败也不要发出跑不起来的配置。
+if [[ "$TOML" != *'embedding_backend = "gguf"'* ]]; then
+    echo "config/default.toml 的 embedding_backend 不是 gguf；发布包只支持 gguf 后端" >&2
+    exit 1
+fi
+
 TOML="${TOML//embedding_gguf_path = \"\"/embedding_gguf_path = \"models\/Qwen3-Embedding-0.6B-Q8_0.gguf\"}"
 TOML="${TOML//embedding_model_id = \"\"/embedding_model_id = \"Qwen\/Qwen3-Embedding-0.6B-Q8_0\"}"
 TOML="${TOML//# embedding_dim = 1024/embedding_dim = 1024}"
 
-# 确认四条都换到了
-for expect in 'embedding_backend = "gguf"' 'models/Qwen3-Embedding-0.6B-Q8_0.gguf' 'embedding_dim = 1024'; do
+# 确认三条都换到了
+for expect in 'models/Qwen3-Embedding-0.6B-Q8_0.gguf' 'embedding_dim = 1024'; do
     if [[ "$TOML" != *"$expect"* ]]; then
         echo "替换失败，缺少：$expect" >&2
         exit 1

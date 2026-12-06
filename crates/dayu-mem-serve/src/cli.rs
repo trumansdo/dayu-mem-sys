@@ -52,7 +52,11 @@ impl fmt::Display for Preset {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "dayu-mem-serve", about = "大禹水利记忆网络 HTTP 服务")]
+#[command(
+    name = "dayu-mem-serve",
+    version,
+    about = "大禹水利记忆网络 HTTP 服务"
+)]
 pub struct Args {
     /// 运行模式预设
     ///
