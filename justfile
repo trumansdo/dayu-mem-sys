@@ -93,6 +93,16 @@ test-run *args:
 clippy:
     @just _cargo "clippy" "--workspace" "--all-targets" "--" "-D" "warnings"
 
+# ==================== 环境 ====================
+
+# 修复被沙箱化工具写坏的 ACL（表现：编辑器里看不到文件、git status 报权限错）
+acl:
+    pwsh -NoProfile -File scripts/fix-acl.ps1
+
+# 只检查，不改
+acl-check:
+    pwsh -NoProfile -File scripts/fix-acl.ps1 -Check
+
 # ==================== 构建 ====================
 
 build:
