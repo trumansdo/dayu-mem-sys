@@ -45,7 +45,7 @@ lms load text-embedding-qwen3-embedding-0.6b --gpu max --context-length 512 -y
 ## 三、跑
 
 ```bash
-cd <ztool_dir>      # .env 在这里
+cd <dsh_dir>        # .env 在这里
 dsh --profile headless --json --approval-policy never "记住：我养的猫叫大黄。"
 ```
 

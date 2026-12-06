@@ -257,11 +257,12 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                     &config.embedding_api_model,
                     dim,
                 );
+                let auth = if api_key.is_empty() { "none" } else { "bearer" };
                 tracing::info!(
                     dim,
                     base = %config.embedding_api_base,
                     model = %config.embedding_api_model,
-                    auth = api_key.is_empty() ? "none" : "bearer",
+                    auth,
                     "HTTP embedding backend loaded"
                 );
                 Ok(Arc::new(backend))

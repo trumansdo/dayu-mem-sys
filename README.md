@@ -184,7 +184,6 @@ dayu-mem-sys/
 | 占位符 | 含义 |
 |:--|:--|
 | `<repo_dir>` | 本仓库根目录 |
-| `<ztool_dir>` | 上游聚合仓库（含 `rustfmt.toml`，`cargo fmt` 从那里找配置） |
 | `<code_dir>` | 代码总目录 |
 | `<cargo_home>` | `CARGO_HOME`，Cargo 注册表与工具链缓存 |
 | `<target_dir>` | `CARGO_TARGET_DIR`，**建议放在短路径**（Windows `MAX_PATH` 限制） |

@@ -1,7 +1,7 @@
 # dayu-serve 重构进度
 
 > 目标：把 `dayu-serve` 从「5 个评测接口」扩展为「记忆系统对外服务 + 可视化」，
-> 并按 `ztool/docs/Rust最佳实践文档.md` 的分层清单组织代码。
+> 并按 Rust 最佳实践文档的分层清单组织代码（该文档不在本仓库内）。
 
 **起点**：`api.rs` 384 行 + `state.rs` 465 行 + `main.rs` 148 行，共 1256 行，5 个接口。
 **约束**：不兼容旧接口（项目未正式发布）；每阶段独立提交、独立验证。
@@ -301,8 +301,10 @@ HTML 直接 `import './dayu-web.js'`，产物文件名固定无哈希。
 
 ### 关于 `cargo fmt --check`
 
-上级目录 `<ztool_dir>/rustfmt.toml`（全局配置，不属本仓库）
-用了 8 个 **nightly-only** 选项：`imports_layout`、`merge_imports`、`wrap_comments`、
+本仓库独立后没有自己的 `rustfmt.toml`，`cargo fmt` 用 rustfmt 默认配置。
+
+本仓库从上游聚合仓库 `ztool` 拆出来之前，曾共用后者根目录的一份全局
+`rustfmt.toml`。那份配置用了 8 个 **nightly-only** 选项：`imports_layout`、`merge_imports`、`wrap_comments`、
 `comment_width`、`normalize_comments`、`match_arm_blocks`、`control_brace_style`、
 `enum_discrim_align_threshold`。
 

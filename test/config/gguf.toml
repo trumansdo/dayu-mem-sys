@@ -16,7 +16,7 @@
 
 embedding_backend = "gguf"
 embedding_gguf_path = "E:/data/.lmstudio/gpustack/bge-m3-GGUF/bge-m3-FP16.gguf"
-embedding_gguf_colbert_dir = "D:/code_space/rust/ztool/dayu-mem-sys/weights"
+embedding_gguf_colbert_dir = "test/data/weights"
 embedding_gguf_threads = 0
 embedding_gguf_max_tokens = 32
 
