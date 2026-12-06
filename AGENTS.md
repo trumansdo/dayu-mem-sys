@@ -221,7 +221,7 @@ default = ["http"]
 
 ### 7.4 前端构建依赖 `node_modules`
 
-`just web`（即 `web/build.sh`）与 `build.rs` 第 3 步都要拷
+`build.rs` 第 3 步要拷
 `node_modules/three/build/three.module.js`（three.js 是运行时动态 import 的）。
 `node_modules` 不入库，两处都已加「缺失则 `npm install`」。
 Windows 上 `Command::new("npm")` 不按 PATHEXT 找 `npm.cmd`，必须写全名。

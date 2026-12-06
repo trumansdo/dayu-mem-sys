@@ -475,7 +475,12 @@ crates/dayu-mem-serve/build.rs
 
 **`web/dist` 是构建产物**：已在 `.gitignore` 中排除，新克隆仓库时不存在，首次 `cargo build --features embedded-frontend` 会自动生成。
 
-需要单独刷新前端产物（不编 Rust 后端）时用 `just web`；它与 `build.rs` 逻辑等价。
+需要强制刷新时用 `just web`——它就是带 `embedded-frontend` 编一次后端，
+让 `build.rs` 自己比对 mtime；前端源没改时是空操作。
+
+构建逻辑**只有 `build.rs` 一份实现**。不做「只编前端、不碰后端」的独立脚本：
+`build.rs` 用 Rust 写全三步是因为 Windows 上裸 `bash` 会解析到 WSL 的 bash，
+而 WSL 访问不了 `D:\`。两份实现的同步成本大于每次多编一个 crate 的增量开销。
 
 ### 运行模式
 
