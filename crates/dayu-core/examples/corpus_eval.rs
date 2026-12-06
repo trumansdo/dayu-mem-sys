@@ -511,7 +511,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| r"E:\data\.lmstudio\gpustack\bge-m3-GGUF\bge-m3-FP16.gguf".into());
     let colbert = std::env::var("DAYU_COLBERT_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("weights"));
+        .unwrap_or_else(|_| PathBuf::from("test/data/weights"));
     let judge_mode = std::env::var("DAYU_JUDGE").unwrap_or_else(|_| "off".into());
     let corpus_dir = std::env::var("DAYU_CORPUS_DIR")
         .map(PathBuf::from)

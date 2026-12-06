@@ -92,7 +92,7 @@ web/dist/.trunk-lock
 
 # ---- 模型权重（从模型重新导出，不入库）----
 # 提取方法见 llama-multivec/docs/05-colbert投影层.md
-/weights/
+# ColBERT 投影权重在 test/data/weights/，已被上面的 test/data/* 覆盖
 *.f16
 
 # ---- 临时构建日志 ----

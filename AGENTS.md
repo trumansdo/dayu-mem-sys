@@ -343,7 +343,8 @@ git add -A && git commit -F .commit_msg.txt
 
 `.gitignore` 覆盖的运行时产物：`target/`、`/out/`、`logs/`、`*.tdb`、
 `*.tdb.*`、`/dist`、`web/dist`、`web/target`、`web/node_modules`、
-`test/artifacts/`、`test/data/*`（例外见文件内注释）、`models/`、`weights/`。
+`test/artifacts/`、`test/data/*`（例外见文件内注释）、`models/`、
+`test/data/weights/`。
 
 **`out/` 是整目录忽略的**——里面 `.config_snapshot.config_snapshot.json`
 不带 `.tdb` 后缀，曾经绕过 `*.tdb.*` 规则被误提交。
