@@ -4,6 +4,7 @@
 //! 这样评测脚本只需要 `--preset eval`，可视化只需要 `--preset visual`，
 //! 不必记一串参数。
 
+use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
@@ -19,11 +20,45 @@ pub enum Preset {
     Serve,
 }
 
+/// 不带 `--preset` 时的默认值，**取决于编译期是否嵌入了前端**。
+///
+/// - 开了 `embedded-frontend`（发布包）：默认 `Visual`——用户双击
+///   `dayu-mem-serve.exe` 就该能在浏览器看到东西，而不是拿到一个随机端口
+///   加上「前端未编译」的空页面。
+/// - 没开（`cargo test`、评测脚本、CI）：默认 `Eval`——内核分配端口、
+///   不加锁，多个实例能并行跑。
+///
+/// 两个场景的合理默认值完全相反，所以不能写死一个。
+impl Default for Preset {
+    fn default() -> Self {
+        if cfg!(feature = "embedded-frontend") {
+            Self::Visual
+        } else {
+            Self::Eval
+        }
+    }
+}
+
+/// `default_value_t` 需要 `Display`；值必须与 `ValueEnum` 的名字一致，
+/// 否则 `--help` 里显示的名字与实际可传入的名字对不上。
+impl fmt::Display for Preset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Eval => "eval",
+            Self::Visual => "visual",
+            Self::Serve => "serve",
+        })
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "dayu-mem-serve", about = "大禹水利记忆网络 HTTP 服务")]
 pub struct Args {
     /// 运行模式预设
-    #[arg(long, value_enum, default_value = "eval")]
+    ///
+    /// 不传时：带 `embedded-frontend` 编的二进制默认 `visual`，
+    /// 否则默认 `eval`。
+    #[arg(long, value_enum, default_value_t = Preset::default())]
     pub preset: Preset,
 
     /// 配置文件路径（toml）
@@ -104,5 +139,32 @@ mod tests {
         assert_eq!(Preset::from_str("visual", true).unwrap(), Preset::Visual);
         assert_eq!(Preset::from_str("serve", true).unwrap(), Preset::Serve);
         assert!(Preset::from_str("nope", true).is_err());
+    }
+
+    /// 默认值与编译期特性绑定：发布包双击就该能看网页，
+    /// 而 `cargo test` 出来的二进制不该抢 7788 端口、也不该加锁。
+    ///
+    /// 两个断言分开放：同一个测试里用 `cfg!` 算 `expected` 是自证，
+    /// 两边都用同一个表达式就永远相等，什么都没验证。
+    #[cfg(not(feature = "embedded-frontend"))]
+    #[test]
+    fn default_preset_is_eval_without_frontend() {
+        assert_eq!(Preset::default(), Preset::Eval);
+    }
+
+    #[cfg(feature = "embedded-frontend")]
+    #[test]
+    fn default_preset_is_visual_with_frontend() {
+        assert_eq!(Preset::default(), Preset::Visual);
+    }
+
+    #[test]
+    fn preset_display_matches_value_enum_name() {
+        // `default_value_t` 走 Display；名字与 ValueEnum 不一致时
+        // --help 会显示一个用户敲不出来的值。
+        for p in [Preset::Eval, Preset::Visual, Preset::Serve] {
+            let name = p.to_possible_value().unwrap();
+            assert_eq!(p.to_string(), name.get_name());
+        }
     }
 }

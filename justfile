@@ -108,8 +108,10 @@ acl-check:
 build:
     @just _cargo "build" "-p" "dayu-embedding" "--features" "gguf"
 
+# 本地开发用的服务端二进制：带 gguf 嵌入 + 嵌入前端。
+# 两个特性都要开：不开 embedded-frontend 就没有前端，默认预设也会退回 eval。
 serve:
-    @just _cargo "build" "-p" "dayu-mem-serve" "--release" "--features" "gguf"
+    @just _cargo "build" "-p" "dayu-mem-serve" "--release" "--features" "gguf,embedded-frontend"
 
 # ==================== 示例 / 实验 ====================
 
