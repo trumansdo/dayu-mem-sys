@@ -243,9 +243,28 @@ GitHub 代理：`https://gh-proxy.org/https://github.com/...`。
 
 ## 快速开始
 
-嵌入后端有三种，**按上手成本从低到高**排列。选一种即可，不必全装。
+默认嵌入后端是**进程内 GGUF + CUDA**（`gguf-cuda`，即 `dayu-mem-serve` 的默认 feature）。
+发布包用的就是这个：一次编译，之后不依赖任何外部服务。
 
-### 方式一：HTTP（零 C++ 编译，推荐先试）
+```bash
+just serve                              # 编 gguf-cuda + embedded-frontend
+./target/release/dayu-mem-serve.exe     # → http://127.0.0.1:7788
+```
+
+不带 `--preset` 时默认走 `visual`（固定 7788 端口、单实例锁、嵌入前端）。
+
+**首次编译 10–20 分钟**（拉 llama.cpp + 编 CUDA），之后增量编译秒级。
+以下三种情况可以换后端：
+
+| 场景 | 换什么 | 编译参数 |
+|:--|:--|:--|
+| 没有 NVIDIA GPU | 纯 CPU GGUF | `--no-default-features --features gguf` |
+| 不想装 C++ 工具链 | HTTP（连 LM Studio / Ollama） | `--no-default-features --features http` |
+| 已有 ONNX 模型 | ONNX | `--no-default-features --features onnx` |
+
+三种替代方式详述如下，按「省事 → 折腾」排列。
+
+### 备选一：HTTP（零 C++ 编译，最省事）
 
 嵌入走外部 HTTP 服务，`cargo build` 不需要任何 C++ 工具链。
 
@@ -253,11 +272,11 @@ GitHub 代理：`https://gh-proxy.org/https://github.com/...`。
 # 1. 起一个 OpenAI 兼容的嵌入服务（LM Studio / Ollama / SiliconFlow 均可）
 #    LM Studio：下载 bge-m3，打开 Local Server（默认 http://127.0.0.1:1234/v1）
 
-# 2. 编译（这是 dayu-mem-serve 的默认 feature，无需额外参数）
-cargo build -p dayu-mem-serve --release
+# 2. 编译（必须显式关掉默认的 gguf-cuda）
+cargo build -p dayu-mem-serve --release --no-default-features --features http
 
-# 3. 配置端点
-#    config.toml 里 [embedding.http] 的 base_url / model 指向上面的服务
+# 3. 配置端点：config.toml 里 embedding_backend = "http"，
+#    embedding_api_base / embedding_api_model 指向上面的服务
 
 # 4. 启动
 ./target/release/dayu-mem-serve.exe --store-dir ./data
@@ -265,7 +284,7 @@ cargo build -p dayu-mem-serve --release
 
 **耗时**：首次编译约 3–5 分钟（纯 Rust，无 C++）。
 
-### 方式二：ONNX（下载运行时，无需编译器）
+### 备选二：ONNX（下载运行时，无需编译器）
 
 进程内推理，`ort` crate 在构建时自动下载 onnxruntime。
 
@@ -273,13 +292,13 @@ cargo build -p dayu-mem-serve --release
 cargo build -p dayu-mem-serve --release --no-default-features --features onnx
 ```
 
-需要准备 ONNX 格式的模型文件（`model.onnx` + `tokenizer.json`），在 `config.toml` 的 `[embedding.onnx]` 里指向。
+需要准备 ONNX 格式的模型文件（`model.onnx` + `tokenizer.json`），在 `config.toml` 的 `embedding_model_path` / `embedding_tokenizer_path` 里指向。
 
 **耗时**：首次编译约 4–6 分钟（含 onnxruntime 下载）。
 
-### 方式三：GGUF（进程内，需 C++ 工具链）
+### 默认方式：GGUF（进程内，需 C++ 工具链）
 
-`llama-cpp-2` 会 vendored 编译 llama.cpp（约 130 个 C++ 文件）。**这是三种方式里唯一需要 C++ 编译器的。**
+`llama-cpp-2` 会 vendored 编译 llama.cpp（约 130 个 C++ 文件）。**这是三种方式里唯一需要 C++ 编译器的**，也是默认方式。
 
 #### 前置：Visual Studio Build Tools
 
@@ -314,7 +333,10 @@ set CMAKE_BUILD_PARALLEL_LEVEL=4
 cargo build -p dayu-mem-serve --release --no-default-features --features gguf
 ```
 
-**耗时**：配置正确时约 **1.5 分钟**；配置错误会反复失败（见下）。
+纯 CPU 版要显式 `--no-default-features`——默认的 `gguf-cuda` 会多编一层 CUDA 内核。
+CUDA 版直接 `just serve`（或 `cargo build -p dayu-mem-serve --release`）。
+
+**耗时**：配置正确时约 **1.5 分钟**（CPU 版）；CUDA 版再加 5–15 分钟；配置错误会反复失败（见下）。
 
 #### 三个设置项，缺一失败
 
@@ -389,11 +411,15 @@ cargo build -p dayu-mem-serve --release --no-default-features --features gguf-cu
 
 ### 三方式对比
 
-| 方式 | 需 C++ 编译器 | 需下载模型 | 首次编译 | 适合 |
-|:--|:--|:--|:--|:--|
-| HTTP | ❌ | LM Studio 拉模型 | 3–5 min | **先跑通**、无 GPU、多机共享 |
-| ONNX | ❌ | `.onnx` + `tokenizer.json` | 4–6 min | 单机、不想起外部进程 |
-| GGUF | ✅ MSVC + cmake | `.gguf` | 1.5 min（配置正确） | 要 CUDA、要单文件部署 |
+| 方式 | 默认 | 需 C++ 编译器 | 需下载模型 | 首次编译 | 适合 |
+|:--|:--:|:--|:--|:--|:--|
+| GGUF-CUDA | ✅ | ✅ MSVC + cmake + CUDA | `.gguf` | 10–20 min | 有 GPU、要单文件部署 |
+| GGUF（CPU） | | ✅ MSVC + cmake | `.gguf` | 1.5 min（配置正确） | 无 GPU |
+| ONNX | | ❌ | `.onnx` + `tokenizer.json` | 4–6 min | 单机、不想起外部进程 |
+| HTTP | | ❌ | LM Studio 拉模型 | 3–5 min | 无 GPU、多机共享、**先跑通** |
+
+「默认」列指不带 `--no-default-features` 时编哪个。`just test-ws` 走 `test-support`
+（确定性假后端），不编 llama.cpp，秒级。
 
 ### 其它常用任务
 
