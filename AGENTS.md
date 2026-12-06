@@ -216,11 +216,12 @@ default = ["http"]
 
 `scripts/dist.ps1` / `dist.sh` 显式加 `--features embedded-frontend`。
 开了之后 `crates/dayu-mem-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
-`web/dist`——所以 **`web/dist` 是构建产物，不是源文件**。
+`web/dist`——所以 **`web/dist` 是构建产物，不是源文件**。单独刷新用
+`just web`。
 
 ### 7.4 前端构建依赖 `node_modules`
 
-`web/build.sh` 与 `build.rs` 第 3 步都要拷
+`just web`（即 `web/build.sh`）与 `build.rs` 第 3 步都要拷
 `node_modules/three/build/three.module.js`（three.js 是运行时动态 import 的）。
 `node_modules` 不入库，两处都已加「缺失则 `npm install`」。
 Windows 上 `Command::new("npm")` 不按 PATHEXT 找 `npm.cmd`，必须写全名。

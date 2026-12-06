@@ -475,7 +475,7 @@ crates/dayu-mem-serve/build.rs
 
 **`web/dist` 是构建产物**：已在 `.gitignore` 中排除，新克隆仓库时不存在，首次 `cargo build --features embedded-frontend` 会自动生成。
 
-需要单独刷新前端产物（不编 Rust 后端）时用 `web/build.sh`；它与 `build.rs` 逻辑等价。
+需要单独刷新前端产物（不编 Rust 后端）时用 `just web`；它与 `build.rs` 逻辑等价。
 
 ### 运行模式
 

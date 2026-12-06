@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 手工构建前端产物到 web/dist。
 #
+# 入口是 `just web`——直接跑本脚本也行，但任务表里记一个就够了。
+#
 # ⚠️ 日常**不需要**跑这个：`cargo build -p dayu-mem-serve --features embedded-frontend`
 # 会由 `crates/dayu-mem-serve/build.rs` 自动完成同样的三步（含 mtime 增量判断）。
 # 本脚本只用于单独调试前端构建、或在不编 Rust 后端的情况下刷新 dist。

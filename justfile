@@ -139,6 +139,21 @@ locomo-starts *args:
 diag *args:
     @just _cargo "run" "-p" "dayu-core" "--features" "gguf" "--example" "scale_diag" "--" {{args}}
 
+# ==================== 前端 ====================
+#
+# web/ 是**独立 workspace**（要编到 wasm32-unknown-unknown，不能跟主
+# workspace 走 host target），所以不走 _cargo。
+#
+# 日常不需要单独跑：`cargo build -p dayu-mem-serve --features embedded-frontend`
+# 会由 `crates/dayu-mem-serve/build.rs` 自动完成同样三步。本任务只在单独
+# 调试前端、或不想重编 Rust 后端时用。
+#
+# 实现仍在 `web/build.sh`：build.rs 里有一份等价的 Rust 实现，两边必须
+# 同步，把逻辑再抄进 justfile 就是第三份。
+[doc("单独刷新 web/dist（日常不需要，build.rs 会自动做）")]
+web:
+    @bash web/build.sh
+
 # ==================== 打包分发 ====================
 #
 # 产出可直接上传 GitHub Releases 的压缩包：
