@@ -134,7 +134,7 @@ TLS 1.3 → TLS、1、3
 | 1 单测 | `src/store.rs` | 写入/检索/覆盖/删除/clear/空文本/标点/节点 id/词典版本不一致/clear 保留版本 |
 | 1 单测 | `src/token.rs` | ASCII+汉字、大小写、小数点、文件名、术语表整词、中医术语、子词、版本稳定 |
 | 2 对照 | `tests/bm25_reference.rs` | avgdl、分数比值、分数分组 |
-| 3 集成 | `crates/dayu-serve/tests/lexical_isolation.rs` | 每 profile 独立库、跨 profile 不串味、同 profile 两次打开返回同一实例 |
+| 3 集成 | `crates/dayu-mem-serve/tests/lexical_isolation.rs` | 每 profile 独立库、跨 profile 不串味、同 profile 两次打开返回同一实例 |
 
 ## 被推翻的假设
 

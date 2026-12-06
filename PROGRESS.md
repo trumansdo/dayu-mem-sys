@@ -68,7 +68,7 @@
 
 | 🔧 球分裂判据配置化 | ✅ | 2026-11-11 | 12 | 条目 63 三条判据全进 `[split]` 段 |
 
-| 🔧 离线巩固定时调度 | ✅ | 2026-11-11 | 7 | `dayu-serve` 内置，默认关闭 |
+| 🔧 离线巩固定时调度 | ✅ | 2026-11-11 | 7 | `dayu-mem-serve` 内置，默认关闭 |
 | 23 可视化前端（GUI） | ✅ | 2026-11-14 | — | Leptos + Three.js + 自写 Bloom；单文件嵌入 exe |
 | 24 前端构建自动化 | ✅ | 2026-11-14 | — | `build.rs` mtime 增量判断，`cargo build` 一条命令 |
 
@@ -154,7 +154,7 @@ cargo test --workspace --all-features
 
 | 2026-11-11 22:40 | §22 剩余 4 项：rmw-utf8 / 冷层独立表 / 隐式纠正触发点 / 基准开关 | ✅ |
 
-| 2026-11-11 22:50 | `dayu-serve` 内置离线巩固定时调度（`[consolidation]` 段） | ✅ 323 通过 / clippy 0 |
+| 2026-11-11 22:50 | `dayu-mem-serve` 内置离线巩固定时调度（`[consolidation]` 段） | ✅ 323 通过 / clippy 0 |
 
 ---
 
@@ -187,7 +187,7 @@ cargo test --workspace --all-features
 
 | T3.4 | `dayu-core`（聚合层，条目最多） | 修复 + 报告 | ✅ settle 主干与条目对齐；N7 已回退并说明理由 |
 
-| T3.5 | `dayu-napi` / `dayu-cli` / `dayu-serve`（边界层） | 修复 + 报告 | ✅ `8ec61f7` |
+| T3.5 | `dayu-napi` / `dayu-mem-cli` / `dayu-mem-serve`（边界层） | 修复 + 报告 | ✅ `8ec61f7` |
 
 | T4 | 全量测试 + clippy + 真模型 e2e | 全绿 | ✅ 329 通过 / clippy 0 / e2e 7 通过 |
 
@@ -251,7 +251,7 @@ cargo test --workspace --all-features
 
 | D12 | `dayu-flow/src/loss.rs:41,51` | 库代码 `.expect()` panic，`Config` 可绕过校验直接构造 |
 
-| D13 | `dayu-serve/src/consolidate.rs` | `_assert_orderings()` 占位垃圾 |
+| D13 | `dayu-mem-serve/src/consolidate.rs` | `_assert_orderings()` 占位垃圾 |
 
 | D14 | `dayu-embedding/src/ort.rs:75` | **动态轴 `-1 as usize` = `usize::MAX`**；拿不到形状时猜 768。维度是启动期硬校验的依据，猜错会让「模型形状读不出」误报成「维度不匹配」 |
 
@@ -269,7 +269,7 @@ cargo test --workspace --all-features
 
 | N2 | `error.rs` | 错误信息英文，项目其余全中文 | 纯风格，改动会触碰 `format!("{e}")` 的断言 |
 
-| N3 | `dayu-cli/src/main.rs:335` | `diagnostics` 输出硬编码 `"status": "skeleton_ready"`，不是真实指标 | 属于功能未实现，不是审查范围 |
+| N3 | `dayu-mem-cli/src/main.rs:335` | `diagnostics` 输出硬编码 `"status": "skeleton_ready"`，不是真实指标 | 属于功能未实现，不是审查范围 |
 
 | N4 | `dayu-storage/src/trivium.rs:928` | `delete_ball_is_idempotent` 只靠 `.unwrap()` 隐式断言，没验证「删完真的没了」 | 用户明确禁止改测试逻辑 |
 
@@ -410,7 +410,7 @@ TriviumDB 的维度在 `Database::open(path, dim)` 时确定，之后不可变
 
 | `crates/dayu-core/src/reembed.rs` | `reembed_all` / `verify`，批量 64 球一提交 |
 
-| `crates/dayu-cli/src/main.rs` | `reembed --to`、`meta adopt`、`meta show` |
+| `crates/dayu-mem-cli/src/main.rs` | `reembed --to`、`meta adopt`、`meta show` |
 
 | `crates/dayu-domain/src/types/config.rs` | `embedding_model_id`（空 = 不校验）、`embedding_normalized` |
 
@@ -664,7 +664,7 @@ deleted 不迁、archived 要迁、无 active 内容计 failed）。
 
 ### 22.1 方法
 
-LoCoMo，20 题 stratified seed=0，qwen3-0.6b。单因子扫描 15 组，每组独立起 `dayu-serve`、独立库、完整重灌。约 95 分钟。
+LoCoMo，20 题 stratified seed=0，qwen3-0.6b。单因子扫描 15 组，每组独立起 `dayu-mem-serve`、独立库、完整重灌。约 95 分钟。
 
 `eval run` 支持 `--set k=v,...` 任意配置覆盖（走 `config::apply_overrides`）。
 
@@ -700,7 +700,7 @@ n=20 且 R@10=90% 接近天花板，±5pp 可能是噪声；单 seed；top_n 只
 ## 阶段 23：可视化前端（GUI）
 
 **日期**：2026-11-14
-**产物**：`web/`（独立 workspace）+ `crates/dayu-serve`
+**产物**：`web/`（独立 workspace）+ `crates/dayu-mem-serve`
 
 ### 23.1 技术栈
 
@@ -719,10 +719,10 @@ n=20 且 R@10=90% 接近天花板，±5pp 可能是噪声；单 seed；top_n 只
 `rust-embed` 在**编译期**把 `web/dist` 的每个文件读进二进制。运行时完全不读盘：
 
 ```
-web/dist/  →  rust-embed（编译期）  →  dayu-serve.exe（14.3 MB）
+web/dist/  →  rust-embed（编译期）  →  dayu-mem-serve.exe（14.3 MB）
 ```
 
-验证方式：`strings target/release/dayu-serve.exe | grep -c WebGLRenderer` → 41 处。
+验证方式：`strings target/release/dayu-mem-serve.exe | grep -c WebGLRenderer` → 41 处。
 
 ### 23.3 运行模式
 
@@ -737,7 +737,7 @@ web/dist/  →  rust-embed（编译期）  →  dayu-serve.exe（14.3 MB）
 ## 阶段 24：前端构建自动化
 
 **日期**：2026-11-14
-**文件**：`crates/dayu-serve/build.rs`
+**文件**：`crates/dayu-mem-serve/build.rs`
 
 ### 24.1 解决的问题
 
@@ -816,7 +816,7 @@ error: failed to find the `__wbindgen_externref_table_alloc` function
 
 ### 2. 离线巩固没有增量游标（性能，非正确性）
 
-`dayu-serve` 的定时任务每轮对每个 profile **全量扫描**（`offline_max_balls`
+`dayu-mem-serve` 的定时任务每轮对每个 profile **全量扫描**（`offline_max_balls`
 
 截断）。5000 球的库每轮都从头扫：`merge` 的并查集 + `split` 的批量嵌入，
 

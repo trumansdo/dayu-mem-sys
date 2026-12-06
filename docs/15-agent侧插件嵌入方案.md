@@ -2,7 +2,7 @@
 
 > 对应 `docs/03` §3.2 时序图的全部 19 步——这份文档讲的是「宿主（agent client）怎么把大禹接进去」。
 >
-> 代码落点：`packages/dayu-dsh-plugin/src/`（dsh 适配层）、`extensions/pi-agent/src/`（pi-agent 适配层）、`crates/dayu-serve/src/api/`（内核侧接口）。
+> 代码落点：`packages/dayu-dsh-plugin/src/`（dsh 适配层）、`extensions/pi-agent/src/`（pi-agent 适配层）、`crates/dayu-mem-serve/src/api/`（内核侧接口）。
 >
 > 结构：§1–§5 是**与宿主无关的概念模型**，§6 是 dsh 与 pi-agent 的具体对应点，§7 之后是装配、验收与边界。
 
@@ -18,7 +18,7 @@
 
 宿主提供的扩展机制里运行的一段代码。它**不拥有**上下文，只能通过宿主开放的钩子读写。职责是把宿主的抽象事件翻译成大禹的 HTTP 请求，再把响应翻译成宿主能接受的注入形态。
 
-### 1.3 内核（`dayu-serve`）
+### 1.3 内核（`dayu-mem-serve`）
 
 独立的 HTTP 服务，持有记忆的全部状态。**不感知宿主**——它只认 `{content, role, session_id, turn_idx}` 和 `{query, top_k}`。
 

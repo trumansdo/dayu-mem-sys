@@ -1,6 +1,6 @@
-# dayu-serve 重构进度
+# dayu-mem-serve 重构进度
 
-> 目标：把 `dayu-serve` 从「5 个评测接口」扩展为「记忆系统对外服务 + 可视化」，
+> 目标：把 `dayu-mem-serve` 从「5 个评测接口」扩展为「记忆系统对外服务 + 可视化」，
 > 并按 `docs/Rust最佳实践文档.md` 的分层清单组织代码。
 
 **起点**：`api.rs` 384 行 + `state.rs` 465 行 + `main.rs` 148 行，共 1256 行，5 个接口。
@@ -39,7 +39,7 @@
 ### 1.3 目录结构（禁 `mod.rs`，按领域分）
 
 ```
-crates/dayu-serve/src/
+crates/dayu-mem-serve/src/
 ├── lib.rs           # 库入口（测试可直接构造 Router）
 ├── main.rs          # 薄壳：参数 → 预设 → 组装 → 错误渲染
 ├── cli.rs           # clap 定义 + Preset 枚举
@@ -86,8 +86,8 @@ crates/dayu-serve/src/
 ### S0 · 测试基线 ✅
 
 - [x] `src/lib.rs` 新增，`api` / `consolidate` / `state` 提为 `pub`
-- [x] `Cargo.toml` 加 `[lib] name = "dayu_serve"`
-- [x] `main.rs` 瘦身为薄壳（`use dayu_serve::{api, consolidate, state::Registry}`）
+- [x] `Cargo.toml` 加 `[lib] name = "dayu_mem_serve"`
+- [x] `main.rs` 瘦身为薄壳（`use dayu_mem_serve::{api, consolidate, state::Registry}`）
 - [x] `tests/api.rs`：8 个集成测试锁定现有契约
   - `health_returns_plain_ok` — 纯文本 `ok`，不是 JSON
   - `reset_returns_ok`
@@ -97,7 +97,7 @@ crates/dayu-serve/src/
   - `search_honours_top_k`
   - `search_on_empty_store_returns_empty_list_not_error`
   - `malformed_json_is_rejected`
-- **验收**：`cargo test -p dayu-serve --test api` 8 passed；`cargo test --workspace` 全绿
+- **验收**：`cargo test -p dayu-mem-serve --test api` 8 passed；`cargo test --workspace` 全绿
 
 **S0 发现并修复的 bug**：空库检索返回 `500 "流动：没有起始球"`。
 「没有起始球」是正常状态，不是故障——已改为 200 + 空 `memories`，
@@ -127,7 +127,7 @@ crates/dayu-serve/src/
 - [x] 删除旧 `/health`、`/reset`
 - [x] `Registry` 加 `started_at` + `uptime_secs()`
 - [x] 同步改 `tests/api.rs`（10 个）与 `memory-core-eval/mceval/adapters/dayu.py`
-- **验收**：`cargo test -p dayu-serve` 全绿
+- **验收**：`cargo test -p dayu-mem-serve` 全绿
 
 **`/admin/stats` 字段**：`ball_total` / `ball_active` / `ball_archived` / `pipe_count` / `graph_version`。
 `graph_version` 对外暴露是为了让前端判断「要不要重拉快照」，比轮询全量便宜。
@@ -246,7 +246,7 @@ crates/dayu-serve/src/
 - [x] `--no-frontend` 可关
 - **验收**：单 exe 离线可用，体积 < 20MB
 
-实测（`cargo build -p dayu-serve --release`）：
+实测（`cargo build -p dayu-mem-serve --release`）：
 
 | 构建 | 体积 |
 |:--|:--|
@@ -258,7 +258,7 @@ crates/dayu-serve/src/
 `/`、`/three.module.js`、`/dayu-web-*.wasm`、`/snippets/*/js/scene.js`、
 `/styles-*.css` 全部 200 且字节数与磁盘文件完全一致。
 
-注：`folder = "../../web/dist"` 的基准是 crate 根（`crates/dayu-serve/`），
+注：`folder = "../../web/dist"` 的基准是 crate 根（`crates/dayu-mem-serve/`），
 不是进程工作目录——`cargo` 在哪儿调用都解析到同一处。
 
 `dist/` 没构建时嵌入的是空目录，`serve` 返回 503 并提示怎么构建，
@@ -335,7 +335,7 @@ n=20 与 n=100 的 R@5/R@10 差异**不是回归**：n=20 的 stratified 抽样
 恰好偏向容易题（`category_3` n=1、`category_1` n=3），n=100 的 category 分布
 更接近真实比例（`category_4` 43 题、`category_5` 23 题）。
 
-**n=100 未能做新旧对比**：重构前 commit `8b90ba6` 的 `dayu-serve` 没有
+**n=100 未能做新旧对比**：重构前 commit `8b90ba6` 的 `dayu-mem-serve` 没有
 `/admin/health`（该接口是 S2 才加的），当前 mceval adapter 启动时探测它，
 旧二进制直接 404。所以一致性证据只来自 n=20（新旧同参数、逐项相同），
 n=100 仅证明大样本可跑通。
@@ -355,7 +355,7 @@ n=100 仅证明大样本可跑通。
 本地推理服务（LM Studio / Ollama）的模型是懒加载的：模型没进显存之前，
 `/v1/embeddings` 直接返回 `400 Failed to load model`，而不是排队等加载完。
 
-后果是 `dayu-serve` 启动时的维度探测一次失败就整个起不来：
+后果是 `dayu-mem-serve` 启动时的维度探测一次失败就整个起不来：
 
 ```
 Error: 加载嵌入后端失败

@@ -54,17 +54,17 @@ Rust 1.94.1，edition 2024。
 just check          # cargo check -p dayu-embedding --features gguf
 just check-ws       # cargo check --workspace
 just test           # cargo test -p dayu-embedding --features gguf
-just test-ws        # cargo test --workspace --exclude dayu-cli
+just test-ws        # cargo test --workspace --exclude dayu-mem-cli
 just test-rust      # cargo test -p dayu-verification
 just test-run <args>  # cargo run -p dayu-verification -- <args>
 just clippy         # cargo clippy --workspace --all-targets -- -D warnings
 just build          # cargo build -p dayu-embedding --features gguf
-just serve          # cargo build -p dayu-serve --release --features gguf
+just serve          # cargo build -p dayu-mem-serve --release --features gguf
 just dist           # 打包 CUDA 版发布包
 just dist-cpu       # 打包 CPU 版发布包
 ```
 
-`dayu-cli` 被排除在 `test-ws` 之外，原因见第 7 节第 1 条。
+`dayu-mem-cli` 被排除在 `test-ws` 之外，原因见第 7 节第 1 条。
 
 其他实验性任务（`justfile` 里都有定义）：`probe`（判别器选项概率分布）、
 `compare`（余弦规则 vs 决策模型）、`corpus-eval`（端到端语料评测）、
@@ -87,8 +87,8 @@ dayu-domain        领域类型 + 所有抽象 trait。零业务逻辑，不依�
   ├── dayu-judge        判别器（rule / decision-model 两种后端）
   └── dayu-flow         流动 + 结算引擎
         └── dayu-core       门面：DayuCore 是唯一入口
-              ├── dayu-serve    HTTP + 前端
-              ├── dayu-cli      离线巩固工具（bin 名 dayu-cli，发布时改名 dayu.exe）
+              ├── dayu-mem-serve  HTTP + 前端
+              ├── dayu-mem-cli    离线巩固工具（bin 名 dayu-mem）
               └── dayu-testkit  测试夹具
 ```
 
@@ -127,7 +127,7 @@ pub fn resolve(p: &Path) -> PathBuf // 绝对路径原样返回，相对路径�
 用户跑完 `dayu merge` 在网页上什么变化都看不到。
 
 `TriviumDB` **只建库文件不建父目录**，所以 `open_store` 开头会
-`create_dir_all(parent)`。`dayu-cli` 在算完 `store_path` 后也立刻建一次，
+`create_dir_all(parent)`。`dayu-mem-cli` 在算完 `store_path` 后也立刻建一次，
 因为配置审计（`audit::check_and_record`）早于开库。
 
 配置里的 `log_dir` / `db_path` 允许写相对路径，`paths::resolve` 负责解析。
@@ -207,7 +207,7 @@ xlm-roberta / distilbert / eurobert / eurobert2 / t5encoder
 ### 7.3 `embedded-frontend` 不在默认特性里
 
 ```toml
-# crates/dayu-serve/Cargo.toml
+# crates/dayu-mem-serve/Cargo.toml
 default = ["http"]
 ```
 
@@ -215,7 +215,7 @@ default = ["http"]
 `web/dist`。发布包里没有这个目录，用户打开浏览器是 404。
 
 `scripts/dist.ps1` / `dist.sh` 显式加 `--features embedded-frontend`。
-开了之后 `crates/dayu-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
+开了之后 `crates/dayu-mem-serve/build.rs` 会自动把 `web/` 编成 wasm 并生成
 `web/dist`——所以 **`web/dist` 是构建产物，不是源文件**。
 
 ### 7.4 前端构建依赖 `node_modules`
@@ -241,8 +241,8 @@ GGML_ASSERT(cparams.n_ubatch >= n_tokens && "encoder requires n_ubatch >= n_toke
 
 ### 7.7 库路径只能有一个来源
 
-`dayu-cli` 的 `--store` 曾经是裸相对路径 `store.tdb`，后来又改成
-`out/dayu-store`，两次都和 `dayu-serve` 的 `out/serve-store/human_dayu_mem.tdb`
+`dayu-mem-cli` 的 `--store` 曾经是裸相对路径 `store.tdb`，后来又改成
+`out/dayu-store`，两次都和 `dayu-mem-serve` 的 `out/serve-store/human_dayu_mem.tdb`
 对不上。发布后用户跑 `dayu merge` 改的库网页上看不到。
 
 现在四处定义全部收敛到 `dayu-config/src/paths.rs`：
@@ -254,11 +254,11 @@ pub fn default_store_dir() -> PathBuf          // out/serve-store
 pub fn default_store_path() -> PathBuf         // out/serve-store/human_dayu_mem.tdb
 ```
 
-`dayu-serve/src/state.rs` 用 `pub use dayu_config::paths::DEFAULT_PROFILE`
+`dayu-mem-serve/src/state.rs` 用 `pub use dayu_config::paths::DEFAULT_PROFILE`
 与 `use dayu_config::paths::db_file_name`，`preset.rs` 用
-`paths::default_store_dir()`，`dayu-cli` 用 `paths::store_path_for(profile)`。
+`paths::default_store_dir()`，`dayu-mem-cli` 用 `paths::store_path_for(profile)`。
 
-`dayu-cli` 选库有两种方式，互斥：
+`dayu-mem-cli` 选库有两种方式，互斥：
 
 ```bash
 dayu -p 小红 merge          # <安装根>/out/serve-store/小红_dayu_mem.tdb
@@ -282,8 +282,8 @@ just dist-cpu    # CPU
 
 ```
 dayu-mem-v0.1.0-win64-cuda/
-  bin/dayu.exe              ← 由 dayu-cli.exe 改名
-  bin/dayu-serve.exe
+  bin/dayu-mem.exe
+  bin/dayu-mem-serve.exe
   config.toml               ← 由 config/default.toml 文本替换生成，保留注释
   models/README.md          ← 模型不入包，用户自备
   README.md
@@ -326,7 +326,7 @@ dayu-mem-v0.1.0-win64-cuda/
 
 最后两份是规范参考，不参与编号序列——它们是外部基线，不是本项目自己的设计记录。
 
-`PROGRESS.md`（仓库根）是 `dayu-serve` 的阶段表（S0–S10）。
+`PROGRESS.md`（仓库根）是 `dayu-mem-serve` 的阶段表（S0–S10）。
 
 ---
 
@@ -357,9 +357,9 @@ git add -A && git commit -F .commit_msg.txt
 
 ## 11. 交互约定
 
-- `dayu-serve --preset`：`eval`（默认，端口 0、无锁、无前端）/
+- `dayu-mem-serve --preset`：`eval`（默认，端口 0、无锁、无前端）/
   `visual`（7788、单实例锁、嵌前端）/ `serve`（7788、单实例锁、无前端）。
-- `dayu-cli` 子命令：`summaries` / `abstractions` / `merge` / `split` /
+- `dayu-mem-cli` 子命令：`summaries` / `abstractions` / `merge` / `split` /
   `archive` / `decay-pipes` / `diagnose` / `scenario` / `meta`（含 `adopt` /
   `show`）/ `reembed`。
 - 选库两种方式，**二选一且互斥**：
@@ -368,7 +368,7 @@ git add -A && git commit -F .commit_msg.txt
 - 注意 `Commands` 的 doc comment 容易错位：`Reembed` 的文档很长（实现步骤、
   待定、输出格式），曾经被写到 `Meta` 头上，导致 `--help` 里 `meta` 显示
   「重建向量」而 `reembed` 没有描述。改 enum 时注意注释归属。
-- 所有 HTTP 接口在 `crates/dayu-serve/src/api/`（`mem.rs` / `admin.rs` /
+- 所有 HTTP 接口在 `crates/dayu-mem-serve/src/api/`（`mem.rs` / `admin.rs` /
   `graph.rs` / `dto.rs`），`/mem/*` 是记忆读写，`/admin/*` 是运维，
   `/graph/*` 是可视化数据。
 

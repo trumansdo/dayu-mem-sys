@@ -4,11 +4,11 @@
 
 **本文件里的每一步都在本机实测过**（dsh 0.1.5-rc.2 / Node 26.5.0 / Windows + cygwin）。
 
-## 一、启动 dayu-serve
+## 一、启动 dayu-mem-serve
 
 ```bash
 cd dayu-mem-sys
-./target/debug/dayu-serve.exe --preset serve \
+./target/debug/dayu-mem-serve.exe --preset serve \
   --listen 127.0.0.1:8787 \
   --store-dir /tmp/dayu-run/store
 
@@ -122,7 +122,7 @@ node --test "tests/*.test.ts"
 
 | 情况 | 行为 |
 |:--|:--|
-| `dayu-serve` 不在 | `session-start` 时 health 失败 → 本会话不注入；归档仍尝试 |
+| `dayu-mem-serve` 不在 | `session-start` 时 health 失败 → 本会话不注入；归档仍尝试 |
 | `inject` 超时（3s） | 本轮不注入，对话继续 |
 | `archive` 失败 | 重试 3 次（100/200/400ms 退避）后丢弃，记 warn |
 | 队列满（64） | 丢最旧，保留最新 |

@@ -1,6 +1,6 @@
 # 17 · 静态链接与 CRT
 
-> 目标：`dayu-serve.exe` / `dayu-cli.exe` 拷到一台没装 Visual C++ 运行库的 Windows 上能直接跑。
+> 目标：`dayu-mem-serve.exe` / `dayu-mem.exe` 拷到一台没装 Visual C++ 运行库的 Windows 上能直接跑。
 >
 > 状态：**技术已验证可行，但当前未采用**（2026-12-03）。
 >
@@ -45,7 +45,7 @@ CRT 是**链接期属性**，但这里有三个独立的编译单元，各有各
 
 ```
 ┌─────────────────────────────────────────────┐
-│  dayu-serve.exe                             │
+│  dayu-mem-serve.exe                             │
 │  ├── Rust 代码          → rustc 的 +crt-static │
 │  ├── llama.cpp (C/C++)  → CMake 的 CMAKE_MSVC_RUNTIME_LIBRARY │
 │  └── ggml-cuda (CUDA)   → CMake 的 CMAKE_CUDA_FLAGS_RELEASE  │
@@ -255,14 +255,14 @@ CMAKE_CUDA_FLAGS_RELEASE:STRING=-Xcompiler="/MT -O2 -Ob2" -DNDEBUG
 ### 6.2 链接期
 
 ```bash
-dumpbin /dependents target/release/dayu-serve.exe
+dumpbin /dependents target/release/dayu-mem-serve.exe
 ```
 
 期望输出里**没有** `vcruntime140.dll` / `msvcp140.dll`。
 
 ### 6.3 运行期
 
-把 `dayu-serve.exe` 拷到一个干净目录（不带任何 DLL），直接运行 `--help`。能打印帮助即通过。
+把 `dayu-mem-serve.exe` 拷到一个干净目录（不带任何 DLL），直接运行 `--help`。能打印帮助即通过。
 
 ---
 
@@ -335,7 +335,7 @@ LNK2038: 检测到“RuntimeLibrary”的不匹配项:
 
 | 命令 | 结果 |
 |:--|:--|
-| `cargo build -p dayu-serve --release` | ✅ 正常 |
+| `cargo build -p dayu-mem-serve --release` | ✅ 正常 |
 | `cargo test -p dayu-flow --lib` | ✅ 100 passed |
 | `cargo test -p dayu-domain --lib` | ✅ 58 passed |
 | `cargo test -p dayu-config --lib` | ✅ 54 passed |
@@ -354,8 +354,8 @@ LNK2038: 检测到“RuntimeLibrary”的不匹配项:
 
 | 文件 | `/MD`（当前） | `/MT`（实测） | 差值 |
 |:--|--:|--:|--:|
-| `dayu-serve.exe` | 53.80 MB | — | — |
-| `dayu-cli.exe` | 51.61 MB | — | — |
+| `dayu-mem-serve.exe` | 53.80 MB | — | — |
+| `dayu-mem.exe` | 51.61 MB | — | — |
 | `dayu-verification.exe` | 53.98 MB | — | — |
 
 静态 CRT 对体积影响在 200-400 KB 量级，相对于 50 MB 的基线可忽略。

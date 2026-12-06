@@ -67,8 +67,8 @@ dayu-core         ← 聚合以上全部 + dayu-testkit(dev)
     ↑
 dayu-chunk        ← dayu-domain（切分在归档编排层调用）
 dayu-lexical      ← dayu-domain（BM25 + jieba）
-dayu-cli          ← dayu-core
-dayu-serve        ← dayu-core + dayu-chunk + dayu-lexical
+dayu-mem-cli      ← dayu-core
+dayu-mem-serve    ← dayu-core + dayu-chunk + dayu-lexical
 ```
 
 ## 数据流
@@ -132,8 +132,8 @@ dayu-mem-sys/
 │   ├── dayu-core/         # 统一入口：建球/合并/纠正/编排 + 维度校验
 │   ├── dayu-chunk/        # 文本切分：五层切分 + 碎片判据 + 文体检测
 │   ├── dayu-lexical/      # 词面索引：BM25 + jieba + 词典版本
-│   ├── dayu-cli/          # CLI 工具：命令行交互
-│   ├── dayu-serve/        # HTTP 服务 + 单文件嵌入前端（build.rs 自动构建）
+│   ├── dayu-mem-cli/      # CLI 工具：命令行交互
+│   ├── dayu-mem-serve/    # HTTP 服务 + 单文件嵌入前端（build.rs 自动构建）
 │   └── dayu-testkit/      # 测试夹具：共享测试工具
 ├── web/                   # 可视化前端（独立 workspace，只编到 wasm32）
 │   ├── src/               # Leptos CSR 组件（app.rs / scene.rs / api.rs）
@@ -253,14 +253,14 @@ GitHub 代理：`https://gh-proxy.org/https://github.com/...`。
 # 1. 起一个 OpenAI 兼容的嵌入服务（LM Studio / Ollama / SiliconFlow 均可）
 #    LM Studio：下载 bge-m3，打开 Local Server（默认 http://127.0.0.1:1234/v1）
 
-# 2. 编译（这是 dayu-serve 的默认 feature，无需额外参数）
-cargo build -p dayu-serve --release
+# 2. 编译（这是 dayu-mem-serve 的默认 feature，无需额外参数）
+cargo build -p dayu-mem-serve --release
 
 # 3. 配置端点
 #    config.toml 里 [embedding.http] 的 base_url / model 指向上面的服务
 
 # 4. 启动
-./target/release/dayu-serve.exe --store-dir ./data
+./target/release/dayu-mem-serve.exe --store-dir ./data
 ```
 
 **耗时**：首次编译约 3–5 分钟（纯 Rust，无 C++）。
@@ -270,7 +270,7 @@ cargo build -p dayu-serve --release
 进程内推理，`ort` crate 在构建时自动下载 onnxruntime。
 
 ```bash
-cargo build -p dayu-serve --release --no-default-features --features onnx
+cargo build -p dayu-mem-serve --release --no-default-features --features onnx
 ```
 
 需要准备 ONNX 格式的模型文件（`model.onnx` + `tokenizer.json`），在 `config.toml` 的 `[embedding.onnx]` 里指向。
@@ -311,7 +311,7 @@ call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliar
 set CMAKE_UNITY_BUILD=OFF
 set CMAKE_BUILD_PARALLEL_LEVEL=4
 
-cargo build -p dayu-serve --release --no-default-features --features gguf
+cargo build -p dayu-mem-serve --release --no-default-features --features gguf
 ```
 
 **耗时**：配置正确时约 **1.5 分钟**；配置错误会反复失败（见下）。
@@ -380,7 +380,7 @@ $os = Get-CimInstance Win32_OperatingSystem
 # 前提：已装 CUDA Toolkit，且 nvcc 在 PATH
 set CMAKE_UNITY_BUILD=OFF
 set CMAKE_BUILD_PARALLEL_LEVEL=4
-cargo build -p dayu-serve --release --no-default-features --features gguf-cuda
+cargo build -p dayu-mem-serve --release --no-default-features --features gguf-cuda
 ```
 
 `gguf-cuda` 用 `llama-cpp-2/cuda-no-vmm`——**VMM 模式在 Windows 上会顶到提交上限**，必须关掉。
@@ -451,20 +451,20 @@ llama.cpp 官方 release 只提供 **exe + dll**，没有 `.lib` 导入库、没
 
 ## 可视化前端
 
-`dayu-serve` 带一个 Three.js 星图界面，默认编进二进制——**运行时不依赖任何外部文件**。
+`dayu-mem-serve` 带一个 Three.js 星图界面，默认编进二进制——**运行时不依赖任何外部文件**。
 
 ```bash
 # 一条命令：自动构建前端（wasm + 静态资源）并嵌入 exe
-cargo build -p dayu-serve --release --features embedded-frontend
+cargo build -p dayu-mem-serve --release --features embedded-frontend
 
 # 启动可视化模式（固定端口 7788）
-./target/release/dayu-serve.exe --preset visual --store-dir ./data
+./target/release/dayu-mem-serve.exe --preset visual --store-dir ./data
 ```
 
 ### 构建链路
 
 ```
-crates/dayu-serve/build.rs
+crates/dayu-mem-serve/build.rs
   ├─ mtime 判断：前端源比 web/dist 新才重建（未变时 0.35s 跳过）
   ├─ [1/3] cargo build -p dayu-web --target wasm32-unknown-unknown --release
   ├─ [2/3] wasm-bindgen --target web
@@ -494,7 +494,7 @@ crates/dayu-serve/build.rs
 | dayu-chunk | 140 | 五层切分、碎片判据、文体检测、语料校验 |
 | dayu-core | 106 | 建球、合并、纠正、编排、端到端 |
 | dayu-flow | 103 | 流动引擎、结算引擎、损失模型、注入排序 |
-| dayu-serve | 75 | HTTP 端点、API 契约、词面隔离 |
+| dayu-mem-serve | 75 | HTTP 端点、API 契约、词面隔离 |
 | dayu-domain | 58 | newtype、Config、错误、实体不变量 |
 | dayu-storage | 52 | StorageBackend 契约、TriviumDB 映射、编码 |
 | dayu-config | 51 | TOML 解析、五源合并、热更新、校验、审计 |
@@ -502,7 +502,7 @@ crates/dayu-serve/build.rs
 | dayu-lexical | 34 | BM25、jieba、词典版本、持久化 |
 | dayu-judge | 22 | 三后端（rule / embedding / decision_model） |
 | dayu-observability | 12 | 指标记录、诊断规则 |
-| dayu-cli | 6 | 子命令、配置加载 |
+| dayu-mem-cli | 6 | 子命令、配置加载 |
 | dayu-testkit | 3 | 共享测试夹具 |
 
 **默认 `just test` 必须秒级**：`dayu-flow` 的 dev-deps 不含 TriviumDB / ONNX，真实依赖只在 `--features` 或集成测试里。详见 `docs/14-测试体系.md`。

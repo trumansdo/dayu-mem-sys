@@ -305,7 +305,7 @@ cp target/release/dayu_napi.dll test/dayu_test.node
 ```
 
 > ⚠️ `crates/dayu-napi` 已在 `24fdf4e` 移除。当前 `test/dayu_test.node` 是历史产物（仅 onnx feature）。
-> 若需要 http 后端，得先恢复该 crate 或改用 `dayu-serve` + HTTP 客户端。
+> 若需要 http 后端，得先恢复该 crate 或改用 `dayu-mem-serve` + HTTP 客户端。
 
 本地 ONNX 还需要 ONNX Runtime 动态库；未设置 `ORT_DYLIB_PATH` 时 `harness.rs` 自动指向 `models/onnxruntime/lib/onnxruntime.dll`。
 
