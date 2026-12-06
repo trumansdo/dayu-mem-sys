@@ -4,8 +4,8 @@ kind = "bench"
 desc = "规模 × 参数矩阵：不同球数下的召回延迟与注入量"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--dataset", "main"]
+profile = "gguf"
+args = ["--profile", "gguf", "--dataset", "main"]
 
 [assert]
 exit_code = 0

@@ -19,7 +19,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let reset = super::probe::has_flag(args, "--reset");
     let decl = ScenarioDecl::find("smoke-longterm")?;
     let timer = Timer::start();
-    let run = paths::new_artifact("smoke-longterm", Some("onnx"))?;
+    let run = paths::new_artifact("smoke-longterm", Some("gguf"))?;
 
     // 长期库固定走 onnx：它是唯一能确定性复现的本地方案，
     // 换 profile 会让 1.8G 向量缓存失效。
@@ -74,7 +74,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
         Kind::Smoke,
         &timer,
         serde_json::json!({
-            "profile": "onnx",
+            "profile": "gguf",
             "reset": reset,
             "balls": after.active_balls,
             "archived": after.archived_balls,

@@ -24,7 +24,7 @@ use crate::paths;
 
 pub async fn run(args: &[String]) -> Result<bool> {
     let profile =
-        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
+        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "gguf".to_string());
     let dataset_id =
         crate::smoke::probe::arg_value(args, "--dataset").unwrap_or_else(|| "main".to_string());
     let balls: usize = crate::smoke::probe::arg_num(args, "--balls").unwrap_or(500);

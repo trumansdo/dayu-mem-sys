@@ -4,8 +4,8 @@ kind = "smoke"
 desc = "合并链路冒烟：同义球合并后球数下降、管道不悬空"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--threshold", "0.9"]
+profile = "gguf"
+args = ["--profile", "gguf", "--threshold", "0.9"]
 
 [assert]
 exit_code = 0

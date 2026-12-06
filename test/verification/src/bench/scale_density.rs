@@ -27,7 +27,7 @@ use crate::synth;
 
 pub async fn run(args: &[String]) -> Result<bool> {
     let profile =
-        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
+        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "gguf".to_string());
     let sizes: Vec<usize> = crate::smoke::probe::arg_value(args, "--sizes")
         .unwrap_or_else(|| "100,500,2000".to_string())
         .split(',')

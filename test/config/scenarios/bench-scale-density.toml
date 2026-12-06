@@ -4,8 +4,8 @@ kind = "bench"
 desc = "球库密度对召回的影响：固定主题数，扫球数"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--balls", "5000", "--topics", "20", "--top", "10"]
+profile = "gguf"
+args = ["--profile", "gguf", "--balls", "5000", "--topics", "20", "--top", "10"]
 
 [assert]
 exit_code = 0

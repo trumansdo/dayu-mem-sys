@@ -1,11 +1,11 @@
 # 可视化 / 本地开发配置
 #
 # 继承 `config/default.toml`（全量配置清单，每个值都等于 `Config::default()`），
-# 只覆盖「默认值不可用」的四项——代码默认的 onnx 后端需要本地模型文件，
-# 而本地开发通常已经有 LM Studio / Ollama 在跑。
+# 只覆盖「默认值不可用」的四项——`default.toml` 里 `embedding_gguf_path` 是空的
+# （模型路径因机器而异，不该写死在模板里），这里填本机实际路径。
 #
 # 用法：
-#   ./build.sh serve           # --preset serve 也用这份
+#   just serve                 # --preset serve 也用这份
 #   dayu-mem-serve --preset visual --config config/visual.toml
 #
 # 想接自己的服务：复制本文件成 `config/local.toml` 再改——

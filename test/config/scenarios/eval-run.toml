@@ -4,7 +4,7 @@ kind = "eval"
 desc = "数据集评测：hitRate / domainHitRate / mrr"
 
 [run]
-profile = "onnx"
+profile = "gguf"
 args = ["--dataset", "main", "--limit", "2000"]
 
 [assert]

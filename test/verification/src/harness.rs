@@ -100,7 +100,7 @@ impl Harness {
                 db.display()
             );
         }
-        let mut config = load_config("onnx")?;
+        let mut config = load_config("gguf")?;
         config.db_path = Some(paths::rel(&db));
         config.log_dir = paths::rel(&paths::log_dir());
         config.log_level = "warn".to_string();

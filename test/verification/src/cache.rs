@@ -315,7 +315,7 @@ mod tests {
     }
 
     fn meta() -> CacheMeta {
-        CacheMeta::new("onnx", "bge-m3", 512, "main", "a46f982a1234")
+        CacheMeta::new("gguf", "bge-m3", 512, "main", "a46f982a1234")
     }
 
     #[test]

@@ -81,7 +81,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let scenarios = crate::smoke::probe::arg_value(args, "--scenarios").unwrap_or_else(|| {
         "pi-1-week,pi-1-month,pi-1-year,pi-2-year,pi-3-year".to_string()
     });
-    let profiles = crate::smoke::probe::arg_value(args, "--profiles").unwrap_or_else(|| "onnx".to_string());
+    let profiles = crate::smoke::probe::arg_value(args, "--profiles").unwrap_or_else(|| "gguf".to_string());
     let axes_arg = crate::smoke::probe::arg_value(args, "--axes").unwrap_or_default();
     let do_run = crate::smoke::probe::has_flag(args, "--run");
 

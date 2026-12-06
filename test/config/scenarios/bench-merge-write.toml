@@ -4,8 +4,8 @@ kind = "bench"
 desc = "合并落库：真正执行合并，报告球数变化与管道重连"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--balls", "500", "--threshold", "0.9"]
+profile = "gguf"
+args = ["--profile", "gguf", "--balls", "500", "--threshold", "0.9"]
 
 [assert]
 exit_code = 0

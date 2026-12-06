@@ -29,7 +29,7 @@ const BUDGET: f64 = 4.0;
 
 pub async fn run(args: &[String]) -> Result<bool> {
     let profile =
-        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
+        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "gguf".to_string());
     let chunk: usize = crate::smoke::probe::arg_num(args, "--chunk").unwrap_or(64);
 
     let decl = ScenarioDecl::find("bench-reinforce-check")?;

@@ -16,7 +16,7 @@ use crate::paths;
 const RECALL_TIMEOUT_MS: u64 = 30_000;
 
 pub async fn run(args: &[String]) -> Result<bool> {
-    let profile = arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
+    let profile = arg_value(args, "--profile").unwrap_or_else(|| "gguf".to_string());
     let decl = ScenarioDecl::find("smoke-probe")?;
     let timer = Timer::start();
     let run = paths::new_artifact("smoke-probe", Some(&profile))?;

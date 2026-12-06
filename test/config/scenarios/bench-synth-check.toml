@@ -4,8 +4,8 @@ kind = "bench"
 desc = "合成语料一致性检查"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--balls", "600"]
+profile = "gguf"
+args = ["--profile", "gguf", "--balls", "600"]
 
 [assert]
 exit_code = 0

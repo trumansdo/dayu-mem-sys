@@ -1,24 +1,8 @@
 # 进程内 GGUF 嵌入（llama-cpp-2），不依赖外部服务
 #
-# 与 lms.toml 的差异：嵌入后端换成进程内，模型文件直接用 LM Studio 下好的 GGUF。
-# 其余参数一律继承 base.toml（含 [multivec] / [lexical] 表）。
+# 2026-12-06 起 `base.toml` 的默认后端就是 gguf，本文件不再覆盖任何键——
+# 留着它是因为 `--profile gguf` 会按名字找 `test/config/gguf.toml`，
+# 文件不存在时才回退 `base.toml`。显式留一个只继承的 profile 让名字可用。
 #
-# 构建：pwsh -NoProfile -File build.ps1 serve
-#      （即 cargo build -p dayu-mem-serve --release --features gguf）
-#
-# 为什么用 bge-m3 而不是 Qwen3-Embedding：
-#   - bge-m3 是 bidirectional，ColBERT 的 token 向量质量更好
-#   - Qwen3-Embedding 是 causal，前面 token 看不到后面，MaxSim 会偏低
-#   - docs/19 的效果数据全部基于 bge-m3，换模型不可直接对比
-#
-# 注意：这个文件只写**顶层**键。config.cjs 按行合并，表内键（如
-# [multivec] enabled）无法被覆盖——它们统一由 base.toml 决定。
-
-embedding_backend = "gguf"
-embedding_gguf_path = "E:/data/.lmstudio/gpustack/bge-m3-GGUF/bge-m3-FP16.gguf"
-embedding_gguf_colbert_dir = "test/data/weights"
-embedding_gguf_threads = 0
-embedding_gguf_max_tokens = 32
-
-# bge-m3 输出 1024 维
-embedding_dim = 1024
+# 构建：just serve（即 cargo build -p dayu-mem-serve --release --features gguf,embedded-frontend）
+_base = "base.toml"

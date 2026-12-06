@@ -4,8 +4,8 @@ kind = "bench"
 desc = "起始球去重阈值校准"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx"]
+profile = "gguf"
+args = ["--profile", "gguf"]
 
 [assert]
 exit_code = 0

@@ -4,8 +4,8 @@ kind = "smoke"
 desc = "长期库全链路冒烟：追加一轮，验球数单调与无孤儿管道"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--seed", "150", "--append", "3"]
+profile = "gguf"
+args = ["--profile", "gguf", "--seed", "150", "--append", "3"]
 
 [assert]
 exit_code = 0

@@ -1160,7 +1160,7 @@ impl Default for Config {
             pipe_strengthen_factor: 0.05,
             min_pipe_reinforce_threshold: 0.01,
             injection_mode: InjectionMode::Token,
-            embedding_backend: "onnx".to_string(),
+            embedding_backend: "gguf".to_string(),
             embedding_gguf_path: String::new(),
             embedding_gguf_colbert_dir: String::new(),
             embedding_gguf_threads: 0,

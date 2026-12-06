@@ -54,7 +54,7 @@ const CONFIGS: &[(&str, &[(&str, f64)])] = &[
     ("C5-大预算", &[("token_budget", 8192.0), ("max_balls_per_inject", 20.0)]),
 ];
 
-const PROFILES: &[&str] = &["onnx", "lms", "http"];
+const PROFILES: &[&str] = &["gguf", "lms", "http"];
 
 pub async fn run(args: &[String]) -> Result<bool> {
     // 子进程模式：只跑一个组合，结果写文件
@@ -69,7 +69,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
         .unwrap_or_else(|| "onnx,lms,http".to_string())
         .split(',')
         .filter(|s| !s.is_empty())
-        .map(|s| PROFILES.iter().find(|p| **p == s).copied().unwrap_or("onnx"))
+        .map(|s| PROFILES.iter().find(|p| **p == s).copied().unwrap_or("gguf"))
         .collect();
     let wanted: Vec<String> = crate::smoke::probe::arg_value(args, "--configs")
         .unwrap_or_default()

@@ -178,8 +178,8 @@ kind = "smoke"
 desc = "部署守门员"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx"]
+profile = "gguf"
+args = ["--profile", "gguf"]
 
 [assert]
 exit_code = 0
@@ -189,7 +189,7 @@ require_checks = true
         assert_eq!(d.meta.name, "smoke-probe");
         assert_eq!(d.meta.kind, Kind::Smoke);
         assert!(d.assert.require_checks);
-        assert_eq!(d.run.args, vec!["--profile", "onnx"]);
+        assert_eq!(d.run.args, vec!["--profile", "gguf"]);
     }
 
     #[test]

@@ -4,8 +4,8 @@ kind = "bench"
 desc = "强化机制检验：反复回忆同一主题，看球强度是否上升"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--balls", "1000", "--topics", "20", "--rounds", "50", "--top", "5"]
+profile = "gguf"
+args = ["--profile", "gguf", "--balls", "1000", "--topics", "20", "--rounds", "50", "--top", "5"]
 
 [assert]
 exit_code = 0

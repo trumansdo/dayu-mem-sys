@@ -31,7 +31,7 @@ const IMPRESSION_COS: f64 = 0.4;
 
 pub async fn run(args: &[String]) -> Result<bool> {
     let profile =
-        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "onnx".to_string());
+        crate::smoke::probe::arg_value(args, "--profile").unwrap_or_else(|| "gguf".to_string());
     let balls: usize = crate::smoke::probe::arg_num(args, "--balls").unwrap_or(600);
     let topic_limit: usize = crate::smoke::probe::arg_num(args, "--topics").unwrap_or(60);
     let chunk: usize = crate::smoke::probe::arg_num(args, "--chunk").unwrap_or(64);

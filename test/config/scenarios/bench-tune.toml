@@ -4,8 +4,8 @@ kind = "bench"
 desc = "参数寻优：多轮坐标下降"
 
 [run]
-profile = "onnx"
-args = ["--profile", "onnx", "--balls", "1000", "--queries", "30", "--rounds", "2"]
+profile = "gguf"
+args = ["--profile", "gguf", "--balls", "1000", "--queries", "30", "--rounds", "2"]
 
 [assert]
 exit_code = 0

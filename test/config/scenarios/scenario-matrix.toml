@@ -4,7 +4,7 @@ kind = "scenario"
 desc = "场景矩阵：配置组合 × 时间跨度 二维扫描，验证参数配合在不同记忆年龄下的表现"
 
 [run]
-profile = "onnx"
+profile = "gguf"
 # 默认：单配置 × 五档跨度。要扫参数就加 --axes，要换场景就改 --scenarios。
 #
 # 参数轴语法：`name=v1,v2;name2=v3,v4`，多个轴做笛卡尔积。

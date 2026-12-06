@@ -4,7 +4,7 @@ kind = "bench"
 desc = "多后端 × 多配置矩阵：onnx / lms / http 横向对比"
 
 [run]
-profile = "onnx"
+profile = "gguf"
 args = ["--balls", "375", "--queries", "30", "--threshold", "0.3"]
 
 [assert]
