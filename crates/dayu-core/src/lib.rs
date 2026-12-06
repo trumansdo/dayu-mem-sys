@@ -237,11 +237,15 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                 {
                     return Err(CoreError::Config("http 后端需要 embedding_api_base 与 embedding_api_model".into()));
                 }
+                // 环境变量优先于配置文件：key 是敏感信息，用户往往不想
+                // 把它写进 config.toml（即使 config/local.toml 已被 gitignore）。
+                let api_key = std::env::var("DAYU_EMBEDDING_API_KEY")
+                    .unwrap_or_else(|_| config.embedding_api_key.clone());
                 let dim = match config.embedding_dim {
                     Some(d) => d,
                     None => dayu_embedding::HttpBackend::probe_dimension(
                         &config.embedding_api_base,
-                        &config.embedding_api_key,
+                        &api_key,
                         &config.embedding_api_model,
                     )
                     .await
@@ -249,7 +253,7 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                 };
                 let backend = dayu_embedding::HttpBackend::new(
                     &config.embedding_api_base,
-                    &config.embedding_api_key,
+                    &api_key,
                     &config.embedding_api_model,
                     dim,
                 );
@@ -257,6 +261,7 @@ pub async fn load_embedding_backend(config: &Config) -> Result<Arc<dyn Embedding
                     dim,
                     base = %config.embedding_api_base,
                     model = %config.embedding_api_model,
+                    auth = api_key.is_empty() ? "none" : "bearer",
                     "HTTP embedding backend loaded"
                 );
                 Ok(Arc::new(backend))

@@ -33,6 +33,18 @@ const PROBE_BACKOFF: Duration = Duration::from_secs(3);
 const EMBED_MAX_ATTEMPTS: u32 = 3;
 const EMBED_BACKOFF: Duration = Duration::from_secs(3);
 
+/// 单次请求的总超时
+///
+/// reqwest 默认不设超时，远端服务卡住时会一直等下去。60 秒覆盖冷加载
+/// （0.6B 级模型 3~10 秒）并留出充足余量；超过这个时长基本可以判定
+/// 服务端出了问题，让调用方拿到错误比无限阻塞好。
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 建连超时
+///
+/// 比总超时短得多：连不上就是连不上，没必要等 60 秒。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// HTTP 嵌入后端
 ///
 /// 通过 OpenAI 兼容 API 调用远程嵌入模型。
@@ -51,18 +63,35 @@ impl HttpBackend {
     /// 创建 HTTP 嵌入后端
     ///
     /// # 参数
-    /// - `api_base`: API 基础 URL（不含尾部斜杠）
-    /// - `api_key`: API 密钥
+    /// - `api_base`: API 基础 URL（尾随斜杠会被去掉）
+    /// - `api_key`: API 密钥；空串表示不鉴权，此时不发 `Authorization` 头
     /// - `model`: 模型名称
     /// - `dim`: 嵌入维度（需与模型一致）
     pub fn new(api_base: &str, api_key: &str, model: &str, dim: usize) -> Self {
         Self {
-            client: Client::new(),
-            api_base: api_base.to_string(),
+            // 超时是必需的：远端服务卡住时（GPU 出错、模型换入换出）
+            // reqwest 默认会一直等，整个 archive_turn 就挂死了。
+            // 60 秒足够覆盖冷加载（0.6B 级模型约 3~10 秒）。
+            client: Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .expect("reqwest client 构造不会失败"),
+            // 用户经常把 api_base 写成 `http://x/v1/`，拼出来会变成
+            // `http://x/v1//embeddings`——有些网关把双斜杠当不同路径返回 404。
+            api_base: api_base.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
             model: model.to_string(),
             dim,
         }
+    }
+
+    /// 是否配置了 API Key
+    ///
+    /// 空串是合法的（LM Studio / llama.cpp server 默认不鉴权），
+    /// 但此时不能发 `Authorization: Bearer `——严格的网关会当成非法凭据拒掉。
+    fn has_api_key(&self) -> bool {
+        !self.api_key.trim().is_empty()
     }
 
     /// 探测远程模型的输出维度
@@ -93,15 +122,19 @@ impl HttpBackend {
             input: texts.to_vec(),
         };
 
-        let response = self
-            .client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .header("Content-Type", "application/json")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| EmbeddingError::InferenceFailed(format!("http request: {e}")))?;
+        let response = {
+            let mut req = self
+                .client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .json(&body);
+            if self.has_api_key() {
+                req = req.header("Authorization", format!("Bearer {}", self.api_key));
+            }
+            req.send()
+                .await
+                .map_err(|e| EmbeddingError::InferenceFailed(format!("http request: {e}")))?
+        };
 
         if !response.status().is_success() {
             let status = response.status();
@@ -439,6 +472,27 @@ mod tests {
     fn reports_dimension() {
         let backend = test_backend();
         assert_eq!(backend.dimension(), 4096);
+    }
+
+    // ---- 纯配置归一化，不需要真实服务 ----
+
+    #[test]
+    fn empty_api_key_means_no_auth_header() {
+        // LM Studio / llama.cpp server 默认不鉴权。空串必须视为「不鉴权」，
+        // 否则会发出 `Authorization: Bearer `（尾随空格），严格网关直接 400。
+        assert!(!HttpBackend::new("http://x/v1", "", "m", 8).has_api_key());
+        assert!(!HttpBackend::new("http://x/v1", "   ", "m", 8).has_api_key());
+        assert!(HttpBackend::new("http://x/v1", "sk-abc", "m", 8).has_api_key());
+    }
+
+    #[test]
+    fn trailing_slash_in_api_base_is_stripped() {
+        // 用户常写成 `http://x/v1/`，不处理就会拼出 `http://x/v1//embeddings`，
+        // 有些网关把双斜杠当不同路径返回 404。
+        let a = HttpBackend::new("http://x/v1/", "k", "m", 8);
+        let b = HttpBackend::new("http://x/v1", "k", "m", 8);
+        assert_eq!(a.api_base, b.api_base);
+        assert_eq!(a.api_base, "http://x/v1");
     }
 
     #[tokio::test]

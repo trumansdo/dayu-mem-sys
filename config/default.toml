@@ -320,7 +320,14 @@ embedding_backend = "onnx"
 
 # ---- http 后端 ----
 # 三项都留空——代码默认不连任何远程服务。
-# 真要连的时候（本地 LM Studio / Ollama），复制 `config/visual.toml` 改成自己的。
+# 真要连的时候（本地 LM Studio / Ollama / vLLM），复制 `config/visual.toml` 改成自己的。
+#
+# 需要鉴权的服务（vLLM、OpenAI 兼容网关）把 key 填进 embedding_api_key，
+# 请求会带 `Authorization: Bearer <key>`。留空则**不发**这个头
+# （LM Studio / llama.cpp server 默认不鉴权，发空 Bearer 反而会被严格网关拒掉）。
+#
+# key 也可以走环境变量 `DAYU_EMBEDDING_API_KEY`，优先级高于本文件——
+# 不想把密钥落盘时用它。
 embedding_api_base = ""
 embedding_api_key = ""
 embedding_api_model = ""
