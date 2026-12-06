@@ -207,8 +207,8 @@ dayu-mem-sys/
 |:--|:--|
 | `CARGO_HOME` | `<cargo_home>` |
 | `CARGO_TARGET_DIR` | `<target_dir>` —— **必须**。默认 target 路径超 Windows `MAX_PATH`，`c1xx` 会直接失败 |
-| 构建入口 | **`./build.sh <task>`**（转发 `build.ps1`）。**不要用 bash 直调 `cargo`** —— `CARGO_TARGET_DIR` 由脚本设置，直调会掉进默认路径 |
-| 任务列表 | `check` / `check-ws` / `test` / `test-ws` / `clippy` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` / `serve-gguf` |
+| 构建入口 | **`just <task>`**。每个任务都经 `_cargo` 私有配方，它负责 source `scripts/env.ps1`（设 `CARGO_HOME` / `CARGO_TARGET_DIR` / MSVC 环境）。**不要直调 `cargo`** —— 环境变量不在，会掉进默认 target 路径 |
+| 任务列表 | `just --list`。常用：`check` / `check-ws` / `test` / `test-ws` / `clippy` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` / `serve-gguf` / `dist` |
 | C++ 工具链（仅 GGUF 需要） | VS 2022 Build Tools，路径 `D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`，必须用 `vcvars64.bat -vcvars_ver=14.40` |
 | 内存（仅 GGUF 编译） | 提交余量 ≥ 5 GB。低于 5 GB 会 `C1060`，不是编译器堆上限问题 |
 
@@ -385,15 +385,15 @@ cargo build -p dayu-serve --release --no-default-features --features gguf-cuda
 ### 其它常用任务
 
 ```bash
-./build.sh test-ws      # 全工作区测试（701 个，走 test-support，不编译 llama.cpp）
-./build.sh clippy       # 静态检查
-./build.sh example      # 跑 gguf_demo —— 注意：这个会编译 llama.cpp
+just test-ws            # 全工作区测试（701 个，走 test-support，不编译 llama.cpp）
+just clippy             # 静态检查
+just example            # 跑 gguf_demo —— 注意：这个会编译 llama.cpp
 ./scripts/download_embedding_model.ps1   # 下载 bge-m3
 ```
 
-`build.ps1` 里 `check` / `test` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` 八个任务**都强制 `--features gguf`**，所以都会触发 C++ 编译。只想跑测试的话用 `test-ws`。
+`just check` / `test` / `build` / `example` / `eval` / `locomo-starts` / `diag` / `serve` 这些任务**都强制 `--features gguf`**，所以都会触发 C++ 编译。只想跑测试的话用 `test-ws`。
 
-> `build.sh` 会设 `CARGO_TARGET_DIR`。**不要用 bash 直调 `cargo`**，否则掉进默认 `target/` 并撞 Windows 路径上限。
+> 每个任务都经 `_cargo` 私有配方，它负责 source `scripts/env.ps1`（设 `CARGO_TARGET_DIR` 等）。**不要直调 `cargo`**，否则环境变量不在，会掉进默认 `target/`。
 
 ## 常见问题（嵌入后端）
 
@@ -492,4 +492,4 @@ crates/dayu-serve/build.rs
 | dayu-cli | 6 | 子命令、配置加载 |
 | dayu-testkit | 3 | 共享测试夹具 |
 
-**默认 `./build.sh test` 必须秒级**：`dayu-flow` 的 dev-deps 不含 TriviumDB / ONNX，真实依赖只在 `--features` 或集成测试里。详见 `docs/14-测试体系.md`。
+**默认 `just test` 必须秒级**：`dayu-flow` 的 dev-deps 不含 TriviumDB / ONNX，真实依赖只在 `--features` 或集成测试里。详见 `docs/14-测试体系.md`。
