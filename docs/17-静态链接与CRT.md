@@ -216,7 +216,7 @@ $env:CMAKE_MAKE_PROGRAM = "<miniforge_dir>/Scripts\ninja.exe"
 
 `ninja.exe` 在 conda 的 `Scripts` 目录下（CMake 自带的包里没有）。
 
-`build.ps1:102` 原本无条件清空 `CMAKE_GENERATOR` / `CMAKE_MAKE_PROGRAM`，改为：
+`scripts/env.ps1:125` 原本无条件清空 `CMAKE_GENERATOR` / `CMAKE_MAKE_PROGRAM`，改为：
 
 ```powershell
 if (-not $env:DAYU_KEEP_CMAKE_GENERATOR) {

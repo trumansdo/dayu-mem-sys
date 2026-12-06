@@ -139,9 +139,10 @@ cargo xt info eval-locomo        # 看场景声明
 **场景名就是命令**。参数在 `config/scenarios/<名字>.toml` 里，可读、可 diff、可复制。
 
 `cargo xt` 是 `.cargo/config.toml` 里的别名（`run -q -p dayu-verification --`）。
-但**链接必须走 `./build.sh`**：全局 cargo 配置强制 `rust-lld`，而 `zstd-sys`
-的 C 代码需要 MSVC 的 `link.exe` 才能找到 UCRT 静态库符号。所以实际命令是
-`./build.sh test-run smoke probe`。
+但**链接必须走 `just test-run`**：全局 cargo 配置强制 `rust-lld`，而 `zstd-sys`
+的 C 代码需要 MSVC 的 `link.exe` 才能找到 UCRT 静态库符号（`_cargo` 配方会
+source `scripts/env.ps1` 用 `$env:RUSTFLAGS` 覆盖链接器）。所以实际命令是
+`just test-run smoke probe`。
 
 ## 场景声明
 
@@ -201,7 +202,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 | 1 单元 | `crates/*/src/**/*.rs` 的 `mod tests` | `cargo test` | 单个函数/分支，可访问私有 | 214 |
 | 2 单模块契约 | `crates/*/tests/contract.rs` | `cargo test` | 只能用 `pub` API，断对外承诺 | 23 |
 | 3 聚合用例 | `crates/dayu-core/tests/{e2e/,http_e2e.rs}` | `cargo test --features onnx` | 跨 crate 串起来的一条完整链路 | 12 |
-| 4 冒烟 / 基准 | `test/src/smoke/`、`test/src/bench/` | `./build.sh test-run …` | 真实嵌入 + 真实库 | 3 + 13 |
+| 4 冒烟 / 基准 | `test/src/smoke/`、`test/src/bench/` | `just test-run …` | 真实嵌入 + 真实库 | 3 + 13 |
 | 5 评测 / 场景 | `test/src/eval/`、`test/src/scenario/` | 同上 | 公开数据集 / 真实对话历史 | 2 + 1 |
 
 **1-3 在 crate 里，4-5 在 `test/` 里**。`test/` 现在也是 Rust（`dayu-verification` crate），
@@ -261,7 +262,7 @@ require_checks = true                   # 要求 meta.json 里有断言列表
 `data/datasets/main.json` 是 `gen-dataset` 从人工语料生成的落地数据集（10 万条记忆 + 30 条查询，10.9 MB）。场景读它、取前缀，而不是每次自己展开语料：
 
 ```bash
-./build.sh test-run tools gen-dataset main 100000    # 生成（改语料后必须重跑）
+just test-run tools gen-dataset main 100000    # 生成（改语料后必须重跑）
 ```
 
 数据集头部记着 `sourceHash`——`corpus_data.rs` + `corpus.rs` + `gen_dataset.rs`

@@ -1,7 +1,7 @@
 # 测试系统现状与剩余工作
 
 > 更新时间：2026-11-28
-> 结构说明见 `test/README.md`，场景清单用 `./build.sh test-run list`
+> 结构说明见 `test/README.md`，场景清单用 `just test-run list`
 
 ---
 
@@ -84,21 +84,21 @@
 
 ```bash
 # 冒烟（秒级）
-./build.sh test-run smoke probe
-./build.sh test-run smoke merge
-./build.sh test-run smoke longterm
+just test-run smoke probe
+just test-run smoke merge
+just test-run smoke longterm
 
 # 规模阶梯
-./build.sh test-run bench scale --profile onnx --ladder
+just test-run bench scale --profile onnx --ladder
 
 # 参数扫描
-./build.sh test-run bench sweep --profile onnx --param total_water_budget
+just test-run bench sweep --profile onnx --param total_water_budget
 
 # 数据集评测
-./build.sh test-run eval run --profile onnx --dataset main
+just test-run eval run --profile onnx --dataset main
 
 # 历史趋势
-./build.sh test-run bench compare --scene bench-scale --field recallMs
+just test-run bench compare --scene bench-scale --field recallMs
 ```
 
 `test/` 下入库：`verification/`（源码）、`corpus-gen/`（语料生成器）、`config/`、`data/corpus/l1/`、`README.md`、本文件。
