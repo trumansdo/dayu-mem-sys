@@ -146,7 +146,7 @@ dayu-mem-sys/
 │   │   └── index.ts       # before_agent_start / turn_end / session_before_compact
 │   └── dsh/               # dsh 插件
 │       └── index.ts       # onSessionEvent / onAgentPreStep
-├── models/                # 模型文件（junction → <hf_cache_dir>）
+├── models/                # 模型文件（junction → <models_dir>）
 ├── scripts/               # 工具脚本
 │   └── download_embedding_model.ps1
 ├── docs/                  # 设计文档
@@ -193,9 +193,8 @@ dayu-mem-sys/
 | `<tmp_dir>` | 临时目录 |
 | `<home_dir>` | 用户主目录 |
 | `<dsh_dir>` | dsh（DeepSeek Harness）配置目录 |
-| `<lmstudio_dir>` | LM Studio 模型目录 |
-| `<hf_models_dir>` | HuggingFace 模型目录 |
-| `<hf_cache_dir>` | HuggingFace 缓存目录 |
+| `<models_dir>` | 模型文件根目录（LM Studio 或 HuggingFace，二选一） |
+| `<hf_cache_dir>` | HuggingFace 缓存目录（`HF_HOME`，仅下载时用） |
 | `<locomo_dir>` | LoCoMo 基准数据目录 |
 | `<eval_dir>` | `memory-core-eval` 评测工具仓库 |
 
@@ -214,12 +213,26 @@ dayu-mem-sys/
 
 ### 模型与数据
 
+`<models_dir>` 是**模型文件根目录**，两种来源二选一：
+
+| 来源 | `<models_dir>` 指向 | 获取方式 |
+|:--|:--|:--|
+| LM Studio | LM Studio 的模型目录 | GUI 搜索下载，自动分目录 |
+| HuggingFace | 任意自选目录 | `huggingface-cli download` 或 `hf download` |
+
+两者只是布局不同，本仓库不依赖具体哪个——配置文件里填完整路径即可。
+用 LM Studio 时路径形如 `<models_dir>/<作者>/<仓库名>/<文件>.gguf`；
+用 HF 时 `snapshot_download` 会额外套一层 `models--<作者>--<仓库名>/snapshots/<commit>/`。
+
 | 项 | 路径 |
 |:--|:--|
-| 嵌入模型（bge-m3） | `<lmstudio_dir>/gpustack/bge-m3-GGUF/bge-m3-FP16.gguf` |
-| Reranker | `<lmstudio_dir>/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf` |
-| 决策模型（Jev） | `<hf_models_dir>/chaoliangUNSW/Jev-Style-0.8B-Decision-v3-GGUF` |
+| 嵌入模型（bge-m3） | `<models_dir>/gpustack/bge-m3-GGUF/bge-m3-FP16.gguf` |
+| Reranker | `<models_dir>/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf` |
+| 决策模型（Jev） | `<models_dir>/chaoliangUNSW/Jev-Style-0.8B-Decision-v3-GGUF` |
 | LoCoMo 基准数据 | `<locomo_dir>/data/locomo10.json` |
+
+上表的子路径以 LM Studio 的布局为例。用 HF 下载时把 `gpustack/bge-m3-GGUF` 这类
+「作者/仓库名」换成 HF 的 `models--作者--仓库名/snapshots/<commit>` 即可。
 
 ### 网络
 

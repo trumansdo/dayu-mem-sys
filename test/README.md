@@ -323,7 +323,7 @@ expected version >= '1.31.x', but got '1.17.1'
 模型目录 `models/infinilabs` 在 Windows 上必须是**目录联接（junction）**而不是 cygwin 符号链接：
 
 ```powershell
-New-Item -ItemType Junction -Path 'models\infinilabs' -Target '<hf_models_dir>/infinilabs'
+New-Item -ItemType Junction -Path 'models\infinilabs' -Target '<models_dir>/infinilabs'
 ```
 
 cygwin 的 `ln -s` 生成的是带 `/cygdrive/...` 目标的链接，Rust（原生 Windows 二进制）`Path::exists()` 直接返回 false。这个坑曾经让所有 ONNX 用例「静默跳过」而看着全绿，所以现在改成**硬失败**。
