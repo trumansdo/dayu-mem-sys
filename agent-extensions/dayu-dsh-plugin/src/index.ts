@@ -7,8 +7,8 @@
  * |:--|:--|
  * | `agent/pre-step` | 本轮第一步召回，把注入文本插进 `decision.messages` |
  * | `session/event` | 三种 surface 事件 → 归档队列 |
- * | `agent/session-start` | 健康检查，服务不在则本会话静默降级 |
- * | `tools/register` | 注册 `dayu_remember`，让模型自己决定「这段值得记」 |
+ * | `agent/created` | 健康检查，服务不在则本会话静默降级 |
+ * | `ctx.tools.register` | 注册 `dayu_remember`，让模型自己决定「这段值得记」 |
  *
  * **不做的事**（见 `docs/15-dsh插件嵌入方案.md` 第十节）：
  * 不切分文本、不过滤噪音、不拼注入文案、不管理 dayu-serve 进程。
@@ -237,7 +237,11 @@ export function apply(ctx: ContextLike, config: Config): void {
     turnParts = []
   }
 
-  ctx.on('agent/session-start', async () => {
+  // dsh 0.2.x 把「会话启动」并进了「agent 创建」。`source` 四种来源里
+  // `compact` 是上下文压缩后重建 agent——用户这一轮的问题没变，
+  // 上一轮的注入还在 messages 里，重新做健康检查只是白花一次往返。
+  ctx.on('agent/created', async (payload) => {
+    if (payload.source === 'compact') return
     injectionEnabled = await client.health()
     if (!injectionEnabled) {
       ctx.logger?.warn?.(`dayu-memory: ${config.baseUrl} 不可用，本会话不注入记忆`)

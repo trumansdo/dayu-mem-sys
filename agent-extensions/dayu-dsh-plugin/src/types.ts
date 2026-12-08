@@ -102,6 +102,17 @@ export interface ToolDefinitionLike {
  * `on` 的返回类型故意是 `void`：Cordis 的 `ctx.on` 返回 disposer，
  * 插件不用它（生命周期跟随 ctx），所以不声明。
  */
+/**
+ * `agent/created` 的 payload（dsh `runtime-types.ts:291`）。
+ *
+ * 只声明用得到的字段——`agent` 对象整个不用，`signal` 也不读。
+ * 结构子集在 TS 里是安全的：宿主多传字段不影响。
+ */
+export interface AgentCreatedPayload {
+  /** dsh `runtime-types.ts:152` 的 `SessionStartSource` */
+  source: 'startup' | 'resume' | 'clear' | 'compact'
+}
+
 export interface ContextLike {
   on(event: 'agent/pre-step', handler: PreStepHandler): void
   on(
@@ -113,7 +124,17 @@ export interface ContextLike {
     handler: PostToolHandler,
   ): void
   on(event: 'agent/turn-stopping', handler: () => void | Promise<void>): void
-  on(event: 'agent/session-start', handler: () => void | Promise<void>): void
+  /**
+   * agent 创建（dsh 0.2.x）。0.1.x 的 `agent/session-start` 已不存在。
+   *
+   * `source` 区分四种来源：`startup` / `resume` / `clear` / `compact`。
+   * `compact` 是上下文压缩后重建 agent，用户这一轮的问题没变，
+   * 不该重新做健康检查与播种。
+   */
+  on(
+    event: 'agent/created',
+    handler: (payload: AgentCreatedPayload) => void | Promise<void>,
+  ): void
   /**
    * 工具注册表。宿主不提供时（老版本 dsh / 其他宿主）工具不注册，
    * 其余钩子照常工作——`dayu_remember` 是增强，不是必需。

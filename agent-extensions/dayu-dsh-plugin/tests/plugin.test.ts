@@ -86,7 +86,7 @@ describe('apply 的注册面', () => {
     assert.ok(ctx.has('agent/pre-step'))
     assert.ok(ctx.has('session/event'))
     assert.ok(ctx.has('agent/turn-stopping'))
-    assert.ok(ctx.has('agent/session-start'))
+    assert.ok(ctx.has('agent/created'))
   })
 })
 
@@ -111,7 +111,7 @@ describe('apply 的运行时行为', () => {
   it('pre-step 注入记忆，且插在 messages 前面', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const decision = await ctx.emitPreStep(
       preStepArgs(1, 1),
@@ -139,7 +139,7 @@ describe('apply 的运行时行为', () => {
   it('step > 1 不重复召回', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const before = server.calls.filter(c => c.path === '/mem/inject').length
     // 第 1 步召回并缓存
@@ -155,7 +155,7 @@ describe('apply 的运行时行为', () => {
   it('reject 时不注入', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const decision = await ctx.emitPreStep(preStepArgs(1, 1), async () => ({
       kind: 'reject' as const,
@@ -167,7 +167,7 @@ describe('apply 的运行时行为', () => {
   it('一轮归档为一条：user 与 assistant 合在同一条里', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const before = server.calls.filter(c => c.path === '/mem/archive').length
     await ctx.emit('session/event', fakeSession(), surfaceEvent('user/message', '用户说的', 1))
@@ -189,7 +189,7 @@ describe('apply 的运行时行为', () => {
   it('工具结果经 tools/post-execute 提炼后归档，且不改模型看到的内容', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
     await ctx.emit('session/event', fakeSession(), surfaceEvent('user/message', '看看日志', 1))
     // 先把用户消息冲下去，否则它和工具结果会混在 before 之后
     await ctx.emit('agent/turn-stopping')
@@ -227,7 +227,7 @@ describe('apply 的运行时行为', () => {
   it('失败的工具调用也归档——错误是记忆', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
     await ctx.emit('session/event', fakeSession(), surfaceEvent('user/message', '读文件', 1))
     await ctx.emit('agent/turn-stopping')
 
@@ -253,7 +253,7 @@ describe('apply 的运行时行为', () => {
   it('非 surface 事件不归档', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const before = server.calls.filter(c => c.path === '/mem/archive').length
     await ctx.emit('session/event', fakeSession(), { type: 'turn/start', seq: 1, time: 0, data: {} })
@@ -266,7 +266,7 @@ describe('apply 的运行时行为', () => {
   it('turn-stopping 清空召回缓存', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     await ctx.emitPreStep(preStepArgs(3, 1), async () => decisionWithUser('查询 B'))
     await ctx.emit('agent/turn-stopping')
@@ -284,7 +284,7 @@ describe('服务不可用时的降级', () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
 
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
     assert.equal(ctx.warnings.length, 1, '应记一条降级日志')
     assert.match(ctx.warnings[0]!, /不可用/)
 
@@ -301,7 +301,7 @@ describe('服务不可用时的降级', () => {
     })
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
-    await ctx.emit('agent/session-start')
+    await ctx.emit('agent/created', { source: 'startup' })
 
     const decision = await ctx.emitPreStep(preStepArgs(1, 1), async () => decisionWithUser('查询'))
     assert.equal(decision.messages.length, 1, '召回失败不应注入')
@@ -320,7 +320,7 @@ describe('dayu_remember 注册', () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
 
-    // 注册发生在 apply 期间，不等 session-start
+    // 注册发生在 apply 期间，不等 agent/created
     const tool = ctx.registeredTools.get('dayu_remember')
     assert.ok(tool !== undefined, 'dayu_remember 应已注册')
 
