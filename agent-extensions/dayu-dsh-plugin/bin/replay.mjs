@@ -19,7 +19,7 @@
  * 所以「用户说的」和「工具输出的」不会混在同一条链上。
  *
  * 用法：
- *   node packages/dayu-dsh-plugin/bin/replay.mjs \
+ *   node agent-extensions/dayu-dsh-plugin/bin/replay.mjs \
  *     --scenario test/scenarios/pi-1-month.json \
  *     --out test/artifacts/replay-baseline
  *
@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../../..');
 
-// 与 agent-extensions/dsh 的 ToolResultPruner 保持一致
+// 与 dsh 自身的 ToolResultPruner 保持一致
 //
 // 阈值比 dsh 小得多：LM Studio 的 qwen3-embedding-0.6b 嵌入耗时随
 // 字符数**超线性**增长（1K→1.2s，3K→3.9s，6K→14.5s）。归档一条 5K

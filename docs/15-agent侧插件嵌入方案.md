@@ -2,7 +2,7 @@
 
 > 对应 `docs/03` §3.2 时序图的全部 19 步——这份文档讲的是「宿主（agent client）怎么把大禹接进去」。
 >
-> 代码落点：`packages/dayu-dsh-plugin/src/`（dsh 适配层）、`extensions/pi-agent/src/`（pi-agent 适配层）、`crates/dayu-mem-serve/src/api/`（内核侧接口）。
+> 代码落点：`agent-extensions/dayu-dsh-plugin/src/`（dsh 适配层）、`agent-extensions/pi-agent/src/`（pi-agent 适配层）、`crates/dayu-mem-serve/src/api/`（内核侧接口）。
 >
 > 结构：§1–§5 是**与宿主无关的概念模型**，§6 是 dsh 与 pi-agent 的具体对应点，§7 之后是装配、验收与边界。
 
@@ -30,7 +30,7 @@
 | 适配层内嵌记忆逻辑 | 每个宿主都要重写一遍流动、结算、切分、判别；且状态无法跨宿主共享 |
 | 宿主直接连数据库 | 绕过 HTTP 契约，任何 schema 变更都要改所有宿主 |
 
-**结论**：适配层必须是**薄**的——只做协议翻译和时序编排，不含任何记忆逻辑。这是 `packages/dayu-dsh-plugin/src/` 全部只有 5 个文件（index / client / queue / digest / types）的原因。
+**结论**：适配层必须是**薄**的——只做协议翻译和时序编排，不含任何记忆逻辑。这是 `agent-extensions/dayu-dsh-plugin/src/` 全部只有 5 个文件（index / client / queue / digest / types）的原因。
 
 ---
 
@@ -99,7 +99,7 @@
 
 **这是最容易做错的一个**。多数宿主的「工具后置钩子」是 waterfall——返回值会替换模型看到的内容。适配层如果返回了提炼结果，一旦提炼有误，模型就基于错误信息推理。所以适配层**永远把宿主的原值透传回去**，只在旁路入队。
 
-代码注释原文（`packages/dayu-dsh-plugin/src/index.ts:250`）：
+代码注释原文（`agent-extensions/dayu-dsh-plugin/src/index.ts:250`）：
 
 ```
 // **只观察，不改模型看到的内容**。`tools/post-execute` 是 waterfall，
@@ -152,7 +152,7 @@
 | **插消息** | 在 `messages` 数组前面插一条 plugin 角色消息 | 宿主允许改消息列表 |
 | **带标记返回** | 返回 `{content, display: false}`，宿主以「不可见」方式注入 | 宿主提供 `display` 开关 |
 
-**插在头部而不是尾部**（`packages/dayu-dsh-plugin/src/index.ts:224`）：
+**插在头部而不是尾部**（`agent-extensions/dayu-dsh-plugin/src/index.ts:224`）：
 
 ```
 // 插在 messages 前面：记忆作背景，当前用户输入在最后
@@ -200,7 +200,7 @@ if (args.step === 1) { ... }
 - 一个球装进大量无关内容，语义向量被稀释
 - 后续检索时这个球「什么都沾一点」，排序虚高
 
-所以适配层在入队前做**规则提炼**（`packages/dayu-dsh-plugin/src/digest.ts`），只保留可定位的结论行。提炼失败则丢弃这一条，不入库。
+所以适配层在入队前做**规则提炼**（`agent-extensions/dayu-dsh-plugin/src/digest.ts`），只保留可定位的结论行。提炼失败则丢弃这一条，不入库。
 
 ### 4.3 为什么归档必须晚于回忆
 
@@ -255,7 +255,7 @@ flush(ms)     → 逐条发送，累计耗时超过 ms 则停止
 
 ## 6. 具体实现对照
 
-### 6.1 dsh（`packages/dayu-dsh-plugin/`）
+### 6.1 dsh（`agent-extensions/dayu-dsh-plugin/`）
 
 | 概念 | dsh 钩子 | 实现要点 |
 |:--|:--|:--|
@@ -272,7 +272,7 @@ flush(ms)     → 逐条发送，累计耗时超过 ms 则停止
 - 插件日志不被 loader 转发到 stderr → 需要 `DAYU_DEBUG=1` + `config.debugLog` 写文件
 - 工具结果拿不到 `session/event` 的 seq → 用独立递增的 `toolCounter` 作 `turn_idx`
 
-### 6.2 pi-agent（`extensions/pi-agent/src/`）
+### 6.2 pi-agent（`agent-extensions/pi-agent/src/`）
 
 | 概念 | pi-agent 钩子 | 实现要点 |
 |:--|:--|:--|

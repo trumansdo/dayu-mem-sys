@@ -141,11 +141,14 @@ dayu-mem-sys/
 │   ├── test/              # node:test 纯函数单测
 │   ├── build.sh           # 手工构建入口（日常用 cargo build 即可）
 │   └── dist/              # 构建产物，git 忽略，由 build.rs 自动生成
-├── extensions/
-│   ├── pi-agent/          # pi-agent 适配层
-│   │   └── index.ts       # before_agent_start / turn_end / session_before_compact
-│   └── dsh/               # dsh 插件
-│       └── index.ts       # onSessionEvent / onAgentPreStep
+├── agent-extensions/      # 宿主适配层（各宿主的薄翻译层）
+│   ├── dayu-dsh-plugin/   # dsh 插件
+│   │   ├── src/           # index / client / queue / digest / types / remember
+│   │   ├── tests/         # node:test，不需要 dsh 运行时
+│   │   ├── bin/           # replay.mjs / compare.mjs / report.mjs
+│   │   └── docs/          # 设计说明（dsh 版本基线与破坏性变更）
+│   └── pi-agent/          # pi-agent 扩展
+│       └── src/           # before_agent_start / turn_end / session_before_compact
 ├── models/                # 模型文件（junction → <models_dir>）
 ├── scripts/               # 工具脚本
 │   └── download_embedding_model.ps1

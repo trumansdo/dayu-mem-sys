@@ -31,7 +31,7 @@ lms load text-embedding-qwen3-embedding-0.6b --gpu max --context-length 512 -y
 ```yaml
 - insert:
     - id: dayu-memory
-      name: '<repo_dir>/packages/dayu-dsh-plugin/src/index.ts'
+      name: '<repo_dir>/agent-extensions/dayu-dsh-plugin/src/index.ts'
       config:
         baseUrl: 'http://127.0.0.1:8787'
         topK: 5
@@ -103,7 +103,7 @@ DAYU_DEBUG=1 dsh --profile headless --approval-policy never "..."
 ## 七、测试（不需要 dsh 运行时）
 
 ```bash
-cd packages/dayu-dsh-plugin
+cd agent-extensions/dayu-dsh-plugin
 node --test "tests/*.test.ts"
 ```
 

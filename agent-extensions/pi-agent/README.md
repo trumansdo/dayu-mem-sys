@@ -16,7 +16,7 @@ pi 配置示例（`.pi/config.yaml` 或 `~/.pi/config.yaml`）：
 ```yaml
 extensions:
   dayu-mem-sys:
-    path: ./extensions/pi-agent/src/index.ts
+    path: ./agent-extensions/pi-agent/src/index.ts
     config:
       recallEnabled: true
       archiveEnabled: true

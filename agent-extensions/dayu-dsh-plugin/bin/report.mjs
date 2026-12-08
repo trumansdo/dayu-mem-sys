@@ -7,7 +7,7 @@
  * 不做自动打分——字符串相似度对这种任务毫无意义。
  *
  * 用法：
- *   node packages/dayu-dsh-plugin/bin/report.mjs --in test/artifacts/replay-full
+ *   node agent-extensions/dayu-dsh-plugin/bin/report.mjs --in test/artifacts/replay-full
  */
 
 import { readFile, writeFile } from 'node:fs/promises';

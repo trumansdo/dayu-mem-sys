@@ -12,7 +12,7 @@
  * 用法：在 pi 配置中注册此扩展。
  *   extensions:
  *     dayu-mem-sys:
- *       path: ./extensions/pi-agent/src/index.ts
+ *       path: ./agent-extensions/pi-agent/src/index.ts
  *       config:
  *         recallEnabled: true
  *         maxInjectionBlocks: 5
