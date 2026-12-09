@@ -76,6 +76,44 @@ describe('lastUserText', () => {
   it('没有用户消息时返回 undefined', () => {
     assert.equal(lastUserText({ kind: 'continue', messages: [{ role: 'assistant', content: 'x' }] }), undefined)
   })
+
+  it('剥掉 system-reminder 包裹', () => {
+    const d = {
+      kind: 'continue' as const,
+      messages: [
+        {
+          role: 'user',
+          content:
+            '用 dayu_remember 记一条\n<system-reminder>环境信息若干行</system-reminder>',
+        },
+      ],
+    }
+    assert.equal(lastUserText(d), '用 dayu_remember 记一条')
+  })
+
+  it('剥掉 available_skills 包裹（第一轮技能目录）', () => {
+    const d = {
+      kind: 'continue' as const,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '你还记得我刚才让你记了什么吗' },
+            { type: 'text', text: '<available_skills>\n- ast-grep: ...\n- db-tool: ...\n</available_skills>' },
+          ],
+        },
+      ],
+    }
+    assert.equal(lastUserText(d), '你还记得我刚才让你记了什么吗')
+  })
+
+  it('只剩框架包裹时返回 undefined，不拿垃圾去算嵌入', () => {
+    const d = {
+      kind: 'continue' as const,
+      messages: [{ role: 'user', content: '<system-reminder>只有这个</system-reminder>' }],
+    }
+    assert.equal(lastUserText(d), undefined)
+  })
 })
 
 describe('apply 的注册面', () => {

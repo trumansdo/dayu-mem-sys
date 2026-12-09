@@ -159,6 +159,26 @@ function extractText(data: Record<string, unknown>): string {
   return parts.join('\n').trim()
 }
 
+/**
+ * dsh 会往 user 消息里追加的框架包裹
+ *
+ * 第一轮（有时每轮）宿主把技能目录、环境提示这些拼到用户消息尾部，
+ * 它们不是用户说的话。不剥掉的话，整段会被当成查询去算嵌入：
+ * 实测第一轮 `/mem/inject` 的请求体是 7284 字节，其中绝大部分是技能清单。
+ */
+const ENVELOPE_PATTERNS: readonly RegExp[] = [
+  /<system-reminder>[\s\S]*?<\/system-reminder>/g,
+  /<available_skills>[\s\S]*?<\/available_skills>/g,
+  /<environment_context>[\s\S]*?<\/environment_context>/g,
+]
+
+/** 剥掉宿主追加的框架包裹，只留用户真正说的话 */
+export function stripEnvelopes(text: string): string {
+  let out = text
+  for (const re of ENVELOPE_PATTERNS) out = out.replace(re, '')
+  return out.trim()
+}
+
 /** 从 `decision.messages` 里取本轮最后一条用户消息的文本 */
 export function lastUserText(decision: PreStepDecisionLike): string | undefined {
   for (let i = decision.messages.length - 1; i >= 0; i -= 1) {
@@ -168,7 +188,8 @@ export function lastUserText(decision: PreStepDecisionLike): string | undefined 
     // 插件自己插的消息不该当查询
     const source = m.source as Record<string, unknown> | undefined
     if (source?.kind === 'plugin') continue
-    const text = extractText(m)
+    // 剥完是空的就跳过——不注入比注入一堆技能清单好
+    const text = stripEnvelopes(extractText(m))
     if (text.length > 0) return text
   }
   return undefined
