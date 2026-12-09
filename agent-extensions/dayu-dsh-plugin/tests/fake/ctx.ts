@@ -51,6 +51,19 @@ export class FakeContext implements ContextLike {
     this.handlers.set(event, list)
   }
 
+  /**
+   * 假的 `ctx.inject`。
+   *
+   * 真实 cordis 里它声明依赖，服务可用时才执行回调。假 ctx 里 `tools`
+   * 总是存在，所以只要声明里包含 `tools` 就立即回调。
+   */
+  inject(services: readonly string[], callback: (ctx: FakeContext) => void): void {
+    if (!services.includes('tools')) return
+    // 模拟老版本 dsh：`tools` 被删掉时不该回调
+    if (this.tools === undefined) return
+    callback(this)
+  }
+
   /** 某事件是否注册了监听器 */
   has(event: string): boolean {
     return (this.handlers.get(event)?.length ?? 0) > 0

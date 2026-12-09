@@ -138,10 +138,21 @@ export interface ContextLike {
   /**
    * 工具注册表。宿主不提供时（老版本 dsh / 其他宿主）工具不注册，
    * 其余钩子照常工作——`dayu_remember` 是增强，不是必需。
+   *
+   * 不要用 `ctx.tools !== undefined` 判空：cordis 的 Context 是 Proxy，
+   * 没在 `inject` 里声明的服务属性一读就抛（cannot get property "tools"
+   * without inject），防御写法反而先炸。用 `inject` 声明。
    */
   tools?: {
     register(definition: ToolDefinitionLike): void
   }
+  /**
+   * 声明式服务注入（cordis）。
+   *
+   * 第二个参数只在声明的服务可用时执行，天然就是可选的。
+   * 宿主不实现这个方法时（测试替身、其他宿主）工具注册被跳过。
+   */
+  inject?(services: readonly string[], callback: (ctx: ContextLike) => void): void
   logger?: {
     warn?: (msg: string) => void
     info?: (msg: string) => void
