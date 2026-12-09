@@ -39,15 +39,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
-# 要扫描的顶层目录。`target` 与 `.git` 显式排除。
+# 要扫描的范围：**整个仓库**，用排除法。
 #
-# 新增目录必须加进来——`agent-extensions` 曾经是 `extensions` + `packages`，
-# 改名后这个列表没跟着改，导致插件目录里的文件一直没被扫描，
-# 用户「看不到文档」时才暴露。
-$scanDirs = @(
-    'crates', 'docs', 'test', 'scripts', 'web', 'config', 'models', '.cargo',
-    'agent-extensions'
-)
+# 曾经是白名单（`crates` / `docs` / `test` / ...）。那是个错误的设计：
+# 每新增一个顶层目录就得记得改这里，忘了就静默漏扫。
+# `agent-extensions` 就是这样漏掉的——改名后列表没跟，
+# 插件目录的文件一直没被检查，直到用户「看不到文档」才暴露。
+#
+# 排除的都是「不属于源码」的目录：构建产物、依赖缓存、运行时数据。
+# 它们要么体量巨大（target 几万文件），要么由第三方工具管理。
+$excludeDirs = @('target', '.git', 'node_modules', 'out', 'dist', '.venv', '__pycache__')
 
 function Get-ProblemPaths {
     param([string]$Root)
@@ -77,21 +78,14 @@ function Get-ProblemPaths {
         return $false
     }
 
-    foreach ($d in $scanDirs) {
-        $full = Join-Path $Root $d
-        if (-not (Test-Path $full)) { continue }
-
-        # 目录本身也要查——它的 ACL 被子文件继承，只修子文件治标不治本
-        if (Test-BadAcl $full) { $bad.Add($full) }
-
-        Get-ChildItem -Path $full -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
-            if (Test-BadAcl $_.FullName) { $bad.Add($_.FullName) }
+    # 全仓递归，路径里任何一段命中排除名就跳过整棵子树。
+    Get-ChildItem -Path $Root -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($Root.Length).TrimStart('\', '/')
+        $segments = $rel -split '[\\/]'
+        foreach ($seg in $segments) {
+            if ($excludeDirs -contains $seg) { return }
         }
-    }
-
-    # 仓库根下的散装文件（Cargo.toml / justfile 等）
-    foreach ($f in Get-ChildItem -Path $Root -File -Force) {
-        if (Test-BadAcl $f.FullName) { $bad.Add($f.FullName) }
+        if (Test-BadAcl $_.FullName) { $bad.Add($_.FullName) }
     }
 
     return $bad
