@@ -40,36 +40,58 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
 # 要扫描的顶层目录。`target` 与 `.git` 显式排除。
-$scanDirs = @('crates', 'docs', 'test', 'scripts', 'extensions', 'packages', 'web', 'config', 'models', '.cargo')
+#
+# 新增目录必须加进来——`agent-extensions` 曾经是 `extensions` + `packages`，
+# 改名后这个列表没跟着改，导致插件目录里的文件一直没被扫描，
+# 用户「看不到文档」时才暴露。
+$scanDirs = @(
+    'crates', 'docs', 'test', 'scripts', 'web', 'config', 'models', '.cargo',
+    'agent-extensions'
+)
 
 function Get-ProblemPaths {
     param([string]$Root)
 
     $bad = [System.Collections.Generic.List[string]]::new()
 
-    # 判据：`AreAccessRulesProtected`。为 true 表示该对象的 ACL **不从父目录继承**，
+    # 判据一：`AreAccessRulesProtected`。为 true 表示该对象的 ACL **不从父目录继承**，
     # 而是显式写入的——只有这种才会带上 `NULL SID:(DENY)(Rc,...)` 这类拒绝项。
     #
     # 不要用「输出里有没有 DENY」来判断：继承来的 ACE 也可能带 (DENY)，
     # 但那是父目录统一制定的策略，不是污染。
+    #
+    # 判据二：显式 DENY 且拒绝 READ_DATA / READ_CONTROL。继承标志为 false
+    # 也不代表安全——父目录本身可能已经被污染，子文件「正常继承」了一个
+    # 只有 owner 能读的 ACL（表现为 `-rw-------+`，非 owner 完全读不到）。
+    function Test-BadAcl {
+        param([string]$Path)
+        $acl = Get-Acl $Path -ErrorAction SilentlyContinue
+        if (-not $acl) { return $false }
+        if ($acl.AreAccessRulesProtected) { return $true }
+
+        foreach ($ace in $acl.Access) {
+            if ($ace.AccessControlType -ne 'Deny') { continue }
+            $rights = $ace.FileSystemRights.ToString()
+            if ($rights -match 'ReadData|Read|FullControl') { return $true }
+        }
+        return $false
+    }
+
     foreach ($d in $scanDirs) {
         $full = Join-Path $Root $d
         if (-not (Test-Path $full)) { continue }
 
+        # 目录本身也要查——它的 ACL 被子文件继承，只修子文件治标不治本
+        if (Test-BadAcl $full) { $bad.Add($full) }
+
         Get-ChildItem -Path $full -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
-            $acl = Get-Acl $_.FullName -ErrorAction SilentlyContinue
-            if ($acl -and $acl.AreAccessRulesProtected) {
-                $bad.Add($_.FullName)
-            }
+            if (Test-BadAcl $_.FullName) { $bad.Add($_.FullName) }
         }
     }
 
-    # 仓库根下的散装文件（Cargo.toml / build.ps1 等）
+    # 仓库根下的散装文件（Cargo.toml / justfile 等）
     foreach ($f in Get-ChildItem -Path $Root -File -Force) {
-        $acl = Get-Acl $f.FullName -ErrorAction SilentlyContinue
-        if ($acl -and $acl.AreAccessRulesProtected) {
-            $bad.Add($f.FullName)
-        }
+        if (Test-BadAcl $f.FullName) { $bad.Add($f.FullName) }
     }
 
     return $bad
