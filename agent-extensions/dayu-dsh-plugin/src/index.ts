@@ -251,12 +251,15 @@ export function apply(ctx: ContextLike, config: Config): void {
   // `dayu_remember`：让模型自己决定「这段值得记」。
   // 与钩子共用同一个 `client`（同一个链路 id），`sessionId` 用 getter
   // 而不是值——`session/event` 可能在注册之后才第一次触发。
-  if (ctx.tools !== undefined) {
+  //
+  // 必须走 `ctx.inject`：cordis 的 Context 是 Proxy，没在 inject 里
+  // 声明的服务属性**一读就抛**（cannot get property "tools" without inject），
+  // 所以 `ctx.tools !== undefined` 这种防御写法反而会先炸。
+  // `inject` 的第二个参数是回调，服务可用时才执行，天然就是可选的。
+  ctx.inject(['tools'], (ctx) => {
     ctx.tools.register(createRememberTool(client, () => sessionId))
     dbg('已注册 dayu_remember 工具')
-  } else {
-    dbg('宿主未提供 ctx.tools，跳过 dayu_remember 注册')
-  }
+  })
 
   ctx.on('agent/pre-step', async (args: PreStepArgs, next: () => Promise<PreStepDecisionLike>) => {
     const decision = await next()

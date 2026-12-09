@@ -1,0 +1,16 @@
+# dayu-memory bundle patch：把插件自己插进 profile 根层。
+#
+# 这个文件被 package.json 的 dsh.bundle.patch 引用。dsh 安装插件时读它，
+# 把下面这行 insert 叠加到 dsh-base 与 mode bundle 之后的层上。
+#
+# 地址与超时都可以在用户自己的 profile cordis.patch.yml 里按 id 覆盖：
+#   - id: dayu-memory
+#     config: { baseUrl: 'http://127.0.0.1:9000' }
+
+- insert:
+    - id: dayu-memory
+      name: '@dayu/dsh-memory'
+      config:
+        baseUrl: 'http://127.0.0.1:7788'
+        topK: 5
+        timeoutMs: 3000
