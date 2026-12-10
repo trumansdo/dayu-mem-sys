@@ -93,9 +93,21 @@ export async function startMockServer(routes: Record<string, MockHandler>): Prom
   return {
     url: `http://127.0.0.1:${addr.port}`,
     calls,
+    /**
+     * 关服务器。
+     *
+     * **必须先 `closeAllConnections()` 再 `close()`。**
+     * `fetch`（undici）默认 keep-alive，socket 用完留在连接池里，
+     * 而 `server.close()` 的语义是「不再接受新连接，等现有连接自己结束」，
+     * 于是每个 server 都要干等 keep-alive 超时（默认 4 秒）才回调。
+     *
+     * 单个文件 30 个用例时还不致命（就是慢）；`node --test` 跑多个文件
+     * 时并发数 = CPU 核数，几十个 server 同时等 4 秒，整批就卡到超时。
+     */
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close(err => (err ? reject(err) : resolve()))
+        server.closeAllConnections()
       }),
   }
 }
