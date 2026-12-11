@@ -246,6 +246,46 @@ GitHub 代理：`https://gh-proxy.org/https://github.com/...`。
 
 ## 快速开始
 
+### 装预编译包（推荐，零编译）
+
+一条命令，自动选 CUDA / CPU 版、下载、解压、拉模型：
+
+```powershell
+irm https://github.com/trumansdo/dayu-mem-sys/releases/latest/download/install.ps1 | iex
+```
+
+默认装到 `D:\Program Files\dayu-mem`（需要管理员权限）。改位置：
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/trumansdo/dayu-mem-sys/releases/latest/download/install.ps1))) -InstallDir 'D:\apps\dayu'
+```
+
+装完直接跑：
+
+```powershell
+D:\Program Files\dayu-mem\bin\dayu-mem-serve.exe
+# → http://127.0.0.1:7788
+```
+
+模型（约 640 MB）从 `hf-mirror.com` 下载，解压到安装目录的 `models/` 下。
+已有模型时会跳过，`-SkipModel` 可强制跳过。
+
+脚本参数：
+
+| 参数 | 默认 | 说明 |
+|:--|:--|:--|
+| `-InstallDir` | `D:\Program Files\dayu-mem` | 安装根目录 |
+| `-Backend` | `auto` | `cuda` / `cpu` / `auto`（探测 `nvidia-smi`） |
+| `-Version` | 最新 | 如 `v0.1.0` |
+| `-SkipModel` | — | 跳过模型下载 |
+| `-ModelBaseUrl` | `https://hf-mirror.com` | 模型源 |
+
+**不想跑脚本**：从 [Releases](https://github.com/trumansdo/dayu-mem-sys/releases) 下载
+`dayu-mem-v*-win64-cuda.zip` 或 `-cpu.zip`，解压后把模型放进 `models/`。
+包里的 `models/README.md` 写了具体步骤。
+
+### 从源码编译
+
 默认嵌入后端是**进程内 GGUF + CUDA**（`gguf-cuda`，即 `dayu-mem-serve` 的默认 feature）。
 发布包用的就是这个：一次编译，之后不依赖任何外部服务。
 

@@ -118,8 +118,9 @@ HEADER='# ============================================================
 #   或者把下面这行改成你自己的绝对路径。
 #
 # 模型下载：
-#   https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
+#   https://hf-mirror.com/Qwen/Qwen3-Embedding-0.6B-GGUF
 #   选 Qwen3-Embedding-0.6B-Q8_0.gguf（约 640 MB）
+#   （hf-mirror.com 是 huggingface.co 的国内镜像，内容相同）
 #
 # 没有 GPU 也能跑：gguf-cuda 版会自动降级到 CPU，只是慢一些。
 # ============================================================
@@ -132,7 +133,11 @@ printf '%s%s' "$HEADER" "$TOML" > "$DST_TOML"
 cat > "$OUT/models/README.md" <<'EOF'
 # 模型文件放这里
 
-下载：https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
+下载（国内镜像）：
+    https://hf-mirror.com/Qwen/Qwen3-Embedding-0.6B-GGUF
+
+原站（需要能访问 huggingface.co）：
+    https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
 
 需要的文件：`Qwen3-Embedding-0.6B-Q8_0.gguf`（约 640 MB）
 
@@ -143,6 +148,10 @@ cat > "$OUT/models/README.md" <<'EOF'
 然后编辑上一层的 `config.toml`，确认这一行指向它：
 
     embedding_gguf_path = "models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+
+直接用安装脚本会自动下载模型，不需要手动做这些：
+
+    curl -fsSL https://raw.githubusercontent.com/trumansdo/dayu-mem-sys/main/scripts/install.ps1 | pwsh -File -
 EOF
 
 # ---- 6. 文档 ----
