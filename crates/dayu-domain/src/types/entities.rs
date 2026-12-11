@@ -35,9 +35,15 @@ pub struct Ball {
     pub schema_version: u32,
     /// 写版本号（并发控制，`docs/01` 条目 4.1）
     ///
-    /// 每次落库写入 +1。结算事务在 commit 时比对「读快照时的 revision」与
-    /// 「锁内读到的最新 revision」：不一致说明期间被别人改过，此时不能直接
-    /// 覆盖，必须基于最新值重算增量。
+    /// 写版本号，每次落库写入 +1。
+    ///
+    /// **当前无读取方**。早期设计里它是并发控制的基础：结算事务 commit 时
+    /// 比对「读快照时的 revision」与「锁内读到的最新 revision」，不一致就
+    /// 基于最新值重算增量。该方案未实现，被更简单的做法取代——写入侧
+    /// 不读旧值（`add_ball_water` 只累加 delta），commit 持锁后统一算基线，
+    /// 并发事务顺序无关，不存在需要检测的冲突。详见 `docs/07` §3.5。
+    ///
+    /// 保留字段是为了不动十几处 `revision: 0` 的构造点。
     #[serde(default)]
     pub revision: u64,
 }
@@ -351,7 +357,7 @@ pub struct Pipe {
     pub source: PipeSource,
     /// 状态
     pub status: PipeStatus,
-    /// 写版本号（并发控制，与 `Ball::revision` 同构）
+    /// 写版本号（与 `Ball::revision` 同构，同样无读取方，见那里的说明）
     #[serde(default)]
     pub revision: u64,
 }

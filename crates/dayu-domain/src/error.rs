@@ -42,6 +42,12 @@ pub enum StorageError {
     #[error("事务失败：{0}")]
     TransactionFailed(String),
 
+    /// 版本冲突：期望 {expected}，实际 {actual}
+    ///
+    /// **无抛出点**。早期设计里由结算事务的 revision 比对产生，该方案未实现
+    /// （见 `Ball::revision` 的说明与 `docs/07` §3.5），并发安全靠「写入侧
+    /// 不读旧值」而非事后检测。保留变体是为了不动 `StorageError` 的 match
+    /// 面，将来如果真需要冲突检测再启用。
     #[error("版本冲突：期望 {expected}，实际 {actual}")]
     VersionConflict { expected: u64, actual: u64 },
 
