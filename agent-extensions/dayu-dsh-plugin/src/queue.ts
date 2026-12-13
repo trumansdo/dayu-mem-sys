@@ -33,16 +33,22 @@ export class ArchiveQueue {
   private readonly limit: number
   /** 归档失败回调（重试耗尽时）。默认丢弃——记忆可以丢，对话不能卡。 */
   private readonly onDrop?: (error: unknown) => void
+  private readonly onLog?: (msg: string) => void
   private running = false
+  /** 自增序号：每次真正发出去的请求一个号，用于区分「同一条重试」与「新条目」 */
+  private sendSeq = 0
 
   constructor(
     client: Pick<DayuClient, 'archiveBatch'>,
     limit: number,
     onDrop?: (error: unknown) => void,
+    /** 诊断回调：打印每次入队与每次请求，默认不输出 */
+    onLog?: (msg: string) => void,
   ) {
     this.client = client
     this.limit = limit
     this.onDrop = onDrop
+    this.onLog = onLog
   }
 
   /** 队列长度（测试与诊断用） */
@@ -64,6 +70,7 @@ export class ArchiveQueue {
       this.items.shift()
     }
     this.items.push({ turns: batch, attempts: 0 })
+    this.onLog?.(`queue.push: ${batch.length} 条，队列 ${this.items.length}`)
     void this.drain()
   }
 
@@ -92,10 +99,23 @@ export class ArchiveQueue {
         // 先弹出再 await：`await` 期间 `push` 可能因满而 `shift`，
         // 如果等完再 shift，会误删队列头部的新条目（而不是刚处理的那条）。
         const head = this.items.shift()!
+        this.sendSeq += 1
+        const seq = this.sendSeq
+        const body = JSON.stringify(head.turns)
+        let h = 0
+        for (let i = 0; i < body.length; i += 1) {
+          h = (h * 31 + body.charCodeAt(i)) | 0
+        }
+        this.onLog?.(
+          `queue.send #${seq}: ${head.turns.length} 条 ${body.length}B ` +
+          `hash=${h.toString(16)} attempt=${head.attempts + 1}`,
+        )
         try {
           await this.client.archiveBatch(head.turns)
+          this.onLog?.(`queue.ok   #${seq}`)
         } catch (error) {
           head.attempts += 1
+          this.onLog?.(`queue.fail #${seq} attempt=${head.attempts}: ${String(error)}`)
           if (head.attempts >= MAX_ATTEMPTS) {
             // 三次都失败：丢弃并继续。通知调用方，队列本身不持有 logger。
             this.onDrop?.(error)

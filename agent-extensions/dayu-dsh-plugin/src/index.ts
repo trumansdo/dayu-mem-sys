@@ -221,10 +221,15 @@ export function apply(ctx: ContextLike, config: Config): void {
   const flushMs = config.flushMs ?? 2000
 
   const client = new DayuClient(config.baseUrl, timeoutMs)
-  const queue = new ArchiveQueue(client, queueLimit, (e) => {
-    dbg(`归档失败已丢弃：${String(e)}`)
-    ctx.logger?.warn?.(`dayu-memory: 归档失败已丢弃：${String(e)}`)
-  })
+  const queue = new ArchiveQueue(
+    client,
+    queueLimit,
+    (e) => {
+      dbg(`归档失败已丢弃：${String(e)}`)
+      ctx.logger?.warn?.(`dayu-memory: 归档失败已丢弃：${String(e)}`)
+    },
+    dbg,
+  )
 
   /** 本轮召回结果，按 turn 缓存——`step > 1` 不重复召回 */
   const recallCache = new Map<number, string>()
@@ -245,11 +250,24 @@ export function apply(ctx: ContextLike, config: Config): void {
    */
   let turnParts: ArchiveTurn[] = []
   let turnIndex = 0
+  /** `flushTurn` 被调用的次数。与 turnIndex 不相等就说明一轮被拆成了多次提交。 */
+  let flushCount = 0
 
   /** 把累积的一轮整条入队，然后清空 */
   const flushTurn = (): void => {
     if (turnParts.length === 0) return
-    dbg(`  归档整轮 #${turnIndex}：${turnParts.length} 段`)
+    // 用内容指纹区分「同一份被重复提交」和「两轮刚好长度相同」。
+    // 定位重复归档时，长度一样不算证据，字节一样才算。
+    const body = JSON.stringify(turnParts)
+    let h = 0
+    for (let i = 0; i < body.length; i += 1) {
+      h = (h * 31 + body.charCodeAt(i)) | 0
+    }
+    flushCount += 1
+    dbg(
+      `  归档整轮 #${turnIndex}：${turnParts.length} 段 ` +
+      `${body.length}B hash=${h.toString(16)} flush#${flushCount}`,
+    )
     // 一次请求发整轮，但每条带自己的 role——服务端按角色分开建球。
     queue.push(turnParts)
     turnParts = []
