@@ -38,6 +38,7 @@
 
 import { appendFileSync } from 'node:fs'
 import { DayuClient } from './client.ts'
+import type { ArchiveTurn } from './client.ts'
 import { ArchiveQueue } from './queue.ts'
 import { digest, renderDigest } from './digest.ts'
 import { createRememberTool } from './remember.ts'
@@ -242,19 +243,15 @@ export function apply(ctx: ContextLike, config: Config): void {
    *
    * 语义切分是 dayu 内部的事（按句子边界与主题偏移切），入口不再拆。
    */
-  let turnParts: string[] = []
+  let turnParts: ArchiveTurn[] = []
   let turnIndex = 0
 
   /** 把累积的一轮整条入队，然后清空 */
   const flushTurn = (): void => {
     if (turnParts.length === 0) return
     dbg(`  归档整轮 #${turnIndex}：${turnParts.length} 段`)
-    queue.push({
-      content: turnParts.join('\n\n'),
-      role: 'turn',
-      session_id: sessionId,
-      turn_idx: turnIndex,
-    })
+    // 一次请求发整轮，但每条带自己的 role——服务端按角色分开建球。
+    queue.push(turnParts)
     turnParts = []
   }
 
@@ -282,6 +279,10 @@ export function apply(ctx: ContextLike, config: Config): void {
     dbg('已注册 dayu_remember 工具')
   })
 
+  // 本轮是否已经注入过。`recallCache` 只挡住了重复召回，注入在 if 外面，
+  // 每个 step 都会插一遍——实测一轮最多插 123 次同样的记忆块。
+  const injectedTurns = new Set<number>()
+
   ctx.on('agent/pre-step', async (args: PreStepArgs, next: () => Promise<PreStepDecisionLike>) => {
     const decision = await next()
     if (decision.kind === 'reject' || args.signal.aborted) return decision
@@ -303,8 +304,13 @@ export function apply(ctx: ContextLike, config: Config): void {
       }
     }
 
+    // 一轮只注入一次。工具回环会反复触发 pre-step，每次都插一遍就是
+    // 把同一段记忆复读给模型看——`docs/15` §3.3 的「本轮非第一步：用缓存，
+    // 不重复注入」。
+    if (injectedTurns.has(args.turn)) return decision
     const text = recallCache.get(args.turn)
     if (text === undefined) return decision
+    injectedTurns.add(args.turn)
 
     // 插在 messages 前面：记忆作背景，当前用户输入在最后
     return {
@@ -329,7 +335,12 @@ export function apply(ctx: ContextLike, config: Config): void {
       turnIndex += 1
       client.resetTrace()
     }
-    turnParts.push(`[${payload.role}] ${payload.content}`)
+    turnParts.push({
+      content: payload.content,
+      role: payload.role,
+      session_id: sessionId,
+      turn_idx: turnIndex,
+    })
   })
 
   /**
@@ -357,8 +368,14 @@ export function apply(ctx: ContextLike, config: Config): void {
       if (d !== undefined) {
         const text = renderDigest(d)
         dbg(`  工具提炼：${text}`)
-        // 追加到当前轮，不单独入队——它属于这一轮发生的事
-        turnParts.push(`[tool:${exec.name}] ${text}`)
+        // 追加到当前轮，不单独入队——它属于这一轮发生的事。
+        // 带上工具名，否则多条 tool 消息在库里长得一模一样。
+        turnParts.push({
+          content: `[${exec.name}] ${text}`,
+          role: 'tool',
+          session_id: sessionId,
+          turn_idx: turnIndex,
+        })
       }
     } catch (e) {
       // 提炼失败不影响工具结果——记一笔就走
@@ -370,6 +387,7 @@ export function apply(ctx: ContextLike, config: Config): void {
   ctx.on('agent/turn-stopping', async () => {
     dbg(`turn-stopping: 本轮 ${turnParts.length} 段，队列 ${queue.size}`)
     recallCache.clear()
+    injectedTurns.clear()
     // 一轮结束才落盘：这是「整轮一条」的收口点
     flushTurn()
     await queue.flush(flushMs)

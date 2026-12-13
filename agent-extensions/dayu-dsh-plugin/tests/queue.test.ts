@@ -26,12 +26,12 @@ class FakeClient {
     this.failuresLeft = failuresLeft
   }
 
-  async archive(turn: ArchiveTurn): Promise<void> {
+  async archiveBatch(turns: ArchiveTurn[]): Promise<void> {
     if (this.failuresLeft > 0) {
       this.failuresLeft -= 1
       throw new Error('boom')
     }
-    this.archived.push(turn)
+    this.archived.push(...turns)
   }
 }
 
@@ -56,9 +56,9 @@ describe('ArchiveQueue', () => {
     // 慢客户端：让队列真的积压，否则第一条立即被取走，测不到「满则丢最旧」
     const archived: ArchiveTurn[] = []
     const slow = {
-      async archive(turn: ArchiveTurn): Promise<void> {
+      async archiveBatch(turns: ArchiveTurn[]): Promise<void> {
         await sleep(100)
-        archived.push(turn)
+        archived.push(...turns)
       },
     }
     // limit=2：入 5 条。第 1 条被 drain 立即取走（在途，不受 limit 管），
@@ -77,7 +77,7 @@ describe('ArchiveQueue', () => {
     // 永远失败的客户端
     let attempts = 0
     const alwaysFail = {
-      async archive(): Promise<void> {
+      async archiveBatch(): Promise<void> {
         attempts += 1
         throw new Error('down')
       },
@@ -104,7 +104,7 @@ describe('ArchiveQueue', () => {
   it('flush 超时后返回，不无限等待', async () => {
     // 永不响应的客户端
     const hang = {
-      archive: (): Promise<void> => new Promise(() => {}),
+      archiveBatch: (): Promise<void> => new Promise(() => {}),
     }
     const q = new ArchiveQueue(hang, 8)
     q.push(turnOf(1))

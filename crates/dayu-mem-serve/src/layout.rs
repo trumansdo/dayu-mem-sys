@@ -15,6 +15,7 @@
 //! 所以 5000 球的布局可以脱离服务器单独跑基准。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use dayu_domain::types::{Ball, BallId, Pipe};
 
@@ -355,12 +356,19 @@ fn build_octree(points: &[Point3]) -> OctNode {
 fn insert(node: &mut OctNode, p: Point3, idx: usize, depth: u32) {
     // 深度上限：重合点或超出浮点分辨率的点，丢弃。
     // 丢弃是安全的——`build_nodes` 会为缺失位置给确定性占位坐标。
+    //
+    // 只记一次：`refine` 的 80 轮里每轮都重建八叉树，重合点每次插入都会
+    // 走到这里。不抑制的话，8.9 万球的库能把日志撑到十几 MB，而这条信息
+    // 对定位问题没有增量价值——第一次就够了。
     if depth >= MAX_OCTREE_DEPTH {
-        tracing::warn!(
-            ball = idx,
-            depth,
-            "八叉树达到深度上限，丢弃重合点"
-        );
+        static DEPTH_WARNED: AtomicBool = AtomicBool::new(false);
+        if !DEPTH_WARNED.swap(true, Ordering::Relaxed) {
+            tracing::debug!(
+                ball = idx,
+                depth,
+                "八叉树达到深度上限，丢弃重合点（后续同类不再记录）"
+            );
+        }
         return;
     }
 
@@ -442,6 +450,28 @@ fn repulsion(node: &OctNode, p: Point3, self_idx: usize, acc: &mut Point3) {
     let d = [p[0] - node.mass_center[0], p[1] - node.mass_center[1], p[2] - node.mass_center[2]];
     let dist2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     let size = node.half * 2.0;
+
+    // 重合点：`d` 是零向量时斥力恒为 0，两点永远分不开，80 轮细化白跑。
+    // 用索引派生一个确定性单位向量——既打破对称，又保证同一份图每次
+    // 启动都长成同一个形状（本模块的核心不变量）。
+    if dist2 < 1e-18 {
+        if node.children.is_none() && node.point == Some(self_idx) {
+            return;
+        }
+        let mut h = (self_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut v = [0.0f64; 3];
+        for k in 0..3 {
+            h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            h ^= h >> 32;
+            v[k] = (h & 0xFFFF) as f64 / 65535.0 - 0.5;
+        }
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+        let scale = node.count as f64 * 8.0;
+        for k in 0..3 {
+            acc[k] += v[k] / len * scale;
+        }
+        return;
+    }
 
     // 远场近似：尺寸/距离 < θ 时把整棵子树当成一个质点
     if node.children.is_none() || size / dist2.sqrt().max(1e-9) < THETA {

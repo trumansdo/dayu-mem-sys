@@ -139,6 +139,7 @@ describe('apply 的运行时行为', () => {
         headers: { 'x-request-id': 'req-1' },
       }),
       '/mem/archive': () => ({ body: '{"memory_id":"ball_1"}' }),
+      '/mem/archive_batch': () => ({ body: '{"memory_ids":["ball_1"]}' }),
     })
   })
 
@@ -174,20 +175,21 @@ describe('apply 的运行时行为', () => {
     assert.equal(last.content[0].text, '我喜欢什么语言', '用户消息必须仍在最后')
   })
 
-  it('step > 1 不重复召回', async () => {
+  it('step > 1 不再注入', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
     await ctx.emit('agent/created', { source: 'startup' })
 
     const before = server.calls.filter(c => c.path === '/mem/inject').length
-    // 第 1 步召回并缓存
-    await ctx.emitPreStep(preStepArgs(7, 1), async () => decisionWithUser('查询 A'))
-    // 第 2 步同 turn：复用缓存，不再发请求
+    // 第 1 步召回并注入
+    const d1 = await ctx.emitPreStep(preStepArgs(7, 1), async () => decisionWithUser('查询 A'))
+    // 第 2 步同 turn：工具回环，不该再召回，也不该再插一遍
     const d2 = await ctx.emitPreStep(preStepArgs(7, 2), async () => decisionWithUser('查询 A'))
     const after = server.calls.filter(c => c.path === '/mem/inject').length
 
     assert.equal(after - before, 1, '同一 turn 只应召回一次')
-    assert.equal(d2.messages.length, 2, 'step 2 仍应注入（用缓存）')
+    assert.equal(d1.messages.length, 2, 'step 1 注入')
+    assert.equal(d2.messages.length, 1, 'step 2 不注入——同一轮的记忆只插一次')
   })
 
   it('reject 时不注入', async () => {
@@ -202,26 +204,27 @@ describe('apply 的运行时行为', () => {
     assert.equal(decision.messages.length, 0)
   })
 
-  it('一轮归档为一条：user 与 assistant 合在同一条里', async () => {
+  it('一轮归档为一批：user 与 assistant 各自一条，带自己的 role', async () => {
     const ctx = new FakeContext()
     apply(ctx, { baseUrl: server.url })
     await ctx.emit('agent/created', { source: 'startup' })
 
-    const before = server.calls.filter(c => c.path === '/mem/archive').length
+    const before = server.calls.filter(c => c.path === '/mem/archive_batch').length
     await ctx.emit('session/event', fakeSession(), surfaceEvent('user/message', '用户说的', 1))
     await ctx.emit('session/event', fakeSession(), surfaceEvent('assistant/message', '模型答的', 2))
     await ctx.emit('session/event', fakeSession(), surfaceEvent('tool/result', '工具结果', 3))
     await ctx.emit('agent/turn-stopping')
 
-    // 一轮 = 从这次用户输入到下次用户输入之间的全部内容。拆成多条会让同一次
-    // 交互在库里变成几个独立记忆，召回时只命中「工具输出」却看不到用户在问什么。
-    const archived = server.calls.filter(c => c.path === '/mem/archive').slice(before)
-    assert.equal(archived.length, 1, '一轮只应归档一条')
-    const turn = (archived[0].body as { turn: { role: string; content: string } }).turn
-    assert.equal(turn.role, 'turn')
-    assert.match(turn.content, /\[user\] 用户说的/, '用户原话要在里面')
-    assert.match(turn.content, /\[assistant\] 模型答的/, '模型回答要在里面')
-    assert.ok(!turn.content.includes('工具结果'), 'tool/result 走 digest，不走这里')
+    // 一次请求发整轮（省往返），但每条消息带自己的 role 单独建球——
+    // 记忆单元应该是「一条完整的语义」，不是「一轮对话」（`docs/15` §4.1）。
+    const batches = server.calls.filter(c => c.path === '/mem/archive_batch').slice(before)
+    assert.equal(batches.length, 1, '一轮只发一次批量请求')
+    const turns = (batches[0].body as { turns: Array<{ role: string; content: string }> }).turns
+    assert.equal(turns.length, 2, 'user + assistant 两条（tool/result 走 digest，不走这里）')
+    assert.equal(turns[0].role, 'user')
+    assert.equal(turns[0].content, '用户说的')
+    assert.equal(turns[1].role, 'assistant')
+    assert.equal(turns[1].content, '模型答的')
   })
 
   it('工具结果经 tools/post-execute 提炼后归档，且不改模型看到的内容', async () => {
@@ -232,7 +235,7 @@ describe('apply 的运行时行为', () => {
     // 先把用户消息冲下去，否则它和工具结果会混在 before 之后
     await ctx.emit('agent/turn-stopping')
 
-    const before = server.calls.filter(c => c.path === '/mem/archive').length
+    const before = server.calls.filter(c => c.path === '/mem/archive_batch').length
     const original = [{ type: 'text', text: 'line 1\nline 2\nline 3' }]
     const decision = await ctx.emitPostTool(
       { name: 'bash', arguments: { command: 'tail -3 app.log' }, agent: { session: { id: 's1' } } },
@@ -250,15 +253,16 @@ describe('apply 的运行时行为', () => {
     )
 
     // 2) 归档的是提炼版，不是原文，且归在当前轮这条里
-    const archived = server.calls.filter(c => c.path === '/mem/archive').slice(before)
-    assert.equal(archived.length, 1)
-    const turn = (archived[0].body as { turn: { role: string; content: string } }).turn
-    assert.equal(turn.role, 'turn')
-    assert.match(turn.content, /\[tool:bash\] bash：tail -3 app\.log/, '动作要含工具名与关键参数')
-    assert.match(turn.content, /3 行/, '结果要含行数特征')
+    const batches = server.calls.filter(c => c.path === '/mem/archive_batch').slice(before)
+    assert.equal(batches.length, 1)
+    const turns = (batches[0].body as { turns: Array<{ role: string; content: string }> }).turns
+    const tool = turns.find(t => t.role === 'tool')
+    assert.ok(tool !== undefined, 'tool 消息要带 role=tool')
+    assert.match(tool.content, /bash：tail -3 app\.log/, '动作要含工具名与关键参数')
+    assert.match(tool.content, /3 行/, '结果要含行数特征')
     assert.ok(
-      turn.content.length < 250,
-      `提炼后必须远短于原文，实际 ${turn.content.length} 字符`,
+      tool.content.length < 250,
+      `提炼后必须远短于原文，实际 ${tool.content.length} 字符`,
     )
   })
 
@@ -269,7 +273,7 @@ describe('apply 的运行时行为', () => {
     await ctx.emit('session/event', fakeSession(), surfaceEvent('user/message', '读文件', 1))
     await ctx.emit('agent/turn-stopping')
 
-    const before = server.calls.filter(c => c.path === '/mem/archive').length
+    const before = server.calls.filter(c => c.path === '/mem/archive_batch').length
     await ctx.emitPostTool(
       { name: 'read', arguments: { path: 'src/config.ts' }, agent: { session: { id: 's1' } } },
       {
@@ -281,11 +285,13 @@ describe('apply 的运行时行为', () => {
     )
     await ctx.emit('agent/turn-stopping')
 
-    const archived = server.calls.filter(c => c.path === '/mem/archive').slice(before)
-    assert.equal(archived.length, 1, '失败必须归档，即使没有输出')
-    const turn = (archived[0].body as { turn: { content: string } }).turn
-    assert.match(turn.content, /ENOENT/)
-    assert.match(turn.content, /src\/config\.ts/)
+    const batches = server.calls.filter(c => c.path === '/mem/archive_batch').slice(before)
+    assert.equal(batches.length, 1, '失败必须归档，即使没有输出')
+    const turns = (batches[0].body as { turns: Array<{ role: string; content: string }> }).turns
+    const tool = turns.find(t => t.role === 'tool')
+    assert.ok(tool !== undefined)
+    assert.match(tool.content, /ENOENT/)
+    assert.match(tool.content, /src\/config\.ts/)
   })
 
   it('非 surface 事件不归档', async () => {
@@ -293,12 +299,12 @@ describe('apply 的运行时行为', () => {
     apply(ctx, { baseUrl: server.url })
     await ctx.emit('agent/created', { source: 'startup' })
 
-    const before = server.calls.filter(c => c.path === '/mem/archive').length
+    const before = server.calls.filter(c => c.path === '/mem/archive_batch').length
     await ctx.emit('session/event', fakeSession(), { type: 'turn/start', seq: 1, time: 0, data: {} })
     await ctx.emit('session/event', fakeSession(), { type: 'assistant/chunk', seq: 2, time: 0, data: {} })
     await ctx.emit('agent/turn-stopping')
 
-    assert.equal(server.calls.filter(c => c.path === '/mem/archive').length, before)
+    assert.equal(server.calls.filter(c => c.path === '/mem/archive_batch').length, before)
   })
 
   it('turn-stopping 清空召回缓存', async () => {

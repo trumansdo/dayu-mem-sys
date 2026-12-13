@@ -65,6 +65,22 @@ export class DayuClient {
     if (!res.ok) throw new Error(`archive ${res.status}`)
   }
 
+  /**
+   * 批量归档：整轮的多条消息一次发过去。
+   *
+   * 服务端 `/mem/archive_batch` 在一个事务里建球，比逐条 `archive` 快一个
+   * 数量级（`crates/dayu-mem-serve/src/api/mem.rs:432` 的注释：逐条 fsync
+   * 实测 ~37ms/球）。
+   *
+   * 每条仍然带自己的 `role`，所以球还是按角色分开存——这正是「整轮一次
+   * 请求、但粒度仍是逐条」的实现方式。
+   */
+  async archiveBatch(turns: ArchiveTurn[]): Promise<void> {
+    if (turns.length === 0) return
+    const res = await this.post('/mem/archive_batch', { turns })
+    if (!res.ok) throw new Error(`archive_batch ${res.status}`)
+  }
+
   /** 健康检查。服务不在时不抛错，返回 false。 */
   async health(): Promise<boolean> {
     try {

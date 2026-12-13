@@ -22,21 +22,21 @@ function backoffMs(attempt: number): number {
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 interface Pending {
-  turn: ArchiveTurn
+  turns: ArchiveTurn[]
   attempts: number
 }
 
 export class ArchiveQueue {
   private readonly items: Pending[] = []
-  /** 只依赖 `archive` 一个方法：测试可以传鸭子类型的假客户端 */
-  private readonly client: Pick<DayuClient, 'archive'>
+  /** 只依赖 `archiveBatch`：测试可以传鸭子类型的假客户端 */
+  private readonly client: Pick<DayuClient, 'archiveBatch'>
   private readonly limit: number
   /** 归档失败回调（重试耗尽时）。默认丢弃——记忆可以丢，对话不能卡。 */
   private readonly onDrop?: (error: unknown) => void
   private running = false
 
   constructor(
-    client: Pick<DayuClient, 'archive'>,
+    client: Pick<DayuClient, 'archiveBatch'>,
     limit: number,
     onDrop?: (error: unknown) => void,
   ) {
@@ -50,13 +50,20 @@ export class ArchiveQueue {
     return this.items.length
   }
 
-  /** 入队并异步冲刷。不返回 Promise——调用方不该等归档。 */
-  push(turn: ArchiveTurn): void {
+  /**
+   * 入队并异步冲刷。不返回 Promise——调用方不该等归档。
+   *
+   * 接受数组：一整轮的消息（user / assistant / tool）作为一批发出。
+   * 服务端在一个事务里建球，球仍然按各自的 `role` 分开存。
+   */
+  push(turns: ArchiveTurn | ArchiveTurn[]): void {
+    const batch = Array.isArray(turns) ? turns : [turns]
+    if (batch.length === 0) return
     if (this.items.length >= this.limit) {
       // 丢最旧：新的更可能是「刚说的」，旧的可能已在别处落过
       this.items.shift()
     }
-    this.items.push({ turn, attempts: 0 })
+    this.items.push({ turns: batch, attempts: 0 })
     void this.drain()
   }
 
@@ -86,7 +93,7 @@ export class ArchiveQueue {
         // 如果等完再 shift，会误删队列头部的新条目（而不是刚处理的那条）。
         const head = this.items.shift()!
         try {
-          await this.client.archive(head.turn)
+          await this.client.archiveBatch(head.turns)
         } catch (error) {
           head.attempts += 1
           if (head.attempts >= MAX_ATTEMPTS) {
